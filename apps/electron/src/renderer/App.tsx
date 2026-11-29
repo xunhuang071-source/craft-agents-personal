@@ -1673,7 +1673,7 @@ export default function App() {
 
   // Ordinary file links reveal their location; explicit preview blocks and
   // overlay Open actions retain their existing loaders and external opener.
-  const handleOpenFile = useCallback(async (path: string) => {
+  const revealFile = useCallback(async (path: string) => {
     try {
       await window.electronAPI.showInFolder(path)
     } catch (error) {
@@ -1684,6 +1684,15 @@ export default function App() {
       })
     }
   }, [t])
+
+  const handleOpenFile = useCallback(async (path: string) => {
+    try {
+      if (/\.html?$/i.test(path) && await window.electronAPI.browserDock?.openTarget(path, 'html')) return
+    } catch (error) {
+      console.error('Failed to open HTML in the browser dock:', error)
+    }
+    await revealFile(path)
+  }, [revealFile])
 
   const linkInterceptor = useLinkInterceptor({
     openFileExternal: async (path) => {
@@ -1699,6 +1708,7 @@ export default function App() {
     },
     openUrl: async (url) => {
       try {
+        if (/^https?:\/\//i.test(url) && await window.electronAPI.browserDock?.openTarget(url, 'url')) return
         await window.electronAPI.openUrl(url)
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Unknown error'
@@ -1714,7 +1724,7 @@ export default function App() {
         })
       }
     },
-    showInFolder: handleOpenFile,
+    showInFolder: revealFile,
     readFile: (path) => window.electronAPI.readFile(path),
     readFileDataUrl: (path) => window.electronAPI.readFileDataUrl(path),
     readFileBinary: (path) => window.electronAPI.readFileBinary(path),

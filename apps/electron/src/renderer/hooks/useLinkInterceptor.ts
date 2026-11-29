@@ -76,7 +76,7 @@ export type FilePreviewState =
 interface LinkInterceptorOptions {
   /** Open file in default external application (e.g., VS Code) */
   openFileExternal: (path: string) => Promise<void>
-  /** Open URL in default browser */
+  /** Dispatch a URL to the application or system browser */
   openUrl: (url: string) => Promise<void>
   /** Reveal file in system file manager */
   showInFolder: (path: string) => Promise<void>
@@ -93,7 +93,7 @@ interface LinkInterceptorOptions {
 interface LinkInterceptorResult {
   /** Replacement for App.tsx handleOpenFile — classifies and routes */
   handleOpenFile: (path: string) => void
-  /** Replacement for App.tsx handleOpenUrl — always opens externally */
+  /** Route a clicked URL through the application opener */
   handleOpenUrl: (url: string) => void
   /** Open file directly in external app, bypassing classification/preview */
   openFileExternal: (path: string) => void
@@ -173,7 +173,7 @@ export function useLinkInterceptor(options: LinkInterceptorOptions): LinkInterce
     optionsRef.current.openFileExternal(path)
   }, []) // Stable: uses optionsRef
 
-  /** URLs always open externally — no in-app browser for security */
+  /** Use the application URL opener. */
   const handleOpenUrl = useCallback((url: string) => {
     optionsRef.current.openUrl(url)
   }, []) // Stable: uses optionsRef

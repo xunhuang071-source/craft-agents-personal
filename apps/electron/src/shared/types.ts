@@ -673,6 +673,7 @@ export interface ElectronAPI {
   menuSelectAll(): Promise<void>
 
   browserDock?: {
+    openTarget(target: string, kind: 'url' | 'html'): Promise<boolean>
     update(action: BrowserDockAction, bounds?: { x: number; y: number; width: number; height: number }, tabId?: string, targetIndex?: number): Promise<void>
     onState(callback: (state: BrowserDockState) => void): () => void
     onNotionQuote(callback: (quote: import('./notion-browser-quote').NotionBrowserQuote) => void): () => void

@@ -444,7 +444,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     if (!host.isDestroyed()) host.webContents.send('browser-dock:state', this.getDockState(host))
   }
 
-  openDock(host: BrowserWindow, workspaceId: string, bounds: Electron.Rectangle): void {
+  private getOrCreateDockGroup(host: BrowserWindow, workspaceId: string) {
     let group = this.dockedPages.get(host)
     if (group && group.workspaceId !== workspaceId) {
       this.closeDockGroup(host)
@@ -458,6 +458,24 @@ export class BrowserPaneManager implements IBrowserPaneManager {
         host.once('closed', () => this.closeDockGroup(host))
       }
     }
+    return group
+  }
+
+  openDockUrl(host: BrowserWindow, workspaceId: string, url: string): void {
+    const group = this.getOrCreateDockGroup(host, workspaceId)
+    const previous = group.activeId ? this.instances.get(group.activeId) : undefined
+    let id = group.ids.find(tabId => this.instances.get(tabId)?.currentUrl === url)
+    if (!id) {
+      id = this.createInstance(undefined, { show: false, workspaceId, initialPage: { url } })
+      group.ids.push(id)
+    }
+    if (group.mode === 'popup' && previous?.id !== id && previous) this.hide(previous.id)
+    group.mode = 'open'
+    this.changeDockTab(host, 'select-tab', id)
+  }
+
+  openDock(host: BrowserWindow, workspaceId: string, bounds: Electron.Rectangle): void {
+    const group = this.getOrCreateDockGroup(host, workspaceId)
     group.mode = 'open'
     if (!group.activeId) {
       group.activeId = this.createInstance(undefined, { show: false, workspaceId })
@@ -731,7 +749,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       pageView,
       nativeOverlayView,
       cdp,
-      currentUrl: 'about:blank',
+      currentUrl: options?.initialPage?.url ?? 'about:blank',
       title: 'New Tab',
       favicon: null,
       isLoading: false,

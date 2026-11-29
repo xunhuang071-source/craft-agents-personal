@@ -74,7 +74,8 @@ if (persistedUiLanguage) {
 const machineId = createHash('sha256').update(hostname() + homedir()).digest('hex').slice(0, 16)
 Sentry.setUser({ id: machineId })
 
-import { join, delimiter } from 'path'
+import { join, delimiter, isAbsolute } from 'path'
+import { pathToFileURL } from 'url'
 import { existsSync, readFileSync } from 'fs'
 import { RPC_CHANNELS } from '@craft-agent/shared/protocol'
 import { SessionManager, setSessionPlatform, setSessionRuntimeHooks } from '@craft-agent/server-core/sessions'
@@ -488,6 +489,23 @@ app.whenReady().then(async () => {
     browserPaneManager.setWindowManager(windowManager)
     browserPaneManager.registerToolbarIpc()
     browserPaneManager.registerCapabilityIpc()
+    ipcMain.handle('browser-dock:open-target', (event, target: string, kind: 'url' | 'html') => {
+      const host = windowManager?.getWindowByWebContentsId(event.sender.id)
+      const workspaceId = windowManager?.getWorkspaceForWindow(event.sender.id)
+      if (!host || !workspaceId || event.senderFrame !== event.sender.mainFrame || !browserPaneManager || typeof target !== 'string') return false
+      if (kind === 'html') {
+        if (getWorkspaceByNameOrId(workspaceId)?.remoteServer) return false
+        const path = target.startsWith('~/') ? join(homedir(), target.slice(2)) : target
+        if (!isAbsolute(path) || !/\.html?$/i.test(path)) return false
+        browserPaneManager.openDockUrl(host, workspaceId, pathToFileURL(path).href)
+        return true
+      }
+      if (kind !== 'url' || !/^https?:\/\//i.test(target)) return false
+      let url: URL
+      try { url = new URL(target) } catch { return false }
+      browserPaneManager.openDockUrl(host, workspaceId, url.href)
+      return true
+    })
     ipcMain.handle('browser-dock:update', (event, action: import('../shared/types').BrowserDockAction, bounds?: Electron.Rectangle, tabId?: string, targetIndex?: number) => {
       const host = windowManager?.getWindowByWebContentsId(event.sender.id)
       const workspaceId = windowManager?.getWorkspaceForWindow(event.sender.id)
