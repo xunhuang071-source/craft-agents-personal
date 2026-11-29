@@ -5,7 +5,7 @@ const ui=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
 const assets=await(await fetch('assets')).json();
 let active,editor,scene,frame,channel,anchor=null,operations=[],annotations=[],scale=1,image,wrap,loading=0,ready=false,timer,saving=Promise.resolve();
 const requests=new Map();
-const htmlViewport={width:900,height:680};
+const htmlWidth=900;
 let fitWidth=true;
 const brief=a=>a.kind==='text-range'?`文字「${a.quote}」` : a.kind==='element'?`元素 ${a.selector}` : a.kind==='region'?`区域 · ${a.operations?.length||0} 笔` : `点位 (${a.x}, ${a.y})`;
 const tell=data=>frame?.contentWindow.postMessage({channel,...data},'*');
@@ -47,21 +47,22 @@ function list(){
   }
   ui.submit.disabled=!annotations.length;
 }
-function previewSize(){return frame?htmlViewport:image;}
+function previewWidth(){return frame?htmlWidth:image?.width;}
 function widthScale(){
-  const size=previewSize();
-  return size?Math.min(3,Math.max(1,ui.stage.clientWidth-2)/size.width):1;
+  const width=previewWidth();
+  return width?Math.min(3,Math.max(1,ui.stage.clientWidth-2)/width):1;
 }
 function resize(next){
-  const size=previewSize();
-  if(!size)return;
+  const originalWidth=previewWidth();
+  if(!originalWidth)return;
   scale=next;
-  const width=Math.max(1,Math.floor(size.width*scale));
-  const height=Math.max(1,Math.round(size.height*scale));
+  const width=Math.max(1,Math.floor(originalWidth*scale));
+  const height=frame?ui.stage.clientHeight:Math.max(1,Math.round(image.height*scale));
   wrap.style.width=width+'px';
   wrap.style.height=height+'px';
   if(frame){
-    // Keep the document's viewport and annotation coordinates at their original size.
+    // Keep the layout width fixed and use the full available preview height.
+    frame.style.height=Math.floor(height/scale)+'px';
     frame.style.transform=`scale(${scale})`;
   }else{
     scene.setDimensions({width,height});
@@ -70,7 +71,7 @@ function resize(next){
   ui['zoom-level'].value=`${Math.round(scale*100)}%`;
   configure();
 }
-new ResizeObserver(()=>{if(fitWidth&&ready)resize(widthScale());}).observe(ui.stage);
+new ResizeObserver(()=>{if(ready&&(fitWidth||frame))resize(fitWidth?widthScale():scale);}).observe(ui.stage);
 async function html(source,ticket){
   const doc=new DOMParser().parseFromString(source,'text/html');
   for(const node of doc.querySelectorAll('base,meta[http-equiv],iframe,object,embed,script'))node.remove();
@@ -82,7 +83,7 @@ async function html(source,ticket){
   doc.head.prepend(policy);doc.head.append(bridge);
   wrap=document.createElement('div');wrap.className='html-wrap';ui.stage.append(wrap);
   frame=document.createElement('iframe');frame.title='HTML 文字与图形批注';frame.setAttribute('sandbox','allow-scripts');
-  frame.style.width=htmlViewport.width+'px';frame.style.height=htmlViewport.height+'px';
+  frame.style.width=htmlWidth+'px';
   frame.srcdoc='<!doctype html>'+doc.documentElement.outerHTML;wrap.append(frame);
   resize(widthScale());
 }
