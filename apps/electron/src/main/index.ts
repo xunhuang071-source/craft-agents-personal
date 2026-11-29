@@ -488,6 +488,26 @@ app.whenReady().then(async () => {
     browserPaneManager.setWindowManager(windowManager)
     browserPaneManager.registerToolbarIpc()
     browserPaneManager.registerCapabilityIpc()
+    ipcMain.handle('browser-dock:update', (event, action: 'open' | 'resize' | 'close' | 'pop-out', bounds?: Electron.Rectangle) => {
+      const host = windowManager?.getWindowByWebContentsId(event.sender.id)
+      const workspaceId = windowManager?.getWorkspaceForWindow(event.sender.id)
+      if (!host || !workspaceId || event.senderFrame !== event.sender.mainFrame || !browserPaneManager) return
+      if (action === 'close' || action === 'pop-out') {
+        browserPaneManager.closeDock(host, action === 'pop-out')
+        return
+      }
+      if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)) return
+      const [width, height] = host.getContentSize()
+      const zoom = event.sender.getZoomFactor()
+      const left = Math.max(0, Math.min(width, Math.round(bounds.x * zoom)))
+      const top = Math.max(0, Math.min(height, Math.round(bounds.y * zoom)))
+      const right = Math.max(left, Math.min(width, Math.round((bounds.x + bounds.width) * zoom)))
+      const bottom = Math.max(top, Math.min(height, Math.round((bounds.y + bounds.height) * zoom)))
+      if (right <= left || bottom <= top) return
+      const rectangle = { x: left, y: top, width: right - left, height: bottom - top }
+      if (action === 'open') browserPaneManager.openDock(host, workspaceId, rectangle)
+      if (action === 'resize') browserPaneManager.resizeDock(host, rectangle)
+    })
 
     // Build real PlatformServices from Electron APIs
     const platform: PlatformServices = createElectronPlatform({

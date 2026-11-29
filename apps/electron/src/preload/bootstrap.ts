@@ -419,4 +419,12 @@ api.cancelSourceOAuth = (sessionId, requestId) => {
   }
 }
 
+api.browserDock = {
+  update: (action, bounds) => ipcRenderer.invoke('browser-dock:update', action, bounds),
+  onClosed: (callback) => {
+    ipcRenderer.on('browser-dock:closed', callback)
+    return () => ipcRenderer.removeListener('browser-dock:closed', callback)
+  },
+}
+
 contextBridge.exposeInMainWorld('electronAPI', api)

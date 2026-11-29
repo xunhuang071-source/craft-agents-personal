@@ -415,6 +415,95 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   // Popup webContents ids captured at registration: a closed popup's `webContents`
   // getter throws, so cleanup must never read it (OSS #1059).
   private popupWebContentsIdByWindow = new WeakMap<BrowserWindow, number>()
+  private readonly dockedPages = new Map<number, { id: string; workspaceId: string }>()
+  private readonly dockHosts = new Map<string, { window: BrowserWindow; bounds: Electron.Rectangle }>()
+
+  openDock(host: BrowserWindow, workspaceId: string, bounds: Electron.Rectangle): void {
+    const hostId = host.webContents.id
+    let page = this.dockedPages.get(hostId)
+    if (page && page.workspaceId !== workspaceId) {
+      this.destroyInstance(page.id)
+      page = undefined
+    }
+    if (!page || !this.instances.has(page.id)) {
+      const id = this.createInstance(undefined, { show: false, workspaceId })
+      page = { id, workspaceId }
+      this.dockedPages.set(hostId, page)
+      host.once('closed', () => {
+        if (this.dockedPages.get(hostId)?.id !== id) return
+        this.dockHosts.delete(id)
+        this.dockedPages.delete(hostId)
+        this.destroyInstance(id)
+      })
+    }
+    const instance = this.instances.get(page.id)!
+    if (!this.dockHosts.has(instance.id)) {
+      this.forceCloseToolbarMenu(instance, 'dock')
+      instance.pendingShowOnReady = false
+      instance.pendingShowToken += 1
+      instance.window.hide()
+      for (const view of [instance.pageView, instance.nativeOverlayView, instance.toolbarView]) {
+        instance.window.removeBrowserView(view)
+        host.addBrowserView(view)
+      }
+    }
+    this.dockHosts.set(instance.id, { window: host, bounds })
+    this.layoutAllViews(instance)
+    if (!instance.isVisible) {
+      instance.isVisible = true
+      this.emitStateChange(instance)
+    }
+  }
+
+  resizeDock(host: BrowserWindow, bounds: Electron.Rectangle): void {
+    const id = this.dockedPages.get(host.webContents.id)?.id
+    const instance = id ? this.instances.get(id) : undefined
+    const dock = id ? this.dockHosts.get(id) : undefined
+    if (!dock || !instance || dock.window !== host) return
+    dock.bounds = bounds
+    this.layoutAllViews(instance)
+  }
+
+  closeDock(host: BrowserWindow, popOut: boolean, notify = false): void {
+    const id = this.dockedPages.get(host.webContents.id)?.id
+    const instance = id ? this.instances.get(id) : undefined
+    if (!instance || this.dockHosts.get(instance.id)?.window !== host) return
+    this.detachDock(instance, notify)
+    if (popOut) this.focus(instance.id)
+    else {
+      instance.isVisible = false
+      this.emitStateChange(instance)
+    }
+  }
+
+  private detachDock(instance: BrowserInstance, notify: boolean): void {
+    const dock = this.dockHosts.get(instance.id)
+    if (!dock) return
+    this.dockHosts.delete(instance.id)
+    if (!dock.window.isDestroyed()) {
+      for (const view of [instance.pageView, instance.nativeOverlayView, instance.toolbarView]) {
+        dock.window.removeBrowserView(view)
+        if (!instance.window.isDestroyed()) instance.window.addBrowserView(view)
+      }
+      if (notify) dock.window.webContents.send('browser-dock:closed')
+    }
+    if (!instance.window.isDestroyed()) {
+      this.forceCloseToolbarMenu(instance, 'undock')
+      this.layoutAllViews(instance)
+    }
+  }
+
+  private getViewGeometry(instance: BrowserInstance) {
+    const dock = this.dockHosts.get(instance.id)
+    const window = dock?.window ?? instance.window
+    const [width, height] = window.isDestroyed() ? [0, 0] : window.getContentSize()
+    return {
+      window,
+      bounds: dock?.bounds ?? { x: 0, y: 0, width, height },
+      autoResize: !dock,
+    }
+  }
+
   private windowManager: WindowManager | null = null
   private sessionPathResolver: ((sessionId: string) => string | null) | null = null
 
@@ -613,6 +702,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       return
     }
 
+    this.detachDock(instance, true)
     const destroyedBefore = instance.window.isDestroyed()
     mainLog.info(`[browser-pane] destroy requested id=${id} destroyedBefore=${destroyedBefore} keepAlive=${instance.keepAliveOnWindowClose}`)
 
@@ -873,6 +963,12 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     const win = instance.window
     if (win.isDestroyed()) return
 
+    const dock = this.dockHosts.get(id)
+    if (dock && !dock.window.isDestroyed()) {
+      dock.window.focus()
+      return
+    }
+
     // If toolbar hasn't painted yet, defer showing until markToolbarReady runs.
     // Token guard prevents stale deferred focus from showing after hide/destroy.
     if (!instance.toolbarReady) {
@@ -894,6 +990,12 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   hide(id: string): void {
     const instance = this.instances.get(id)
     if (!instance) return
+
+    const dock = this.dockHosts.get(id)
+    if (dock && !dock.window.isDestroyed()) {
+      this.closeDock(dock.window, false, true)
+      return
+    }
 
     // Re-entrancy guard: bail if a hide is already in progress. Prevents the
     // 'close' listener from re-entering hide() during teardown, which can crash
@@ -2175,16 +2277,16 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   private getToolbarEffectiveHeight(instance: BrowserInstance): number {
     if (!instance.toolbarMenuOpen) return TOOLBAR_HEIGHT
 
-    const [, contentHeight] = instance.window.getContentSize()
+    const { bounds: { height: contentHeight } } = this.getViewGeometry(instance)
     return Math.max(TOOLBAR_HEIGHT, contentHeight)
   }
 
   private layoutToolbarView(instance: BrowserInstance): void {
-    const [width] = instance.window.getContentSize()
+    const { bounds: { x, y, width }, autoResize } = this.getViewGeometry(instance)
     const toolbarHeight = this.getToolbarEffectiveHeight(instance)
 
-    instance.toolbarView.setBounds({ x: 0, y: 0, width, height: toolbarHeight })
-    instance.toolbarView.setAutoResize({ width: true, height: false })
+    instance.toolbarView.setBounds({ x, y, width, height: toolbarHeight })
+    instance.toolbarView.setAutoResize({ width: autoResize, height: false })
   }
 
   private updateNativeOverlayState(instance: BrowserInstance): void {
@@ -2192,20 +2294,18 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     const agentActive = !!control?.active
     const menuActive = !!instance.toolbarMenuOverlayActive
     const shouldShow = agentActive || menuActive
+    const { window, bounds: { x, y, width, height }, autoResize } = this.getViewGeometry(instance)
 
-    if (!shouldShow || !instance.nativeOverlayReady || instance.window.isDestroyed()) {
+    if (!shouldShow || !instance.nativeOverlayReady || window.isDestroyed()) {
       instance.nativeOverlayView.setBounds({ x: 0, y: 0, width: 0, height: 0 })
-      if (!instance.window.isDestroyed()) {
-        instance.window.setTopBrowserView(instance.toolbarView)
-      }
+      if (!window.isDestroyed()) window.setTopBrowserView(instance.toolbarView)
       return
     }
 
-    const [width, height] = instance.window.getContentSize()
-    const overlayHeight = Math.max(100, height - TOOLBAR_HEIGHT)
-    instance.nativeOverlayView.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width, height: overlayHeight })
-    instance.nativeOverlayView.setAutoResize({ width: true, height: true })
-    instance.window.setTopBrowserView(instance.toolbarView)
+    const overlayHeight = Math.max(autoResize ? 100 : 0, height - TOOLBAR_HEIGHT)
+    instance.nativeOverlayView.setBounds({ x, y: y + TOOLBAR_HEIGHT, width, height: overlayHeight })
+    instance.nativeOverlayView.setAutoResize({ width: autoResize, height: autoResize })
+    window.setTopBrowserView(instance.toolbarView)
 
     if (agentActive) {
       const label = this.getAgentControlLabel(control)
@@ -2303,23 +2403,23 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     this.runCleanupStep(instance.id, 'updateNativeOverlayState', () => this.updateNativeOverlayState(instance))
     this.runCleanupStep(instance.id, 'cdp.detach', () => instance.cdp.detach())
     this.instances.delete(instance.id)
+    this.dockHosts.delete(instance.id)
     this.removedCallback?.(instance.id)
     mainLog.info(`[browser-pane] Destroyed instance: ${instance.id} (${source})`)
   }
 
   private layoutPageView(instance: BrowserInstance): void {
-    const [width, height] = instance.window.getContentSize()
-    instance.pageView.setBounds({ x: 0, y: TOOLBAR_HEIGHT, width, height: Math.max(100, height - TOOLBAR_HEIGHT) })
-    instance.pageView.setAutoResize({ width: true, height: true })
+    const { bounds: { x, y, width, height }, autoResize } = this.getViewGeometry(instance)
+    instance.pageView.setBounds({ x, y: y + TOOLBAR_HEIGHT, width, height: Math.max(autoResize ? 100 : 0, height - TOOLBAR_HEIGHT) })
+    instance.pageView.setAutoResize({ width: autoResize, height: autoResize })
     this.updateNativeOverlayState(instance)
   }
 
   private layoutAllViews(instance: BrowserInstance): void {
     this.layoutToolbarView(instance)
     this.layoutPageView(instance)
-    if (!instance.window.isDestroyed()) {
-      instance.window.setTopBrowserView(instance.toolbarView)
-    }
+    const { window } = this.getViewGeometry(instance)
+    if (!window.isDestroyed()) window.setTopBrowserView(instance.toolbarView)
   }
 
   private forceCloseToolbarMenu(instance: BrowserInstance, reason: string): void {
@@ -2941,6 +3041,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     instance.toolbarReady = true
     mainLog.info(`[browser-pane] toolbar ready id=${instance.id} reason=${reason}`)
 
+    if (this.dockHosts.has(instance.id)) return
     const shouldShowNow = instance.showOnCreate || instance.pendingShowOnReady
     if (!shouldShowNow) return
 
@@ -3830,7 +3931,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
           minHeight: 520,
           show: true,
           autoHideMenuBar: true,
-          parent: instance.window,
+          parent: this.getViewGeometry(instance).window,
           modal: false,
           webPreferences: {
             partition: SESSION_PARTITION,

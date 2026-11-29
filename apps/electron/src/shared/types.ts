@@ -672,6 +672,11 @@ export interface ElectronAPI {
   menuPaste(): Promise<void>
   menuSelectAll(): Promise<void>
 
+  browserDock?: {
+    update(action: 'open' | 'resize' | 'close' | 'pop-out', bounds?: { x: number; y: number; width: number; height: number }): Promise<void>
+    onClosed(callback: () => void): () => void
+  }
+
   // Browser pane management
   browserPane: {
     create(input?: string | BrowserPaneCreateOptions): Promise<string>
