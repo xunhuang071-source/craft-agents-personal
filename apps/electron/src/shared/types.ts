@@ -1196,3 +1196,8 @@ export interface BrowserDockState {
   activeId: string | null
   open: boolean
 }
+
+export interface BrowserRecentPage {
+  url: string
+  title: string
+}

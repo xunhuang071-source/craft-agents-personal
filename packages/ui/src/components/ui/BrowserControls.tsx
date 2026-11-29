@@ -57,6 +57,9 @@ export interface BrowserControlsProps {
   onReload?: () => void
   /** Stop button click */
   onStop?: () => void
+  /** Recently visited pages available for address bar suggestions. */
+  recentPages?: readonly { title: string; url: string }[]
+  onSuggestionsOpenChange?: (open: boolean) => void
   /** Controlled URL input change */
   onUrlChange?: (url: string) => void
   /** Compact layout variant */
@@ -155,6 +158,8 @@ export function BrowserControls({
   onReload,
   onStop,
   onUrlChange,
+  recentPages,
+  onSuggestionsOpenChange,
   compact = false,
   leadingContent,
   trailingContent,
@@ -168,6 +173,19 @@ export function BrowserControls({
   const [localUrl, setLocalUrl] = useState(controlledUrl ?? '')
   const [isFocused, setIsFocused] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const [isEditing, setIsEditing] = useState(false)
+  const [suggestionIndex, setSuggestionIndex] = useState(-1)
+  const query = isEditing ? localUrl.trim().toLowerCase() : ''
+  const suggestions = isFocused ? (recentPages ?? []).filter(page =>
+    !query || page.title.toLowerCase().includes(query) || page.url.toLowerCase().includes(query),
+  ).slice(0, 5) : []
+  const suggestionsOpen = suggestions.length > 0
+  useEffect(() => { onSuggestionsOpenChange?.(suggestionsOpen) }, [onSuggestionsOpenChange, suggestionsOpen])
+
+  const navigateTo = (url: string) => {
+    onNavigate?.(url)
+    inputRef.current?.blur()
+  }
 
   // Sync with controlled url when not focused
   useEffect(() => {
@@ -179,19 +197,18 @@ export function BrowserControls({
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault()
-      const trimmed = localUrl.trim()
-      if (trimmed) {
-        onNavigate?.(trimmed)
-        inputRef.current?.blur()
-      }
+      const target = suggestions[suggestionIndex]?.url ?? localUrl.trim()
+      if (target) navigateTo(target)
     },
-    [localUrl, onNavigate],
+    [localUrl, onNavigate, suggestions, suggestionIndex],
   )
 
   const handleChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const value = e.target.value
       setLocalUrl(value)
+      setIsEditing(true)
+      setSuggestionIndex(-1)
       onUrlChange?.(value)
     },
     [onUrlChange],
@@ -199,6 +216,8 @@ export function BrowserControls({
 
   const handleFocus = useCallback(() => {
     setIsFocused(true)
+    setIsEditing(false)
+    setSuggestionIndex(-1)
     setTimeout(() => inputRef.current?.select(), 0)
   }, [])
 
@@ -208,6 +227,11 @@ export function BrowserControls({
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
+      if (suggestions.length && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault()
+        setSuggestionIndex(value => e.key === 'ArrowDown' ? (value + 1) % suggestions.length : (value <= 0 ? suggestions.length - 1 : value - 1))
+        return
+      }
       if (e.key === 'Escape') {
         if (controlledUrl != null) {
           setLocalUrl(controlledUrl === 'about:blank' ? '' : controlledUrl)
@@ -215,7 +239,7 @@ export function BrowserControls({
         inputRef.current?.blur()
       }
     },
-    [controlledUrl],
+    [controlledUrl, suggestions.length],
   )
 
   const safeThemeColor = safeCssColor(themeColor)
@@ -263,11 +287,26 @@ export function BrowserControls({
             borderColor: 'var(--tb-input-border)',
             ...(isFocused ? { boxShadow: '0 0 0 1.5px var(--tb-focus-ring)' } : {}),
           } : undefined}
+          role={recentPages ? 'combobox' : undefined}
+          aria-expanded={recentPages ? suggestionsOpen : undefined}
+          aria-controls={suggestionsOpen ? 'browser-address-suggestions' : undefined}
+          aria-activedescendant={suggestionsOpen && suggestionIndex >= 0 ? `browser-address-option-${suggestionIndex}` : undefined}
           spellCheck={false}
           autoComplete="off"
           autoCorrect="off"
           autoCapitalize="off"
         />
+        {suggestionsOpen && (
+          <ul id="browser-address-suggestions" role="listbox" aria-label={t('browserHome.recent')} className="titlebar-no-drag absolute left-0 right-0 top-full z-[110] mt-1 max-h-60 overflow-y-auto rounded-lg bg-background p-1 text-foreground shadow-middle">
+            {suggestions.map((page, index) => (
+              <li key={page.url} id={`browser-address-option-${index}`} role="option" aria-selected={index === suggestionIndex} className={cn('cursor-pointer rounded-md px-2 py-1.5 hover:bg-foreground/10', index === suggestionIndex && 'bg-foreground/10')}
+                onMouseDown={event => event.preventDefault()} onClick={() => navigateTo(page.url)}>
+                <span className="block truncate text-xs">{page.title}</span>
+                <span className="block truncate text-[11px] text-foreground/55">{page.url}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <span className="absolute inset-y-0 left-3 flex items-center justify-center">
           {loading ? (
             <span className="flex items-center justify-center h-3.5 w-3.5" style={safeThemeColor ? { color: isFocused ? 'var(--tb-fg)' : 'var(--tb-fg-muted)' } : undefined}>

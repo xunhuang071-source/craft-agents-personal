@@ -11,7 +11,7 @@ const DEFAULT_WIDTH = 520
 const MIN_WIDTH = 240
 const clampWidth = (width: number) => Math.max(MIN_WIDTH, Math.min(window.innerWidth * 0.52, width))
 
-export function DockedBrowser({ state, onError }: { state: BrowserDockState; onError: () => void }) {
+export function DockedBrowser({ state, maxWidth, onError }: { state: BrowserDockState; maxWidth?: number; onError: () => void }) {
   const { t } = useTranslation()
   const page = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; width: number } | null>(null)
@@ -60,7 +60,7 @@ export function DockedBrowser({ state, onError }: { state: BrowserDockState; onE
   const controlClass = 'grid size-7 shrink-0 place-items-center rounded-lg bg-background text-foreground/65 shadow-minimal hover:bg-foreground/10 focus-visible:outline focus-visible:outline-2'
 
   return (
-    <aside aria-label={t('browserDock.title')} className="relative z-panel flex min-h-0 shrink-0 flex-col" style={{ width: `min(${width}px, 52vw)` }}>
+    <aside aria-label={t('browserDock.title')} className="relative z-panel flex min-h-0 shrink-0 flex-col" style={{ width: `min(${Math.min(width, maxWidth ?? Infinity)}px, 52vw)` }}>
       <div
         role="separator"
         aria-label={t('browserDock.resize')}

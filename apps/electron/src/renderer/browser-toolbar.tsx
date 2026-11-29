@@ -37,6 +37,7 @@ interface ToolbarState {
   canGoBack: boolean
   canGoForward: boolean
   themeColor?: string | null
+  recentPages?: import('../shared/types').BrowserRecentPage[]
 }
 
 declare global {
@@ -73,6 +74,7 @@ function BrowserToolbarApp() {
   })
   const [themeColor, setThemeColor] = useState<string | null>(null)
   const [windowMenuOpen, setWindowMenuOpen] = useState(false)
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false)
   const menuContentRef = useRef<HTMLDivElement | null>(null)
 
   const api = window.browserToolbar
@@ -103,17 +105,17 @@ function BrowserToolbarApp() {
   useEffect(() => {
     if (!api) return
 
-    if (!windowMenuOpen) {
+    if (!windowMenuOpen && !suggestionsOpen) {
       void api.setMenuGeometry(false, 0)
       return
     }
 
     // Prime expansion immediately to avoid a constrained first measurement.
-    void api.setMenuGeometry(true, 120)
+    void api.setMenuGeometry(true, suggestionsOpen ? 270 : 120)
 
     const sendGeometry = () => {
       const height = Math.ceil(menuContentRef.current?.getBoundingClientRect().height ?? 0)
-      void api.setMenuGeometry(true, height)
+      void api.setMenuGeometry(true, suggestionsOpen ? 270 : height)
     }
 
     let frame = requestAnimationFrame(sendGeometry)
@@ -130,7 +132,7 @@ function BrowserToolbarApp() {
       observer.disconnect()
       void api.setMenuGeometry(false, 0)
     }
-  }, [api, windowMenuOpen])
+  }, [api, windowMenuOpen, suggestionsOpen])
 
   const handleNavigate = useCallback((url: string) => {
     void api?.navigate(url)
@@ -184,6 +186,8 @@ function BrowserToolbarApp() {
         loading={state.isLoading}
         canGoBack={state.canGoBack}
         canGoForward={state.canGoForward}
+        recentPages={state.recentPages}
+        onSuggestionsOpenChange={setSuggestionsOpen}
         onNavigate={handleNavigate}
         onGoBack={handleGoBack}
         onGoForward={handleGoForward}

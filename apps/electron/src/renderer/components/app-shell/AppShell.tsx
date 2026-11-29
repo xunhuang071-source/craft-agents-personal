@@ -574,7 +574,8 @@ function AppShellContent({
     setBrowserDockState(state)
     setBrowserDockOpen(state.open)
   }), [])
-  const effectiveSidebarAndNavigatorHidden = isSidebarAndNavigatorHidden || isAutoCompact || browserDockOpen
+  const [showDockNavigation, setShowDockNavigation] = React.useState(false)
+  const effectiveSidebarAndNavigatorHidden = isSidebarAndNavigatorHidden || isAutoCompact || (browserDockOpen && !showDockNavigation)
 
   // What's New overlay
   const [showWhatsNew, setShowWhatsNew] = React.useState(false)
@@ -1258,12 +1259,17 @@ function AppShellContent({
   })
 
   const handleToggleSidebar = useCallback(() => {
+    if (browserDockOpen && !isAutoCompact) {
+      setIsSidebarAndNavigatorHidden(false)
+      setShowDockNavigation(value => !value)
+      return
+    }
     if (isSidebarAndNavigatorHidden) {
       setIsSidebarAndNavigatorHidden(false)
       return
     }
     setIsSidebarVisible(v => !v)
-  }, [isSidebarAndNavigatorHidden])
+  }, [browserDockOpen, isAutoCompact, isSidebarAndNavigatorHidden])
 
   // Sidebar toggle (CMD+B)
   useAction('view.toggleSidebar', handleToggleSidebar)
@@ -3678,6 +3684,7 @@ function AppShellContent({
           <DockedBrowser
             key={activeWorkspaceId}
             state={browserDockState}
+            maxWidth={effectiveSidebarAndNavigatorHidden ? undefined : Math.max(240, shellWidth - (isSidebarVisible ? sidebarWidth : 0) - (isBoardView || isPagesView ? 0 : sessionListWidth) - 464)}
             onError={hideBrowserDock}
           />
         )}

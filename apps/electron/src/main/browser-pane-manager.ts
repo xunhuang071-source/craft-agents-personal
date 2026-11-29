@@ -28,8 +28,9 @@ import {
   type BrowserInstanceInfo,
   type BrowserDockState,
 } from '../shared/types'
-import { DEFAULT_THEME, loadAppTheme, getAllowRemoteEvaluate } from '@craft-agent/shared/config'
+import { CONFIG_DIR, DEFAULT_THEME, loadAppTheme, getAllowRemoteEvaluate } from '@craft-agent/shared/config'
 import { CodedError } from '@craft-agent/shared/protocol'
+import { BrowserRecentPages } from './browser-recent-pages'
 import { getBrowserLiveFxCornerRadii } from '../shared/browser-live-fx'
 import type {
   IBrowserPaneManager,
@@ -394,6 +395,9 @@ interface LastBrowserAction {
 let instanceCounter = 0
 
 export class BrowserPaneManager implements IBrowserPaneManager {
+  private readonly recentPages = new BrowserRecentPages(join(CONFIG_DIR, 'browser-recent-pages.json'), error => {
+    mainLog.warn('[browser-pane] recent pages could not be stored or read', error instanceof Error ? error.name : '')
+  })
   private instances: Map<string, BrowserInstance> = new Map()
   private destroyingIds: Set<string> = new Set()
   private stateChangeCallback: ((info: BrowserInstanceInfo) => void) | null = null
@@ -2538,12 +2542,13 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   }
 
   private async loadEmptyStatePage(instance: BrowserInstance): Promise<void> {
+    const hash = new URLSearchParams({ recent: JSON.stringify(this.recentPages.list()) }).toString()
     if (VITE_DEV_SERVER_URL) {
-      await instance.pageView.webContents.loadURL(`${VITE_DEV_SERVER_URL}/${BROWSER_EMPTY_STATE_PAGE}`)
+      await instance.pageView.webContents.loadURL(`${VITE_DEV_SERVER_URL}/${BROWSER_EMPTY_STATE_PAGE}#${hash}`)
       return
     }
 
-    await instance.pageView.webContents.loadFile(join(__dirname, `renderer/${BROWSER_EMPTY_STATE_PAGE}`))
+    await instance.pageView.webContents.loadFile(join(__dirname, `renderer/${BROWSER_EMPTY_STATE_PAGE}`), { hash })
   }
 
   private async handleDeepLinkUrl(url: string): Promise<void> {
@@ -2692,6 +2697,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       canGoBack: instance.canGoBack,
       canGoForward: instance.canGoForward,
       themeColor: instance.themeColor,
+      recentPages: this.recentPages.list(),
     }
     instance.toolbarView.webContents.send(TOOLBAR_CHANNELS.STATE_UPDATE, state)
   }
@@ -3850,7 +3856,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       instance.pendingNavigation = { origin: originOf(url), startedAt: Date.now() }
     })
 
-    pageWc.on('did-navigate', (_event, urlFromEvent) => {
+    pageWc.on('did-navigate', (_event, urlFromEvent, httpResponseCode) => {
       const url = typeof pageWc.getURL === 'function' ? pageWc.getURL() : (urlFromEvent || instance.currentUrl)
       this.scopeLogsToCommittedPage(instance, url)
       const previousUrl = instance.currentUrl
@@ -3863,6 +3869,9 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       const normalized = this.normalizePageState(url, pageWc.getTitle())
       instance.currentUrl = normalized.url
       instance.title = normalized.title
+      if (httpResponseCode < 400 && !instance.onInternalPage) {
+        this.recentPages.record(normalized.url, '', 'visit')
+      }
       mainLog.info(`[browser-pane] did-navigate id=${instance.id} from=${previousUrl} to=${instance.currentUrl}`)
       instance.canGoBack = pageWc.canGoBack()
       instance.canGoForward = pageWc.canGoForward()
@@ -3880,7 +3889,9 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       mainLog.info(`[browser-pane] did-redirect-navigation id=${instance.id} url=${url} inPlace=${isInPlace}`)
     })
 
-    pageWc.on('did-navigate-in-page', (_event, urlFromEvent) => {
+    pageWc.on('did-navigate-in-page', (_event, urlFromEvent, isMainFrame) => {
+      if (isMainFrame === false) return
+      const previousUrl = instance.currentUrl
       const url = typeof pageWc.getURL === 'function' ? pageWc.getURL() : (urlFromEvent || instance.currentUrl)
       const normalized = this.normalizePageState(url, instance.title)
       instance.currentUrl = normalized.url
@@ -3888,6 +3899,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       instance.canGoBack = pageWc.canGoBack()
       instance.canGoForward = pageWc.canGoForward()
 
+      if (normalized.url !== previousUrl && !instance.onInternalPage) this.recentPages.record(normalized.url, '', 'visit')
       void this.maybeHandleEmptyStateLaunch(instance, url).then((handled) => {
         if (handled) {
           this.emitStateChange(instance)
@@ -3909,9 +3921,16 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       })
     })
 
+    pageWc.on('did-finish-load', () => {
+      if (instance.onInternalPage) return
+      this.recentPages.record(pageWc.getURL(), pageWc.getTitle(), 'title')
+      this.pushToolbarState(instance)
+    })
+
     pageWc.on('page-title-updated', (_event, title) => {
       const normalized = this.normalizePageState(pageWc.getURL(), title)
       instance.title = normalized.title
+      if (!instance.onInternalPage) this.recentPages.record(normalized.url, title, 'title')
       this.emitStateChange(instance)
       void this.pushToolbarState(instance)
     })
