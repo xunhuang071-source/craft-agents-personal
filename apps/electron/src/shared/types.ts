@@ -673,7 +673,7 @@ export interface ElectronAPI {
   menuSelectAll(): Promise<void>
 
   browserDock?: {
-    update(action: BrowserDockAction, bounds?: { x: number; y: number; width: number; height: number }, tabId?: string): Promise<void>
+    update(action: BrowserDockAction, bounds?: { x: number; y: number; width: number; height: number }, tabId?: string, targetIndex?: number): Promise<void>
     onState(callback: (state: BrowserDockState) => void): () => void
   }
 
@@ -1190,7 +1190,7 @@ declare global {
   }
 }
 
-export type BrowserDockAction = 'open' | 'resize' | 'collapse' | 'close' | 'pop-out' | 'new-tab' | 'select-tab' | 'close-tab'
+export type BrowserDockAction = 'open' | 'resize' | 'collapse' | 'close' | 'pop-out' | 'new-tab' | 'select-tab' | 'close-tab' | 'move-tab'
 export interface BrowserDockState {
   tabs: { id: string; title: string; url: string }[]
   activeId: string | null

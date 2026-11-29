@@ -15,6 +15,8 @@ export function DockedBrowser({ state, maxWidth, onError }: { state: BrowserDock
   const { t } = useTranslation()
   const page = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; width: number } | null>(null)
+  const draggedTab = useRef<string | null>(null)
+  const [dropMarker, setDropMarker] = useState<{ id: string; after: boolean } | null>(null)
   const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem(WIDTH_KEY)) || DEFAULT_WIDTH))
 
   useEffect(() => {
@@ -54,8 +56,8 @@ export function DockedBrowser({ state, maxWidth, onError }: { state: BrowserDock
     localStorage.setItem(WIDTH_KEY, String(next))
   }, [])
 
-  const act = (action: BrowserDockAction, id?: string) => {
-    void window.electronAPI.browserDock?.update(action, undefined, id).catch(() => toast.error(t('toast.failedToCreateBrowser')))
+  const act = (action: BrowserDockAction, id?: string, targetIndex?: number) => {
+    void window.electronAPI.browserDock?.update(action, undefined, id, targetIndex).catch(() => toast.error(t('toast.failedToCreateBrowser')))
   }
   const controlClass = 'grid size-7 shrink-0 place-items-center rounded-lg bg-background text-foreground/65 shadow-minimal hover:bg-foreground/10 focus-visible:outline focus-visible:outline-2'
 
@@ -89,8 +91,51 @@ export function DockedBrowser({ state, maxWidth, onError }: { state: BrowserDock
         }}
       />
       <div className="ml-2 flex min-h-0 flex-1 flex-col overflow-hidden bg-background shadow-middle" style={{ borderRadius: `${RADIUS_INNER}px ${RADIUS_INNER}px ${RADIUS_EDGE}px ${RADIUS_INNER}px` }}>
-        <header className="flex shrink-0 items-center gap-1 px-2 py-1.5">
-          <span className="mr-auto truncate text-xs font-medium">{t('browserDock.title')}</span>
+        <header className="flex min-w-0 shrink-0 items-center gap-1 px-2 py-1.5">
+          <div role="tablist" aria-label={t('browserDock.title')} className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none]" onDragLeave={() => setDropMarker(null)}>
+            {state.tabs.map((tab, index) => (
+              <div key={tab.id}
+                className={`relative flex min-w-20 max-w-44 shrink-0 items-center rounded-lg ${tab.id === state.activeId ? 'bg-foreground/10' : 'hover:bg-foreground/5'}`}
+                onDragOver={event => {
+                  if (!draggedTab.current || draggedTab.current === tab.id) return
+                  event.preventDefault()
+                  event.dataTransfer.dropEffect = 'move'
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  setDropMarker({ id: tab.id, after: event.clientX >= rect.left + rect.width / 2 })
+                }}
+                onDrop={event => {
+                  if (!draggedTab.current) return
+                  event.preventDefault()
+                  const from = state.tabs.findIndex(item => item.id === draggedTab.current)
+                  const rect = event.currentTarget.getBoundingClientRect()
+                  const slot = index + (event.clientX >= rect.left + rect.width / 2 ? 1 : 0)
+                  if (from >= 0) act('move-tab', draggedTab.current, slot > from ? slot - 1 : slot)
+                  draggedTab.current = null
+                  setDropMarker(null)
+                }}>
+                <button role="tab" aria-selected={tab.id === state.activeId} title={tab.url === 'about:blank' ? undefined : tab.url}
+                  className="min-w-0 flex-1 cursor-grab truncate px-2 py-1.5 text-left text-xs active:cursor-grabbing"
+                  draggable={state.tabs.length > 1}
+                  onDragStart={event => {
+                    draggedTab.current = tab.id
+                    event.dataTransfer.effectAllowed = 'move'
+                    event.dataTransfer.setData('text/plain', tab.id)
+                  }}
+                  onDragEnd={() => { draggedTab.current = null; setDropMarker(null) }}
+                  onClick={() => act('select-tab', tab.id)}
+                  onKeyDown={event => {
+                    if (!event.altKey || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return
+                    event.preventDefault()
+                    act('move-tab', tab.id, index + (event.key === 'ArrowLeft' ? -1 : 1))
+                  }}>
+                  {tab.url === 'about:blank' ? t('browserDock.newTab') : tab.title || tab.url}
+                </button>
+                <button aria-label={t('browserDock.closeTab')} className="mx-1 grid size-5 shrink-0 place-items-center rounded hover:bg-foreground/10" onClick={() => act('close-tab', tab.id)}><X className="size-3" /></button>
+                {dropMarker?.id === tab.id && <span aria-hidden="true" className={`pointer-events-none absolute inset-y-1 w-0.5 rounded bg-accent ${dropMarker.after ? 'right-0' : 'left-0'}`} />}
+              </div>
+            ))}
+          </div>
+          <button className={controlClass} title={t('browserDock.newTab')} aria-label={t('browserDock.newTab')} onClick={() => act('new-tab')}><Plus className="size-3.5" /></button>
           <button className={controlClass} title={t('browserDock.collapse')} aria-label={t('browserDock.collapse')} onClick={() => act('collapse')}>
             <PanelRightClose className="size-3.5" />
           </button>
@@ -101,19 +146,6 @@ export function DockedBrowser({ state, maxWidth, onError }: { state: BrowserDock
             <X className="size-3.5" />
           </button>
         </header>
-        <div className="flex min-w-0 shrink-0 items-center gap-1 px-2 pb-1">
-          <div role="tablist" aria-label={t('browserDock.title')} className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
-            {state.tabs.map(tab => (
-              <div key={tab.id} className={`group flex min-w-20 max-w-44 shrink-0 items-center rounded-lg ${tab.id === state.activeId ? 'bg-foreground/10' : 'hover:bg-foreground/5'}`}>
-                <button role="tab" aria-selected={tab.id === state.activeId} title={tab.url === 'about:blank' ? undefined : tab.url} className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-xs" onClick={() => act('select-tab', tab.id)}>
-                  {tab.url === 'about:blank' ? t('browserDock.newTab') : tab.title || tab.url}
-                </button>
-                <button aria-label={t('browserDock.closeTab')} className="mx-1 grid size-5 shrink-0 place-items-center rounded hover:bg-foreground/10" onClick={() => act('close-tab', tab.id)}><X className="size-3" /></button>
-              </div>
-            ))}
-          </div>
-          <button className={controlClass} title={t('browserDock.newTab')} aria-label={t('browserDock.newTab')} onClick={() => act('new-tab')}><Plus className="size-3.5" /></button>
-        </div>
         {/* The native page sits inside the card, with a gutter clear of the full-height sash. */}
         <div ref={page} className="mx-1.5 mb-2 min-h-0 flex-1" />
       </div>

@@ -496,6 +496,16 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     this.layoutAllViews(instance)
   }
 
+  moveDockTab(host: BrowserWindow, id?: string, targetIndex?: number): void {
+    const group = this.dockedPages.get(host)
+    if (!group || !id || targetIndex === undefined || !Number.isInteger(targetIndex)) return
+    const from = group.ids.indexOf(id)
+    if (from < 0 || targetIndex < 0 || targetIndex >= group.ids.length || from === targetIndex) return
+    group.ids.splice(from, 1)
+    group.ids.splice(targetIndex, 0, id)
+    this.emitDockState(host)
+  }
+
   changeDockTab(host: BrowserWindow, action: 'new-tab' | 'select-tab' | 'close-tab', id?: string): void {
     const group = this.dockedPages.get(host)
     if (!group) return
