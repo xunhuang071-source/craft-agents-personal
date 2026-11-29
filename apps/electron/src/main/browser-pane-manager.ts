@@ -415,6 +415,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   // Popup webContents ids captured at registration: a closed popup's `webContents`
   // getter throws, so cleanup must never read it (OSS #1059).
   private popupWebContentsIdByWindow = new WeakMap<BrowserWindow, number>()
+  private readonly observedDockHosts = new WeakSet<BrowserWindow>()
   private readonly dockedPages = new Map<number, { id: string; workspaceId: string }>()
   private readonly dockHosts = new Map<string, { window: BrowserWindow; bounds: Electron.Rectangle }>()
 
@@ -429,12 +430,16 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       const id = this.createInstance(undefined, { show: false, workspaceId })
       page = { id, workspaceId }
       this.dockedPages.set(hostId, page)
-      host.once('closed', () => {
-        if (this.dockedPages.get(hostId)?.id !== id) return
-        this.dockHosts.delete(id)
-        this.dockedPages.delete(hostId)
-        this.destroyInstance(id)
-      })
+      if (!this.observedDockHosts.has(host)) {
+        this.observedDockHosts.add(host)
+        host.once('closed', () => {
+          const page = this.dockedPages.get(hostId)
+          this.dockedPages.delete(hostId)
+          if (!page) return
+          this.dockHosts.delete(page.id)
+          this.destroyInstance(page.id)
+        })
+      }
     }
     const instance = this.instances.get(page.id)!
     if (!this.dockHosts.has(instance.id)) {
@@ -3964,6 +3969,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     })
 
     instance.window.on('hide', () => {
+      if (this.dockHosts.has(instance.id)) return
       instance.isVisible = false
       this.emitStateChange(instance)
       this.updateNativeOverlayState(instance)
