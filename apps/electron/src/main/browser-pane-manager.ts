@@ -253,6 +253,7 @@ interface PopupEvent {
 const MAX_POPUP_EVENTS = 20
 
 interface CreateBrowserInstanceOptions {
+  initialPage?: { url: string; referrer?: Electron.Referrer }
   show?: boolean
   ownerType?: 'session' | 'manual'
   ownerSessionId?: string
@@ -526,6 +527,27 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     this.emitDockState(host)
   }
 
+  private openLinkInDock(instance: BrowserInstance, details: Electron.HandlerDetails): boolean {
+    const dock = this.dockHosts.get(instance.id)
+    const group = dock && this.dockedPages.get(dock.window)
+    if (!dock || !group || group.mode !== 'open' || details.postBody || isSignInPopupUrl(details.url)) return false
+    const isTab = details.disposition === 'background-tab' || details.disposition === 'foreground-tab'
+    // Web apps also use window.open(url, '_blank') without popup features for their tab menu.
+    const isPlainBlankTarget = (!details.frameName || details.frameName === '_blank')
+      && (details.features ?? '').split(',').every(feature => /^(?:|noopener|noreferrer)(?:=(?:1|yes|true))?$/i.test(feature.trim()))
+    if (!isTab && !isPlainBlankTarget) return false
+
+    const id = this.createInstance(undefined, {
+      show: false,
+      workspaceId: group.workspaceId,
+      initialPage: { url: details.url, referrer: details.referrer },
+    })
+    group.ids.splice(group.ids.indexOf(instance.id) + 1, 0, id)
+    if (details.disposition === 'background-tab') this.emitDockState(dock.window)
+    else this.changeDockTab(dock.window, 'select-tab', id)
+    return true
+  }
+
   closeDock(host: BrowserWindow, popOut: boolean): void {
     const group = this.dockedPages.get(host)
     const page = group?.activeId ? this.instances.get(group.activeId) : undefined
@@ -743,7 +765,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       lastLaunchToken: null,
       pageWebContentsId: pageView.webContents.id,
       rendersWhileHidden: false,
-      onInternalPage: true, // the empty-state page loads first
+      onInternalPage: !options?.initialPage,
       pendingNavigation: null,
       logOrigin: null,
       logScopeStartedAt: 0,
@@ -777,9 +799,12 @@ export class BrowserPaneManager implements IBrowserPaneManager {
           this.markToolbarReady(instance, 'toolbar-load-finalized')
         }
       })
-    void this.loadEmptyStatePage(instance).catch((error) => {
-      mainLog.warn(`[browser-pane] empty-state load failed id=${instance.id}: ${error instanceof Error ? error.message : String(error)}`)
-      void pageView.webContents.loadURL('about:blank')
+    const initialPage = options?.initialPage
+    const initialLoad = initialPage
+      ? pageView.webContents.loadURL(initialPage.url, initialPage.referrer?.url ? { httpReferrer: initialPage.referrer } : undefined)
+      : this.loadEmptyStatePage(instance)
+    void initialLoad.catch(error => {
+      mainLog.warn(`[browser-pane] initial page load failed id=${instance.id}: ${error instanceof Error ? error.message : String(error)}`)
     })
 
     return instanceId
@@ -4026,6 +4051,8 @@ export class BrowserPaneManager implements IBrowserPaneManager {
         mainLog.warn(`[browser-pane] window-open denied id=${instance.id} reason=unsupported_protocol protocol=${parsed.protocol} url=${details.url}`)
         return { action: 'deny' }
       }
+
+      if (this.openLinkInDock(instance, details)) return { action: 'deny' }
 
       const openSignIn = this.findOpenSignInPopup(details.url, instance.id)
       if (openSignIn) {
