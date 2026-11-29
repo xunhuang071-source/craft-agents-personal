@@ -1,3 +1,4 @@
+import { NOTION_QUOTE_CHANNEL, type NotionBrowserQuote } from '../shared/notion-browser-quote'
 /**
  * WS-mode preload — replaces the full IPC preload (index.ts).
  *
@@ -425,6 +426,11 @@ api.browserDock = {
     const listener = (_event: Electron.IpcRendererEvent, state: import('../shared/types').BrowserDockState) => callback(state)
     ipcRenderer.on('browser-dock:state', listener)
     return () => ipcRenderer.removeListener('browser-dock:state', listener)
+  },
+  onNotionQuote: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, quote: NotionBrowserQuote) => callback(quote)
+    ipcRenderer.on(NOTION_QUOTE_CHANNEL, listener)
+    return () => ipcRenderer.removeListener(NOTION_QUOTE_CHANNEL, listener)
   },
 }
 

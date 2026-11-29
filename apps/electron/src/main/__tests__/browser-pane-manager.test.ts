@@ -20,6 +20,7 @@ function createMockWebContents() {
   const listeners: Record<string, Function[]> = {}
   let currentUrl = 'about:blank'
   return {
+    ipc: { on: mock(() => {}) },
     id: nextMockWebContentsId++,
     userAgent: 'Mock Chrome Electron/99.0.0',
     session: {},

@@ -1,3 +1,5 @@
+import { useAtom } from "jotai"
+import { NotionQuoteCard, formatNotionQuote, notionQuoteDrafts } from "./input/NotionQuoteCard"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 import { useEffect, useState, useMemo, useCallback } from "react"
@@ -134,6 +136,7 @@ interface ChatDisplayProps {
   onSendMessage: (message: string, attachments?: FileAttachment[], skillSlugs?: string[]) => void
   onOpenFile: (path: string) => void
   onOpenUrl: (url: string) => void
+  enableNotionQuotes?: boolean
   // Model selection
   currentModel: string
   onModelChange: (model: string, connection?: string) => void
@@ -442,6 +445,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   onSendMessage,
   onOpenFile,
   onOpenUrl,
+  enableNotionQuotes = false,
   currentModel,
   onModelChange,
   onConnectionChange,
@@ -504,6 +508,30 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   // Panel focus state (for multi-panel auto-scroll behavior)
   const appShellContext = useAppShellContext()
   const isFocusedPanel = appShellContext?.isFocusedPanel ?? true
+  const [notionDrafts, setNotionDrafts] = useAtom(notionQuoteDrafts)
+  const quoteSessionId = enableNotionQuotes ? session?.id : undefined
+  const notionQuote = quoteSessionId ? notionDrafts[quoteSessionId] : undefined
+
+  useEffect(() => {
+    if (!quoteSessionId || !isFocusedPanel || !window.electronAPI.browserDock) return
+    return window.electronAPI.browserDock.onNotionQuote?.(quote => {
+      setNotionDrafts(drafts => {
+        const previous = drafts[quoteSessionId]
+        if (previous?.text === quote.text && previous.url === quote.url) return drafts
+        return { ...drafts, [quoteSessionId]: { ...quote, note: '' } }
+      })
+    })
+  }, [quoteSessionId, isFocusedPanel, setNotionDrafts])
+
+  const removeNotionQuote = () => {
+    if (!quoteSessionId) return
+    setNotionDrafts(drafts => {
+      const next = { ...drafts }
+      delete next[quoteSessionId]
+      return next
+    })
+  }
+
 
   // Input is only disabled when explicitly disabled (e.g., agent needs activation)
   // User can type during streaming - submitting will stop the stream and send
@@ -1236,7 +1264,11 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
 
     // Force stick-to-bottom when user sends a message
     isStickToBottomRef.current = true
-    onSendMessage(normalizedMessage, attachments, skillSlugs)
+    const content = notionQuote
+      ? [normalizedMessage, formatNotionQuote(notionQuote)].filter(Boolean).join('\n\n')
+      : normalizedMessage
+    onSendMessage(content, attachments, skillSlugs)
+    if (notionQuote) removeNotionQuote()
 
     // Persist sent marker on follow-up annotations so TurnCard can distinguish
     // sent vs pending follow-ups. If user edits a follow-up later, TurnCard
@@ -1970,6 +2002,12 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                 contextWindow: session.tokenUsage?.contextWindow,
                 contextUsage: session.tokenUsage?.contextUsage,
               },
+              notionQuoteCard: notionQuote && quoteSessionId && (
+                <NotionQuoteCard key={quoteSessionId} draft={notionQuote} onRemove={removeNotionQuote}
+                  onNoteChange={note => setNotionDrafts(drafts => ({
+                    ...drafts, [quoteSessionId]: { ...notionQuote, note },
+                  }))} />
+              ),
               followUpItems: followUpInputItems,
               onFollowUpClick: handleFollowUpChipClick,
               onFollowUpIndexClick: handleFollowUpIndexClick,

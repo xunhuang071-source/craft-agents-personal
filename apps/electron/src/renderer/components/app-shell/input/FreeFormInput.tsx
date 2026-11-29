@@ -215,6 +215,7 @@ export interface FreeFormInputProps {
   contextStatus?: ContextStatus
   /** Follow-up annotations shown as context chips above the input */
   followUpItems?: FollowUpInputItem[]
+  notionQuoteCard?: React.ReactNode
   /** Callback when user clicks a follow-up chip body */
   onFollowUpClick?: (item: FollowUpInputItem, anchor?: { x: number; y: number }) => void
   /** Callback when user clicks the follow-up index badge */
@@ -300,6 +301,7 @@ export function FreeFormInput({
   isEmptySession = false,
   contextStatus,
   followUpItems = [],
+  notionQuoteCard,
   onFollowUpClick,
   onFollowUpIndexClick,
   compactMode = false,
@@ -1182,7 +1184,7 @@ export function FreeFormInput({
 
   // Submit message - backend handles queueing and interruption
   const submitMessage = React.useCallback(() => {
-    const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0
+    const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0 || !!notionQuoteCard
     if (!hasContent || disabled) return false
 
     // Tutorial may disable sending to guide user through specific steps
@@ -1223,7 +1225,7 @@ export function FreeFormInput({
     })
 
     return true
-  }, [input, attachments, followUpItems, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, skills, sources, optimisticSourceSlugs, onSourcesChange, onWorkingDirectoryChange, homeDir])
+  }, [input, attachments, followUpItems, notionQuoteCard, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, skills, sources, optimisticSourceSlugs, onSourcesChange, onWorkingDirectoryChange, homeDir])
 
   // Listen for craft:submit-input events (simulate pressing the Send button)
   React.useEffect(() => {
@@ -1491,7 +1493,7 @@ export function FreeFormInput({
     return () => window.clearTimeout(timer)
   }, [followUpLayoutKey])
 
-  const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0
+  const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0 || !!notionQuoteCard
 
   // Pre-flight image-support check: warn when staged images would be silently
   // stripped by Pi SDK because the active custom-endpoint model is text-only.
@@ -1613,6 +1615,7 @@ export function FreeFormInput({
 
         {/* Follow-up context chips */}
         <AnimatePresence initial={false}>
+          {notionQuoteCard}
           {followUpItems.length > 0 && (
             <motion.div
               key="follow-up-chips"

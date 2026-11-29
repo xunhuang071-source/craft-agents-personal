@@ -675,6 +675,7 @@ export interface ElectronAPI {
   browserDock?: {
     update(action: BrowserDockAction, bounds?: { x: number; y: number; width: number; height: number }, tabId?: string, targetIndex?: number): Promise<void>
     onState(callback: (state: BrowserDockState) => void): () => void
+    onNotionQuote(callback: (quote: import('./notion-browser-quote').NotionBrowserQuote) => void): () => void
   }
 
   // Browser pane management

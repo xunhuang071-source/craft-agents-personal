@@ -431,7 +431,7 @@ async function main(): Promise<void> {
   if (existsSync(toolbarPreloadCjsPath)) rmSync(toolbarPreloadCjsPath);
 
   // Build main and preload entries in parallel
-  const [mainResult, preloadResult, toolbarPreloadResult] = await Promise.all([
+  const [mainResult, preloadResult, toolbarPreloadResult, pagePreloadResult] = await Promise.all([
     runEsbuild(
       "apps/electron/src/main/index.ts",
       "apps/electron/dist/main.cjs",
@@ -446,6 +446,10 @@ async function main(): Promise<void> {
       "apps/electron/src/preload/browser-toolbar.ts",
       "apps/electron/dist/browser-toolbar-preload.cjs"
     ),
+    runEsbuild(
+      "apps/electron/src/preload/browser-page.ts",
+      "apps/electron/dist/browser-page-preload.cjs"
+    ),
   ]);
 
   if (!mainResult.success) {
@@ -455,6 +459,11 @@ async function main(): Promise<void> {
 
   if (!preloadResult.success) {
     console.error("❌ Preload build failed:", preloadResult.error);
+    process.exit(1);
+  }
+
+  if (!pagePreloadResult.success) {
+    console.error("❌ Browser page preload build failed:", pagePreloadResult.error);
     process.exit(1);
   }
 
@@ -563,6 +572,18 @@ async function main(): Promise<void> {
   await toolbarPreloadContext.watch();
   esbuildContexts.push(toolbarPreloadContext);
   console.log("👀 Watching browser toolbar preload...");
+
+  const pagePreloadContext = await esbuild.context({
+    entryPoints: [join(ROOT_DIR, "apps/electron/src/preload/browser-page.ts")],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    outfile: join(ROOT_DIR, "apps/electron/dist/browser-page-preload.cjs"),
+    external: ["electron"],
+    logLevel: "info",
+  });
+  await pagePreloadContext.watch();
+  esbuildContexts.push(pagePreloadContext);
 
   // 5. Start Electron (build already verified)
   console.log("🚀 Starting Electron...\n");

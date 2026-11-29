@@ -820,6 +820,7 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
           <ChatDisplay
             ref={chatDisplayRef}
             session={session}
+            enableNotionQuotes
             onSendMessage={(message, attachments, skillSlugs) => {
               if (session) {
                 onSendMessage(session.id, message, attachments, skillSlugs)

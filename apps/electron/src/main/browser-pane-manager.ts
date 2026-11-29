@@ -28,6 +28,7 @@ import {
   type BrowserInstanceInfo,
   type BrowserDockState,
 } from '../shared/types'
+import { NOTION_QUOTE_CHANNEL, notionPageUrl } from '../shared/notion-browser-quote'
 import { CONFIG_DIR, DEFAULT_THEME, loadAppTheme, getAllowRemoteEvaluate } from '@craft-agent/shared/config'
 import { CodedError } from '@craft-agent/shared/protocol'
 import { BrowserRecentPages } from './browser-recent-pages'
@@ -689,6 +690,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
     const pageView = new BrowserView({
       webPreferences: {
+        preload: join(__dirname, 'browser-page-preload.cjs'),
         partition: SESSION_PARTITION,
         session: ses,
         contextIsolation: true,
@@ -3889,6 +3891,17 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       if (!(details?.isMainFrame ?? isMainFrame) || (details?.isSameDocument ?? isInPlace) || !url) return
       instance.onInternalPage = this.isBrowserEmptyStateUrl(url)
       instance.pendingNavigation = { origin: originOf(url), startedAt: Date.now() }
+    })
+
+    pageWc.ipc.on(NOTION_QUOTE_CHANNEL, (event, selectionUrl: unknown, text: unknown) => {
+      const dock = this.dockHosts.get(instance.id)
+      if (!dock || dock.window.isDestroyed() || !dock.window.isFocused() || !instance.isVisible) return
+      const group = this.dockedPages.get(dock.window)
+      if (group?.mode !== 'open' || group.activeId !== instance.id || event.senderFrame !== pageWc.mainFrame) return
+      const currentUrl = pageWc.getURL()
+      const url = notionPageUrl(currentUrl)
+      if (!url || selectionUrl !== currentUrl || typeof text !== 'string' || !text.trim()) return
+      dock.window.webContents.send(NOTION_QUOTE_CHANNEL, { text, url, title: pageWc.getTitle() || url })
     })
 
     pageWc.on('did-navigate', (_event, urlFromEvent, httpResponseCode) => {

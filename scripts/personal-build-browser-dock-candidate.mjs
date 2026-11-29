@@ -17,6 +17,8 @@ const staging = fs.mkdtempSync(path.join(work, 'browser-dock-')), renderer = pat
 const preload = path.join(staging, 'bootstrap-preload.cjs')
 const main = path.join(staging, 'main.cjs')
 const relMain = 'Contents/Resources/app/dist/main.cjs'
+const pagePreload = path.join(staging, 'browser-page-preload.cjs')
+const relPagePreload = 'Contents/Resources/app/dist/browser-page-preload.cjs'
 const relPreload = 'Contents/Resources/app/dist/bootstrap-preload.cjs'
 const bun = path.join(base, 'Contents/Resources/app/vendor/bun/bun')
 function run(command, args) { const p = spawnSync(command, args, { cwd: root, stdio: 'inherit', env: { PATH: process.env.PATH, HOME: staging, NODE_OPTIONS: '--max-old-space-size=6144' } }); if (p.error || p.status !== 0) throw Error(`${path.basename(command)} failed (${p.error?.message || p.status})`) }
@@ -33,11 +35,14 @@ run(path.join(root, 'node_modules/.bin/esbuild'), ['apps/electron/src/main/index
   '--alias:abort-controller=./apps/electron/src/main/shims/abort-controller.cjs', ...defines.map(key => `--define:process.env.${key}=""`)])
 run(bun, ['run', 'esbuild', 'apps/electron/src/preload/bootstrap.ts', '--bundle', '--platform=node', '--format=cjs', `--outfile=${preload}`, '--external:electron'])
 run('node', ['--check', preload])
+run(bun, ['run', 'esbuild', 'apps/electron/src/preload/browser-page.ts', '--bundle', '--platform=node', '--format=cjs', `--outfile=${pagePreload}`, '--external:electron'])
+run('node', ['--check', pagePreload])
 run(bun, ['node_modules/vite/bin/vite.js', 'build', '--config', 'apps/electron/vite.config.ts', '--outDir', renderer, '--emptyOutDir'])
 const lock = structuredClone(baseline); lock.version = version; lock.frozen.rendererTreeSha256 = tree(renderer)
 lock.previousAcceptance = baseline.acceptance
 lock.acceptance = { version, installedByUser: false, manualReview: 'pending', publicationAuthorizedByUser: false }
 lock.frozen.files[relPreload] = sha(preload)
+lock.frozen.files[relPagePreload] = sha(pagePreload)
 lock.expectedBuild.mainSha256 = sha(main)
 lock.browserDockUpdate = { baselineVersion: baseline.version, upstreamPullRequest: 495 }
 fs.mkdirSync(out)
@@ -45,6 +50,7 @@ const relRenderer = 'Contents/Resources/app/dist/renderer'
 fs.cpSync(base, app, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: source => { const rel = path.relative(base, source); return rel !== relRenderer && !rel.startsWith(relRenderer + path.sep) } })
 fs.cpSync(renderer, path.join(app, relRenderer), { recursive: true, preserveTimestamps: true })
 fs.copyFileSync(preload, path.join(app, relPreload))
+fs.copyFileSync(pagePreload, path.join(app, relPagePreload))
 fs.copyFileSync(main, path.join(app, relMain))
 fs.writeFileSync(path.join(out, 'component-lock.json'), JSON.stringify(lock, null, 2) + '\n')
 fs.copyFileSync(path.join(staging, 'baseline-application-files.json'), path.join(out, 'baseline-application-files.json'))

@@ -44,7 +44,8 @@ def allowed(rel):
     common = (rel == 'Contents/Resources/app/dist/main.cjs' or
               '_CodeSignature/' in rel or rel == executable)
     if a.scope == 'browser-dock':
-        return (common or rel == 'Contents/Resources/app/dist/bootstrap-preload.cjs' or
+        return (common or rel in {'Contents/Resources/app/dist/bootstrap-preload.cjs',
+                                  'Contents/Resources/app/dist/browser-page-preload.cjs'} or
                 rel.startswith('Contents/Resources/app/dist/renderer/'))
     if a.scope == 'context-openai':
         return common or rel == 'Contents/Resources/app/dist/interceptor.cjs'
