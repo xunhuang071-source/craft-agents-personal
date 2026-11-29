@@ -528,7 +528,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   useEffect(() => {
     if (!quoteSessionId || !isFocusedPanel || !window.electronAPI.browserDock) return
     return window.electronAPI.browserDock.onNotionQuote?.(quote => {
-      const draft = { ...quote, id: crypto.randomUUID(), note: '' }
+      const draft = { ...quote, id: crypto.randomUUID(), note: quote.note ?? '' }
       setNotionDrafts(drafts => {
         const previous = drafts[quoteSessionId] ?? emptyNotionQuotes
         return { ...drafts, [quoteSessionId]: [...previous, draft] }
@@ -1150,7 +1150,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     })),
     ...notionQuotes.map(quote => ({
       id: quote.id,
-      source: { title: quote.title, url: quote.url },
+      source: { title: quote.title, url: quote.url, kind: quote.kind },
       noteLabel: normalizeFollowUpText(quote.note) || quote.title,
       selectedText: truncateForChipTooltip(quote.text, 260),
     })),
@@ -1288,7 +1288,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     const hasBaseMessage = message.trim().length > 0
     const followUpSection = formatFollowUpSection([
       ...pendingFollowUpAnnotations,
-      ...notionQuotes.map(({ text, note, title, url }) => ({ selectedText: text, note, source: { title, url } })),
+      ...notionQuotes.map(({ text, note, title, url, kind, reference }) => ({ selectedText: text, note, source: { title, url, kind, reference } })),
     ], { includeTopSeparator: hasBaseMessage })
     const messageWithFollowUps = followUpSection.length > 0
       ? (hasBaseMessage ? `${message}\n\n${followUpSection}` : followUpSection)

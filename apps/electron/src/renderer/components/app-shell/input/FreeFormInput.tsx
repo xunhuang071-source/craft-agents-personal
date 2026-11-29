@@ -123,7 +123,7 @@ function shuffleArray<T>(array: T[]): T[] {
 }
 
 export type FollowUpInputItem = ({ messageId: string; annotationId: string; source?: undefined }
-  | { source: { title: string; url: string } }) & {
+  | { source: { title: string; url: string; kind?: 'web' | 'review' } }) & {
   id: string
   index?: number
   noteLabel: string
@@ -1635,7 +1635,7 @@ export function FreeFormInput({
                         <motion.button
                           key={item.id}
                           type="button"
-                          aria-label={item.source ? `${t('browserDock.quote')} ${chipIndex}` : undefined}
+                          aria-label={item.source ? `${item.source.kind === 'review' ? t('browserDock.visualReviewQuote') : item.source.kind === 'web' ? t('browserDock.webQuote') : t('browserDock.quote')} ${chipIndex}` : undefined}
                           layout={animateFollowUpLayout}
                           initial={{ opacity: 0, y: 6, scale: 0.98 }}
                           animate={{ opacity: 1, y: 0, scale: 1 }}

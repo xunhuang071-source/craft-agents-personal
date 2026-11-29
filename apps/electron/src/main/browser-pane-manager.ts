@@ -1,3 +1,5 @@
+import { mkdir, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 /**
  * BrowserPaneManager
  *
@@ -28,7 +30,7 @@ import {
   type BrowserInstanceInfo,
   type BrowserDockState,
 } from '../shared/types'
-import { NOTION_QUOTE_CHANNEL, notionPageUrl } from '../shared/notion-browser-quote'
+import { NOTION_QUOTE_CHANNEL, VISUAL_REVIEW_IMPORT_CHANNEL, WEB_ANNOTATION_MODE_CHANNEL, WEB_ANNOTATION_CAPTURE_CHANNEL, notionPageUrl, type NotionBrowserQuote } from '../shared/notion-browser-quote'
 import { CONFIG_DIR, DEFAULT_THEME, loadAppTheme, getAllowRemoteEvaluate } from '@craft-agent/shared/config'
 import { CodedError } from '@craft-agent/shared/protocol'
 import { BrowserRecentPages } from './browser-recent-pages'
@@ -427,6 +429,18 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     workspaceId: string; ids: string[]; activeId: string | null; mode: 'open' | 'collapsed' | 'popup'
   }>()
   private readonly dockHosts = new Map<string, { window: BrowserWindow; bounds: Electron.Rectangle }>()
+
+  readVisualReviewFeedback?: (url: string, submissionId: string) => Promise<NotionBrowserQuote[]>
+
+  private readonly webAnnotationModes = new WeakMap<BrowserInstance, 'off' | 'element' | 'region'>()
+
+  setDockAnnotationMode(host: BrowserWindow, mode: 'off' | 'element' | 'region'): void {
+    const id = this.dockedPages.get(host)?.activeId
+    const instance = id ? this.instances.get(id) : undefined
+    if (!instance || !this.dockHosts.has(instance.id)) return
+    this.webAnnotationModes.set(instance, mode)
+    instance.pageView.webContents.send(WEB_ANNOTATION_MODE_CHANNEL, mode)
+  }
 
   getDockState(host: BrowserWindow): BrowserDockState {
     const group = this.dockedPages.get(host)
@@ -3922,6 +3936,55 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       dock.window.webContents.send(NOTION_QUOTE_CHANNEL, { text, url, title: pageWc.getTitle() || url })
     })
 
+    pageWc.ipc.on(VISUAL_REVIEW_IMPORT_CHANNEL, async (event, submissionId: unknown, assetId: unknown) => {
+      const dock = this.dockHosts.get(instance.id)
+      if (!dock || dock.window.isDestroyed() || event.senderFrame !== pageWc.mainFrame
+        || typeof submissionId !== 'string' || !Number.isInteger(assetId)) return
+      const group = this.dockedPages.get(dock.window)
+      if (group?.mode !== 'open' || group.activeId !== instance.id) return
+      const currentUrl = pageWc.getURL()
+      try {
+        const url = new URL(currentUrl)
+        url.searchParams.set('asset', String(assetId))
+        for (const quote of await this.readVisualReviewFeedback?.(url.href, submissionId) ?? []) {
+          if (dock.window.isDestroyed() || group.activeId !== instance.id || pageWc.getURL() !== currentUrl) return
+          dock.window.webContents.send(NOTION_QUOTE_CHANNEL, quote)
+        }
+      } catch (error) {
+        mainLog.warn('[browser-pane] failed to import visual review feedback', error)
+      }
+    })
+
+    pageWc.ipc.on(WEB_ANNOTATION_CAPTURE_CHANNEL, async (event, selectionUrl: unknown, text: unknown, rect?: Electron.Rectangle) => {
+      const dock = this.dockHosts.get(instance.id)
+      const mode = this.webAnnotationModes.get(instance)
+      if (!mode || mode === 'off' || !dock || dock.window.isDestroyed() || this.dockedPages.get(dock.window)?.activeId !== instance.id
+        || event.senderFrame !== pageWc.mainFrame || typeof text !== 'string' || !text.trim()) return
+      const url = pageWc.getURL()
+      if (url !== selectionUrl || !/^https?:\/\//i.test(url)) return
+      const title = pageWc.getTitle() || url
+      let reference: string | undefined
+      if (rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) {
+        const bounds = instance.pageView.getBounds()
+        const x = Math.max(0, Math.ceil(rect.x)), y = Math.max(0, Math.ceil(rect.y))
+        const width = Math.min(bounds.width, Math.floor(rect.x + rect.width)) - x
+        const height = Math.min(bounds.height, Math.floor(rect.y + rect.height)) - y
+        if (width > 0 && height > 0) {
+          try {
+            const screenshot = await pageWc.capturePage({ x, y, width, height })
+            if (!screenshot.isEmpty()) {
+              const directory = join(CONFIG_DIR, 'visual-review', 'web-captures')
+              await mkdir(directory, { recursive: true, mode: 0o700 })
+              reference = join(directory, `${randomUUID()}.png`)
+              await writeFile(reference, screenshot.toPNG(), { mode: 0o600 })
+            }
+          } catch (error) { mainLog.warn('[browser-pane] failed to capture annotation area', error) }
+        }
+      }
+      if (dock.window.isDestroyed() || pageWc.isDestroyed() || pageWc.getURL() !== url || !this.dockHosts.has(instance.id)) return
+      dock.window.webContents.send(NOTION_QUOTE_CHANNEL, { text: text.slice(0, 12000), url, title, kind: 'web', reference })
+    })
+
     pageWc.on('did-navigate', (_event, urlFromEvent, httpResponseCode) => {
       const url = typeof pageWc.getURL === 'function' ? pageWc.getURL() : (urlFromEvent || instance.currentUrl)
       this.scopeLogsToCommittedPage(instance, url)
@@ -3988,6 +4051,8 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     })
 
     pageWc.on('did-finish-load', () => {
+      const mode = this.webAnnotationModes.get(instance)
+      if (mode && mode !== 'off') pageWc.send(WEB_ANNOTATION_MODE_CHANNEL, mode)
       if (instance.onInternalPage) return
       this.recentPages.record(pageWc.getURL(), pageWc.getTitle(), 'title')
       this.pushToolbarState(instance)

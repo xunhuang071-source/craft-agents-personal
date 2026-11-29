@@ -55,7 +55,7 @@ fs.copyFileSync(main, path.join(app, relMain))
 const reviewDirectory = path.join(app, 'Contents/Resources/app/dist/resources/visual-review')
 const reviewManifestPath = path.join(reviewDirectory, 'module-manifest.json')
 const reviewManifest = JSON.parse(fs.readFileSync(reviewManifestPath, 'utf8'))
-for (const file of ['app.js', 'index.html']) {
+for (const file of ['app.js', 'index.html', 'html-bridge.js']) {
   const destination = path.join(reviewDirectory, file)
   fs.copyFileSync(path.join(root, 'extensions/visual-review', file), destination)
   reviewManifest.files[file] = sha(destination)

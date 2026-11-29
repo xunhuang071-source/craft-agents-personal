@@ -487,6 +487,7 @@ app.whenReady().then(async () => {
     // Initialize browser pane manager (always — even in headless, for deps wiring)
     browserPaneManager = new BrowserPaneManager()
     browserPaneManager.setWindowManager(windowManager)
+    browserPaneManager.readVisualReviewFeedback = async (url, id) => await visualReviewHost?.readFeedback(url, id) ?? []
     browserPaneManager.registerToolbarIpc()
     browserPaneManager.registerCapabilityIpc()
     ipcMain.handle('browser-dock:open-target', (event, target: string, kind: 'url' | 'html') => {
@@ -505,6 +506,11 @@ app.whenReady().then(async () => {
       try { url = new URL(target) } catch { return false }
       browserPaneManager.openDockUrl(host, workspaceId, url.href)
       return true
+    })
+    ipcMain.handle('browser-dock:annotation-mode', (event, mode: 'off' | 'element' | 'region') => {
+      const host = windowManager?.getWindowByWebContentsId(event.sender.id)
+      if (!host || event.senderFrame !== event.sender.mainFrame || !['off', 'element', 'region'].includes(mode)) return
+      browserPaneManager?.setDockAnnotationMode(host, mode)
     })
     ipcMain.handle('browser-dock:update', (event, action: import('../shared/types').BrowserDockAction, bounds?: Electron.Rectangle, tabId?: string, targetIndex?: number) => {
       const host = windowManager?.getWindowByWebContentsId(event.sender.id)

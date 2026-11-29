@@ -1,6 +1,6 @@
 // Main-window BrowserView positioning follows Craft Agents OSS PR #495.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PanelRightClose, Plus, SquareArrowOutUpRight, X } from 'lucide-react'
+import { PanelRightClose, Plus, SquareArrowOutUpRight, X, Scan, ScanLine } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { BrowserDockAction, BrowserDockState } from '../../../shared/types'
@@ -17,6 +17,18 @@ export function DockedBrowser({ state, maxWidth, onError }: { state: BrowserDock
   const drag = useRef<{ x: number; width: number } | null>(null)
   const draggedTab = useRef<string | null>(null)
   const [dropMarker, setDropMarker] = useState<{ id: string; after: boolean } | null>(null)
+  const [annotationModes, setAnnotationModes] = useState<Record<string, 'element' | 'region'>>({})
+  const toggleAnnotation = (mode: 'element' | 'region') => {
+    const id = state.activeId
+    if (!id) return
+    const next = annotationModes[id] === mode ? 'off' : mode
+    void window.electronAPI.browserDock?.setAnnotationMode(next).then(() => setAnnotationModes(modes => {
+      const updated = { ...modes }
+      if (next === 'off') delete updated[id]
+      else updated[id] = next
+      return updated
+    })).catch(() => toast.error(t('toast.failedToCreateBrowser')))
+  }
   const [width, setWidth] = useState(() => clampWidth(Number(localStorage.getItem(WIDTH_KEY)) || DEFAULT_WIDTH))
 
   useEffect(() => {
@@ -59,6 +71,8 @@ export function DockedBrowser({ state, maxWidth, onError }: { state: BrowserDock
   const act = (action: BrowserDockAction, id?: string, targetIndex?: number) => {
     void window.electronAPI.browserDock?.update(action, undefined, id, targetIndex).catch(() => toast.error(t('toast.failedToCreateBrowser')))
   }
+  const activeUrl = state.tabs.find(tab => tab.id === state.activeId)?.url ?? ''
+  const canAnnotate = /^https?:\/\//i.test(activeUrl) && !/^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f-]{36}\//i.test(activeUrl)
   const controlClass = 'grid size-7 shrink-0 place-items-center rounded-lg bg-background text-foreground/65 shadow-minimal hover:bg-foreground/10 focus-visible:outline focus-visible:outline-2'
 
   return (
@@ -135,6 +149,12 @@ export function DockedBrowser({ state, maxWidth, onError }: { state: BrowserDock
               </div>
             ))}
           </div>
+          {canAnnotate && (
+            <>
+              <button className={controlClass + ' aria-pressed:bg-accent/25'} title={t('browserDock.annotateElement')} aria-label={t('browserDock.annotateElement')} aria-pressed={!!state.activeId && annotationModes[state.activeId] === 'element'} onClick={() => toggleAnnotation('element')}><ScanLine className="size-3.5" /></button>
+              <button className={controlClass + ' aria-pressed:bg-accent/25'} title={t('browserDock.annotateRegion')} aria-label={t('browserDock.annotateRegion')} aria-pressed={!!state.activeId && annotationModes[state.activeId] === 'region'} onClick={() => toggleAnnotation('region')}><Scan className="size-3.5" /></button>
+            </>
+          )}
           <button className={controlClass} title={t('browserDock.newTab')} aria-label={t('browserDock.newTab')} onClick={() => act('new-tab')}><Plus className="size-3.5" /></button>
           <button className={controlClass} title={t('browserDock.collapse')} aria-label={t('browserDock.collapse')} onClick={() => act('collapse')}>
             <PanelRightClose className="size-3.5" />

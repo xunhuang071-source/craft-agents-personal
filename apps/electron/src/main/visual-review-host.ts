@@ -1,6 +1,6 @@
 import { createServer, type Server, type IncomingMessage } from 'node:http'
 import { randomUUID, createHash } from 'node:crypto'
-import { mkdir, writeFile, rename, realpath, stat } from 'node:fs/promises'
+import { mkdir, writeFile, rename, realpath, stat, readFile } from 'node:fs/promises'
 import { readFileSync, unlinkSync } from 'node:fs'
 import { join, extname, resolve, isAbsolute } from 'node:path'
 
@@ -25,6 +25,7 @@ export class VisualReviewHost {
   private token = randomUUID()
   private workers = new Set<ReviewWorker>()
   private pending = new Map<string, Promise<ReviewLinks>>()
+  private readonly sessions = new Map<string, { output: string; files: string[] }>()
   private stopped = false
   private runtimePath: string
   constructor(private options: ReviewHostOptions) {
@@ -90,16 +91,39 @@ export class VisualReviewHost {
     job.catch(() => this.pending.delete(key))
     return job
   }
+  async readFeedback(pageUrl: string, submissionId: string): Promise<Array<{ text: string; note: string; reference: string; title: string; url: string; kind: 'review' }>> {
+    if (!/^[0-9a-f-]{36}$/.test(submissionId)) return []
+    const page = new URL(pageUrl)
+    const assetIndex = Number(page.searchParams.get('asset') ?? '0')
+    page.search = ''
+    page.hash = ''
+    const review = this.sessions.get(page.href)
+    const source = review?.files[assetIndex]
+    if (!review || !source) return []
+    const reference = join(review.output, `${submissionId}.json`)
+    if ((await stat(reference)).size > 8 * 1024 * 1024) return []
+    const batch = JSON.parse(await readFile(reference, 'utf8'))
+    if (batch.asset?.path !== source || batch.submissionId !== submissionId || !Array.isArray(batch.annotations)) return []
+    const title = source.split(/[\\/]/).at(-1) || source
+    return batch.annotations.slice(0, 100).flatMap((item: { text?: unknown; anchor?: { kind?: string; quote?: string; text?: string; selector?: string; x?: number; y?: number } }, index: number) => {
+      if (typeof item.text !== 'string' || !item.anchor) return []
+      const anchor = item.anchor
+      const text = anchor.quote || anchor.text || anchor.selector || (anchor.kind === 'point' ? `点位 (${anchor.x}, ${anchor.y})` : `画面选区 ${index + 1}`)
+      return [{ text, note: item.text, reference, title, url: pageUrl, kind: 'review' }]
+    })
+  }
+
   private launch(key: string, files: string[], output: string): Promise<ReviewLinks> {
     return new Promise((done, reject) => {
       const worker = this.options.spawnWorker(join(this.options.resourcesDirectory, 'server.cjs'), [output, ...files])
       this.workers.add(worker)
-      let settled = false, buffer = ''
+      let settled = false, buffer = '', pageUrl: string | undefined
       const timeout = setTimeout(() => { worker.kill(); fail(new Error('Visual review startup timed out')) }, this.options.startupTimeoutMs ?? 15000)
       const fail = (error: Error) => { clearTimeout(timeout); if (!settled) { settled = true; reject(error) } }
       worker.once('error', () => { worker.kill(); fail(new Error('Visual review worker failed to start')) })
       worker.once('exit', () => {
         this.workers.delete(worker); this.pending.delete(key)
+        if (pageUrl) this.sessions.delete(pageUrl)
         fail(new Error('Visual review worker exited before it was ready'))
       })
       worker.stdout?.on('data', data => {
@@ -112,6 +136,8 @@ export class VisualReviewHost {
           if (url.protocol !== 'http:' || url.hostname !== '127.0.0.1' || !/^\/[-a-f0-9]{36}\/$/.test(url.pathname)) throw new Error('Invalid worker URL')
           if (this.stopped) { worker.kill(); throw new Error('Review host stopped') }
           settled = true; clearTimeout(timeout)
+          pageUrl = url.href
+          this.sessions.set(pageUrl, { output, files })
           done({ version: this.options.version, url: url.href, links: files.map((file, i) => ({ file, url: `${url.href}?asset=${i}` })) })
         } catch { worker.kill(); fail(new Error('Invalid visual review startup response')) }
       })
@@ -121,7 +147,7 @@ export class VisualReviewHost {
     if (this.stopped) return
     this.stopped = true
     for (const worker of this.workers) worker.kill()
-    this.workers.clear(); this.pending.clear()
+    this.workers.clear(); this.pending.clear(); this.sessions.clear()
     this.server?.close(); this.server?.closeAllConnections()
     try { if (JSON.parse(readFileSync(this.runtimePath, 'utf8')).token === this.token) unlinkSync(this.runtimePath) } catch { /* Another host or no descriptor. */ }
   }

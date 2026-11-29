@@ -1,9 +1,16 @@
 export const NOTION_QUOTE_CHANNEL = 'browser-dock:notion-quote'
 
+export const WEB_ANNOTATION_MODE_CHANNEL = 'browser-dock:web-annotation-mode'
+export const WEB_ANNOTATION_CAPTURE_CHANNEL = 'browser-dock:web-annotation-capture'
+export const VISUAL_REVIEW_IMPORT_CHANNEL = 'browser-dock:visual-review-import'
+
 export interface NotionBrowserQuote {
   text: string
   url: string
   title: string
+  kind?: 'web' | 'review'
+  note?: string
+  reference?: string
 }
 
 export function notionPageUrl(value: string): string | undefined {

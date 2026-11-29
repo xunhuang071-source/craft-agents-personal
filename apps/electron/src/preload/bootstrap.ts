@@ -421,6 +421,7 @@ api.cancelSourceOAuth = (sessionId, requestId) => {
 }
 
 api.browserDock = {
+  setAnnotationMode: mode => ipcRenderer.invoke('browser-dock:annotation-mode', mode),
   openTarget: (target, kind) => ipcRenderer.invoke('browser-dock:open-target', target, kind),
   update: (action, bounds, tabId, targetIndex) => ipcRenderer.invoke('browser-dock:update', action, bounds, tabId, targetIndex),
   onState: (callback) => {

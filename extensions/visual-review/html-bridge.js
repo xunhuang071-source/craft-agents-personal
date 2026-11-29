@@ -55,10 +55,28 @@ export async function installHtmlReview(RegionEditor, channel) {
       start:{path:path(range.startContainer),offset:range.startOffset},end:{path:path(range.endContainer),offset:range.endOffset},
       offsetEncoding:'utf-16',root:'body',viewport,rects,context:element.textContent.slice(0,1000)}});
   }
+  const highlight=document.createElement('div');
+  Object.assign(highlight.style,{position:'fixed',pointerEvents:'none',display:'none',zIndex:'2147483645',outline:'2px solid #8067db',background:'#8067db22',borderRadius:'4px'});
+  document.documentElement.append(highlight);
+  const markerLayer=document.createElement('div');
+  document.documentElement.append(markerLayer);
+  document.addEventListener('pointermove',event=>{
+    if(mode!=='element'||!root.contains(event.target)){highlight.style.display='none';return;}
+    const rect=event.target.getBoundingClientRect();
+    Object.assign(highlight.style,{display:'block',left:rect.left+'px',top:rect.top+'px',width:rect.width+'px',height:rect.height+'px'});
+  });
+  document.addEventListener('pointerleave',()=>{highlight.style.display='none';});
+  addEventListener('wheel',event=>{
+    highlight.style.display='none';
+    if(!event.ctrlKey&&!event.metaKey)return;
+    event.preventDefault();
+    const unit=event.deltaMode===1?16:event.deltaMode===2?innerHeight:1;
+    post({type:'zoom',delta:event.deltaY*unit,x:event.clientX,y:event.clientY});
+  },{passive:false});
   document.addEventListener('mouseup',()=>setTimeout(captureText,0));
   document.addEventListener('keyup',captureText);
   document.addEventListener('click',event=>{
-    if(overlay===event.target)return;
+    if(overlay===event.target||markerLayer.contains(event.target))return;
     if(event.target.closest('a,button'))event.preventDefault();
     if(mode!=='element')return;
     const element=event.target;
@@ -68,9 +86,18 @@ export async function installHtmlReview(RegionEditor, channel) {
     if(event.source!==parent||event.data?.channel!==channel)return;
     const data=event.data;
     if(data.type==='configure'){
-      mode=data.mode;editor.tool=mode;editor.brushSize=data.size;
+      mode=data.mode;highlight.style.display='none';editor.tool=mode;editor.brushSize=data.size/data.scale;
       overlay.style.pointerEvents=['brush','erase','rect','point'].includes(mode)?'auto':'none';
       overlay.style.cursor=mode==='brush'||mode==='erase'?`url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${Math.min(120,data.size+4)}' height='${Math.min(120,data.size+4)}'><circle cx='50%' cy='50%' r='${Math.min(58,data.size/2)}' fill='none' stroke='black'/></svg>`)}") ${Math.min(60,(data.size+4)/2)} ${Math.min(60,(data.size+4)/2)}, crosshair`:'crosshair';
+    }
+    if(data.type==='scroll-anchor')scrollBy(0,data.delta);
+    if(data.type==='markers'){
+      markerLayer.replaceChildren();
+      for(const {x,y,index} of data.markers){
+        const button=document.createElement('button');button.type='button';button.textContent=String(index+1);button.title=`编辑批注 ${index+1}`;
+        Object.assign(button.style,{position:'absolute',left:x+'px',top:y+'px',zIndex:'2147483647',border:'1px solid white',borderRadius:'50%',background:'#6851b7',color:'white',width:'30px',height:'30px',cursor:'pointer',font:'600 14px system-ui'});
+        button.onclick=()=>post({type:'marker',index});markerLayer.append(button);
+      }
     }
     if(data.type==='command')editor.command(data.command);
     if(data.type==='restore')editor.restore(data.operations||[]);
@@ -79,5 +106,6 @@ export async function installHtmlReview(RegionEditor, channel) {
       post({type:'export',requestId:data.requestId,anchor:value?{...value,space:'html-document',viewport,elements:context(value.bbox)}:null});
     }
   });
-  post({type:'ready',viewport});
+  const firstPage=root.querySelector('.page');
+  post({type:'ready',viewport,pageHeight:firstPage?.getBoundingClientRect().height||height});
 }

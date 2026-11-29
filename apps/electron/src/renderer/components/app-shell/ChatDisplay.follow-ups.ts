@@ -40,7 +40,7 @@ export function truncateForChipTooltip(text: string, maxLength: number): string 
 }
 
 type FollowUpEntry = Pick<PendingFollowUpAnnotation, 'selectedText' | 'note'> & {
-  source?: { title: string; url: string }
+  source?: { title: string; url: string; kind?: 'web' | 'review'; reference?: string }
 }
 
 export function formatFollowUpSection(
@@ -57,7 +57,9 @@ export function formatFollowUpSection(
     if (source) {
       const title = normalizeFollowUpText(source.title).replace(/[\\[\]]/g, '\\$&')
       const url = source.url.replace(/[()]/g, char => char === '(' ? '%28' : '%29')
-      lines.push('', `Notion 引用 · [${title}](${url})`)
+      const label = source.kind === 'review' ? '视觉批注' : source.kind === 'web' ? '网页批注' : 'Notion 引用'
+      lines.push('', `${label} · [${title}](${url})`)
+      if (source.reference) lines.push(`批注文件：${source.reference}`)
     }
     return lines.join('\n')
   })
@@ -99,7 +101,7 @@ export function normalizeFollowUpsMarkdown(message: string): string {
 
   // The unified format uses quoted continuation lines and a separate source line.
   // Advance only at unquoted separators so quoted text cannot create a new item.
-  if (/^Notion 引用 · \[/m.test(body)) {
+  if (/^(?:Notion 引用|网页批注|视觉批注) · \[/m.test(body)) {
     const items = body.trimEnd().split(/\n\n---\n\n(?=> \[#\d+\])/)
     if (!items.every(item => /^> \[#\d+\]/.test(item))) return message
     const renumbered = items.map((item, index) => item.replace(/^> \[#\d+\]/, `> [#${index + 1}]`))
