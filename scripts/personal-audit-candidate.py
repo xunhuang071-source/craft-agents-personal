@@ -46,6 +46,8 @@ def allowed(rel):
     if a.scope == 'browser-dock':
         return (common or rel in {'Contents/Resources/app/dist/bootstrap-preload.cjs',
                                   'Contents/Resources/app/dist/browser-page-preload.cjs'} or
+                rel in {'Contents/Resources/app/dist/resources/visual-review/' + file
+                        for file in ('app.js', 'index.html', 'module-manifest.json')} or
                 rel.startswith('Contents/Resources/app/dist/renderer/'))
     if a.scope == 'context-openai':
         return common or rel == 'Contents/Resources/app/dist/interceptor.cjs'

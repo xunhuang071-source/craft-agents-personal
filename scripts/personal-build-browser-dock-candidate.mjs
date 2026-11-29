@@ -52,6 +52,16 @@ fs.cpSync(renderer, path.join(app, relRenderer), { recursive: true, preserveTime
 fs.copyFileSync(preload, path.join(app, relPreload))
 fs.copyFileSync(pagePreload, path.join(app, relPagePreload))
 fs.copyFileSync(main, path.join(app, relMain))
+const reviewDirectory = path.join(app, 'Contents/Resources/app/dist/resources/visual-review')
+const reviewManifestPath = path.join(reviewDirectory, 'module-manifest.json')
+const reviewManifest = JSON.parse(fs.readFileSync(reviewManifestPath, 'utf8'))
+for (const file of ['app.js', 'index.html']) {
+  const destination = path.join(reviewDirectory, file)
+  fs.copyFileSync(path.join(root, 'extensions/visual-review', file), destination)
+  reviewManifest.files[file] = sha(destination)
+}
+fs.writeFileSync(reviewManifestPath, JSON.stringify(reviewManifest, null, 2) + '\n')
+lock.visualReview.moduleManifestSha256 = sha(reviewManifestPath)
 fs.writeFileSync(path.join(out, 'component-lock.json'), JSON.stringify(lock, null, 2) + '\n')
 fs.copyFileSync(path.join(staging, 'baseline-application-files.json'), path.join(out, 'baseline-application-files.json'))
 run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', '--preserve-metadata=entitlements,requirements,flags,runtime', app])

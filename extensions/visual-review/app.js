@@ -1,10 +1,12 @@
 import { RegionEditor } from './region-editor.js';
 import { installHtmlReview } from './html-bridge.js';
-const ids=['asset','mode','brush','brush-value','brush-label','undo','redo','clear','visibility','smaller','larger','hint','stage','target','note','add','save-draft','draft-state','notes','submit','status','transfer','handoff','copy'];
+const ids=['asset','mode','brush','brush-value','brush-label','undo','redo','clear','visibility','smaller','larger','fit-width','zoom-level','hint','stage','target','note','add','save-draft','draft-state','notes','submit','status','transfer','handoff','copy'];
 const ui=Object.fromEntries(ids.map(id=>[id,document.getElementById(id)]));
 const assets=await(await fetch('assets')).json();
 let active,editor,scene,frame,channel,anchor=null,operations=[],annotations=[],scale=1,image,wrap,loading=0,ready=false,timer,saving=Promise.resolve();
 const requests=new Map();
+const htmlViewport={width:900,height:680};
+let fitWidth=true;
 const brief=a=>a.kind==='text-range'?`文字「${a.quote}」` : a.kind==='element'?`元素 ${a.selector}` : a.kind==='region'?`区域 · ${a.operations?.length||0} 笔` : `点位 (${a.x}, ${a.y})`;
 const tell=data=>frame?.contentWindow.postMessage({channel,...data},'*');
 function pick(value){anchor=value;ui.target.textContent=value?brief(value):'选择文字，或涂抹你想修改的区域。';ui.add.disabled=!value||(value.kind==='region'&&!value.operations?.length);}
@@ -45,7 +47,30 @@ function list(){
   }
   ui.submit.disabled=!annotations.length;
 }
-function resize(next){if(!scene||!image)return;scale=next;scene.setDimensions({width:Math.round(image.width*scale),height:Math.round(image.height*scale)});scene.setZoom(scale);wrap.style.width=Math.round(image.width*scale)+'px';wrap.style.height=Math.round(image.height*scale)+'px';configure();}
+function previewSize(){return frame?htmlViewport:image;}
+function widthScale(){
+  const size=previewSize();
+  return size?Math.min(3,Math.max(1,ui.stage.clientWidth-2)/size.width):1;
+}
+function resize(next){
+  const size=previewSize();
+  if(!size)return;
+  scale=next;
+  const width=Math.max(1,Math.floor(size.width*scale));
+  const height=Math.max(1,Math.round(size.height*scale));
+  wrap.style.width=width+'px';
+  wrap.style.height=height+'px';
+  if(frame){
+    // Keep the document's viewport and annotation coordinates at their original size.
+    frame.style.transform=`scale(${scale})`;
+  }else{
+    scene.setDimensions({width,height});
+    scene.setZoom(scale);
+  }
+  ui['zoom-level'].value=`${Math.round(scale*100)}%`;
+  configure();
+}
+new ResizeObserver(()=>{if(fitWidth&&ready)resize(widthScale());}).observe(ui.stage);
 async function html(source,ticket){
   const doc=new DOMParser().parseFromString(source,'text/html');
   for(const node of doc.querySelectorAll('base,meta[http-equiv],iframe,object,embed,script'))node.remove();
@@ -55,7 +80,11 @@ async function html(source,ticket){
   if(ticket!==loading)return;
   const policy=doc.createElement('meta');policy.httpEquiv='Content-Security-Policy';policy.content=`default-src 'none'; script-src 'sha256-${btoa(String.fromCharCode(...new Uint8Array(digest)))}'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; form-action 'none'; base-uri 'none'`;
   doc.head.prepend(policy);doc.head.append(bridge);
-  frame=document.createElement('iframe');frame.title='HTML 文字与图形批注';frame.setAttribute('sandbox','allow-scripts');frame.style.width='900px';frame.style.height='680px';frame.srcdoc='<!doctype html>'+doc.documentElement.outerHTML;ui.stage.append(frame);
+  wrap=document.createElement('div');wrap.className='html-wrap';ui.stage.append(wrap);
+  frame=document.createElement('iframe');frame.title='HTML 文字与图形批注';frame.setAttribute('sandbox','allow-scripts');
+  frame.style.width=htmlViewport.width+'px';frame.style.height=htmlViewport.height+'px';
+  frame.srcdoc='<!doctype html>'+doc.documentElement.outerHTML;wrap.append(frame);
+  resize(widthScale());
 }
 addEventListener('message',event=>{
   if(!frame||event.source!==frame.contentWindow||event.data?.channel!==channel)return;
@@ -76,7 +105,7 @@ async function openAsset(){
   active=assets[Number(ui.asset.value)];ui.stage.replaceChildren();ui.transfer.hidden=true;ui.status.textContent='';
   annotations=[];operations=[];ui.note.value='';pick(null);
   for(const option of ui.mode.options)option.disabled=active.mime!=='text/html'&&['text-range','element'].includes(option.value);
-  ui.smaller.hidden=ui.larger.hidden=active.mime==='text/html';
+  fitWidth=true;
   const stored=await(await fetch(`draft/${active.id}`)).json();if(ticket!==loading)return;
   if(stored){annotations=stored.annotations||[];operations=stored.pendingOperations||[];ui.note.value=stored.note||'';pick(stored.pendingAnchor||null);}
   ui.mode.value=stored?.mode||(active.mime==='text/html'?'text-range':'brush');
@@ -89,7 +118,7 @@ async function openAsset(){
     scene=new fabric.StaticCanvas(base,{enableRetinaScaling:false});scene.add(image);
     const overlay=document.createElement('canvas');wrap.append(overlay);
     editor=new RegionEditor(overlay,image.width,image.height,accept);editor.restore(operations);
-    resize(Math.min(1,(ui.stage.clientWidth-12)/image.width,650/image.height));
+    resize(widthScale());
   }
   if(ticket!==loading)return;ready=true;configure();list();ui['draft-state'].textContent=stored?'已恢复本机草稿。':'草稿会自动保存在本机。';
 }
@@ -98,7 +127,9 @@ const requested=new URLSearchParams(location.search).get('asset');if(assets.some
 ui.asset.onchange=()=>openAsset().catch(e=>ui.status.textContent=e.message);
 ui.mode.onchange=()=>{configure();schedule();};ui.brush.oninput=configure;
 for(const name of ['undo','redo','clear','visibility'])ui[name].onclick=()=>{if(editor)editor.command(name);else tell({type:'command',command:name});};
-ui.smaller.onclick=()=>resize(Math.max(.1,scale/1.25));ui.larger.onclick=()=>resize(Math.min(3,scale*1.25));
+ui.smaller.onclick=()=>{fitWidth=false;resize(Math.max(Math.min(.1,widthScale()),scale/1.25));};
+ui.larger.onclick=()=>{fitWidth=false;resize(Math.min(3,scale*1.25));};
+ui['fit-width'].onclick=()=>{fitWidth=true;resize(widthScale());};
 ui.note.oninput=schedule;ui['save-draft'].onclick=saveDraft;
 ui.add.onclick=async()=>{
   const text=ui.note.value.trim();if(!text){ui.note.focus();return;}
