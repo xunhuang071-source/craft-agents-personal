@@ -26,6 +26,7 @@ import {
   type BrowserEmptyStateLaunchPayload,
   type BrowserEmptyStateLaunchResult,
   type BrowserInstanceInfo,
+  type BrowserDockState,
 } from '../shared/types'
 import { DEFAULT_THEME, loadAppTheme, getAllowRemoteEvaluate } from '@craft-agent/shared/config'
 import { CodedError } from '@craft-agent/shared/protocol'
@@ -416,44 +417,66 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   // getter throws, so cleanup must never read it (OSS #1059).
   private popupWebContentsIdByWindow = new WeakMap<BrowserWindow, number>()
   private readonly observedDockHosts = new WeakSet<BrowserWindow>()
-  private readonly dockedPages = new Map<number, { id: string; workspaceId: string }>()
+  private readonly dockedPages = new Map<BrowserWindow, {
+    workspaceId: string; ids: string[]; activeId: string | null; mode: 'open' | 'collapsed' | 'popup'
+  }>()
   private readonly dockHosts = new Map<string, { window: BrowserWindow; bounds: Electron.Rectangle }>()
 
-  openDock(host: BrowserWindow, workspaceId: string, bounds: Electron.Rectangle): void {
-    const hostId = host.webContents.id
-    let page = this.dockedPages.get(hostId)
-    if (page && page.workspaceId !== workspaceId) {
-      this.destroyInstance(page.id)
-      page = undefined
+  getDockState(host: BrowserWindow): BrowserDockState {
+    const group = this.dockedPages.get(host)
+    return {
+      tabs: (group?.ids ?? []).flatMap(id => {
+        const page = this.instances.get(id)
+        return page ? [{ id, title: page.title, url: page.currentUrl }] : []
+      }),
+      activeId: group?.activeId ?? null,
+      open: group?.mode === 'open',
     }
-    if (!page || !this.instances.has(page.id)) {
-      const id = this.createInstance(undefined, { show: false, workspaceId })
-      page = { id, workspaceId }
-      this.dockedPages.set(hostId, page)
+  }
+
+  private emitDockState(host: BrowserWindow): void {
+    if (!host.isDestroyed()) host.webContents.send('browser-dock:state', this.getDockState(host))
+  }
+
+  openDock(host: BrowserWindow, workspaceId: string, bounds: Electron.Rectangle): void {
+    let group = this.dockedPages.get(host)
+    if (group && group.workspaceId !== workspaceId) {
+      this.closeDockGroup(host)
+      group = undefined
+    }
+    if (!group) {
+      group = { workspaceId, ids: [], activeId: null, mode: 'open' }
+      this.dockedPages.set(host, group)
       if (!this.observedDockHosts.has(host)) {
         this.observedDockHosts.add(host)
-        host.once('closed', () => {
-          const page = this.dockedPages.get(hostId)
-          this.dockedPages.delete(hostId)
-          if (!page) return
-          this.dockHosts.delete(page.id)
-          this.destroyInstance(page.id)
-        })
+        host.once('closed', () => this.closeDockGroup(host))
       }
     }
-    const instance = this.instances.get(page.id)!
-    if (!this.dockHosts.has(instance.id)) {
+    group.mode = 'open'
+    if (!group.activeId) {
+      group.activeId = this.createInstance(undefined, { show: false, workspaceId })
+      group.ids.push(group.activeId)
+    }
+    this.mountDockTab(host, group.activeId, bounds)
+    this.emitDockState(host)
+  }
+
+  private mountDockTab(host: BrowserWindow, id: string, bounds: Electron.Rectangle): void {
+    const instance = this.instances.get(id)
+    if (!instance) return
+    if (!this.dockHosts.has(id)) {
       this.forceCloseToolbarMenu(instance, 'dock')
       instance.pendingShowOnReady = false
       instance.pendingShowToken += 1
+      // Register first: Electron may report hide synchronously or in a later tick.
+      this.dockHosts.set(id, { window: host, bounds })
       instance.window.hide()
       for (const view of [instance.pageView, instance.nativeOverlayView, instance.toolbarView]) {
         instance.window.removeBrowserView(view)
         host.addBrowserView(view)
       }
     }
-    this.dockHosts.set(instance.id, { window: host, bounds })
-    this.layoutAllViews(instance)
+    this.resizeDock(host, bounds)
     if (!instance.isVisible) {
       instance.isVisible = true
       this.emitStateChange(instance)
@@ -461,7 +484,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   }
 
   resizeDock(host: BrowserWindow, bounds: Electron.Rectangle): void {
-    const id = this.dockedPages.get(host.webContents.id)?.id
+    const id = this.dockedPages.get(host)?.activeId
     const instance = id ? this.instances.get(id) : undefined
     const dock = id ? this.dockHosts.get(id) : undefined
     if (!dock || !instance || dock.window !== host) return
@@ -469,19 +492,68 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     this.layoutAllViews(instance)
   }
 
-  closeDock(host: BrowserWindow, popOut: boolean, notify = false): void {
-    const id = this.dockedPages.get(host.webContents.id)?.id
-    const instance = id ? this.instances.get(id) : undefined
-    if (!instance || this.dockHosts.get(instance.id)?.window !== host) return
-    this.detachDock(instance, notify)
-    if (popOut) this.focus(instance.id)
-    else {
-      instance.isVisible = false
-      this.emitStateChange(instance)
+  changeDockTab(host: BrowserWindow, action: 'new-tab' | 'select-tab' | 'close-tab', id?: string): void {
+    const group = this.dockedPages.get(host)
+    if (!group) return
+    if (action === 'new-tab') {
+      id = this.createInstance(undefined, { show: false, workspaceId: group.workspaceId })
+      group.ids.push(id)
+    }
+    if (!id || !group.ids.includes(id)) return
+    if (action === 'close-tab') {
+      this.destroyInstance(id)
+      return
+    }
+    const current = group.activeId && this.instances.get(group.activeId)
+    const bounds = current ? this.dockHosts.get(current.id)?.bounds : undefined
+    if (current && current.id !== id) this.hideDockTab(current)
+    group.activeId = id
+    if (bounds) this.mountDockTab(host, id, bounds)
+    this.emitDockState(host)
+  }
+
+  closeDock(host: BrowserWindow, popOut: boolean): void {
+    const group = this.dockedPages.get(host)
+    const page = group?.activeId ? this.instances.get(group.activeId) : undefined
+    if (!group || !page) return
+    group.mode = popOut ? 'popup' : 'collapsed'
+    this.hideDockTab(page)
+    if (popOut) this.focus(page.id)
+    this.emitDockState(host)
+  }
+
+  closeDockGroup(host: BrowserWindow): void {
+    const group = this.dockedPages.get(host)
+    if (!group) return
+    this.dockedPages.delete(host)
+    for (const id of group.ids) this.destroyInstance(id)
+    this.emitDockState(host)
+  }
+
+  private hideDockTab(instance: BrowserInstance): void {
+    this.detachDock(instance)
+    instance.isVisible = false
+    this.emitStateChange(instance)
+  }
+
+  private removeDockTab(instance: BrowserInstance): void {
+    for (const [host, group] of this.dockedPages) {
+      const index = group.ids.indexOf(instance.id)
+      if (index < 0) continue
+      const bounds = this.dockHosts.get(instance.id)?.bounds
+      this.detachDock(instance)
+      group.ids.splice(index, 1)
+      if (group.activeId === instance.id) {
+        group.activeId = group.ids[Math.min(index, group.ids.length - 1)] ?? null
+        if (group.activeId && bounds) this.mountDockTab(host, group.activeId, bounds)
+      }
+      if (!group.ids.length) this.dockedPages.delete(host)
+      this.emitDockState(host)
+      break
     }
   }
 
-  private detachDock(instance: BrowserInstance, notify: boolean): void {
+  private detachDock(instance: BrowserInstance): void {
     const dock = this.dockHosts.get(instance.id)
     if (!dock) return
     this.dockHosts.delete(instance.id)
@@ -490,7 +562,6 @@ export class BrowserPaneManager implements IBrowserPaneManager {
         dock.window.removeBrowserView(view)
         if (!instance.window.isDestroyed()) instance.window.addBrowserView(view)
       }
-      if (notify) dock.window.webContents.send('browser-dock:closed')
     }
     if (!instance.window.isDestroyed()) {
       this.forceCloseToolbarMenu(instance, 'undock')
@@ -707,7 +778,8 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       return
     }
 
-    this.detachDock(instance, true)
+    this.removeDockTab(instance)
+    this.detachDock(instance)
     const destroyedBefore = instance.window.isDestroyed()
     mainLog.info(`[browser-pane] destroy requested id=${id} destroyedBefore=${destroyedBefore} keepAlive=${instance.keepAliveOnWindowClose}`)
 
@@ -974,6 +1046,16 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       return
     }
 
+    for (const [host, group] of this.dockedPages) {
+      if (!group.ids.includes(id) || host.isDestroyed()) continue
+      if (group.mode === 'popup' && group.activeId === id) break
+      this.changeDockTab(host, 'select-tab', id)
+      group.mode = 'open'
+      this.emitDockState(host)
+      host.focus()
+      return
+    }
+
     // If toolbar hasn't painted yet, defer showing until markToolbarReady runs.
     // Token guard prevents stale deferred focus from showing after hide/destroy.
     if (!instance.toolbarReady) {
@@ -998,7 +1080,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
     const dock = this.dockHosts.get(id)
     if (dock && !dock.window.isDestroyed()) {
-      this.closeDock(dock.window, false, true)
+      this.closeDock(dock.window, false)
       return
     }
 
@@ -2407,6 +2489,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     this.runCleanupStep(instance.id, 'applyAgentControlLock', () => this.applyAgentControlLock(instance, false))
     this.runCleanupStep(instance.id, 'updateNativeOverlayState', () => this.updateNativeOverlayState(instance))
     this.runCleanupStep(instance.id, 'cdp.detach', () => instance.cdp.detach())
+    this.removeDockTab(instance)
     this.instances.delete(instance.id)
     this.dockHosts.delete(instance.id)
     this.removedCallback?.(instance.id)
@@ -4000,6 +4083,9 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   }
 
   private emitStateChange(instance: BrowserInstance): void {
+    for (const [host, group] of this.dockedPages) {
+      if (group.ids.includes(instance.id)) this.emitDockState(host)
+    }
     if (!this.instances.has(instance.id)) {
       return
     }

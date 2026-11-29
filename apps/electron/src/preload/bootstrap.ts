@@ -420,10 +420,11 @@ api.cancelSourceOAuth = (sessionId, requestId) => {
 }
 
 api.browserDock = {
-  update: (action, bounds) => ipcRenderer.invoke('browser-dock:update', action, bounds),
-  onClosed: (callback) => {
-    ipcRenderer.on('browser-dock:closed', callback)
-    return () => ipcRenderer.removeListener('browser-dock:closed', callback)
+  update: (action, bounds, tabId) => ipcRenderer.invoke('browser-dock:update', action, bounds, tabId),
+  onState: (callback) => {
+    const listener = (_event: Electron.IpcRendererEvent, state: import('../shared/types').BrowserDockState) => callback(state)
+    ipcRenderer.on('browser-dock:state', listener)
+    return () => ipcRenderer.removeListener('browser-dock:state', listener)
   },
 }
 

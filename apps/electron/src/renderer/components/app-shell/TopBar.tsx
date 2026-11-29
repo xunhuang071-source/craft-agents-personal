@@ -57,6 +57,7 @@ interface TopBarProps {
   onToggleFocusMode: () => void
   onAddSessionPanel: () => void
   onAddBrowserPanel: () => void
+  onRestoreBrowser?: () => void
   /** When true, hides controls that don't apply in compact/mobile layout */
   isCompact?: boolean
 }
@@ -83,6 +84,7 @@ export function TopBar({
   onToggleFocusMode,
   onAddSessionPanel,
   onAddBrowserPanel,
+  onRestoreBrowser,
   isCompact,
 }: TopBarProps) {
   const { t } = useTranslation()
@@ -227,6 +229,11 @@ export function TopBar({
         <div className="min-w-0">
           <BrowserTabStrip activeSessionId={activeSessionId} maxVisibleBadges={maxVisibleBrowserBadges} />
         </div>
+        {onRestoreBrowser && (
+          <TopBarButton onClick={onRestoreBrowser} aria-label={t('browserDock.restore')} title={t('browserDock.restore')}>
+            <Icons.Globe className="h-4 w-4" />
+          </TopBarButton>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <TopBarButton aria-label={t("menu.addPanelMenu")} className="ml-1 h-[26px] w-[26px] rounded-lg">

@@ -569,6 +569,11 @@ function AppShellContent({
   const isAutoCompact = shellWidth > 0 && shellWidth < MOBILE_THRESHOLD
 
   const [browserDockOpen, setBrowserDockOpen] = React.useState(false)
+  const [browserDockState, setBrowserDockState] = React.useState<import('../../../shared/types').BrowserDockState>({ tabs: [], activeId: null, open: false })
+  React.useEffect(() => window.electronAPI.browserDock?.onState(state => {
+    setBrowserDockState(state)
+    setBrowserDockOpen(state.open)
+  }), [])
   const effectiveSidebarAndNavigatorHidden = isSidebarAndNavigatorHidden || isAutoCompact || browserDockOpen
 
   // What's New overlay
@@ -2420,6 +2425,7 @@ function AppShellContent({
           onToggleFocusMode={() => setIsSidebarAndNavigatorHidden(prev => !prev)}
           onAddSessionPanel={() => handleNewChat(true)}
           onAddBrowserPanel={() => { void handleNewBrowserWindow() }}
+          onRestoreBrowser={browserDockState.tabs.length && !browserDockOpen ? () => setBrowserDockOpen(true) : undefined}
           isCompact={isAutoCompact}
         />
 
@@ -3671,7 +3677,8 @@ function AppShellContent({
         {browserDockOpen && (
           <DockedBrowser
             key={activeWorkspaceId}
-            onClose={hideBrowserDock}
+            state={browserDockState}
+            onError={hideBrowserDock}
           />
         )}
 

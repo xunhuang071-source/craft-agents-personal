@@ -4,6 +4,8 @@
 
 Read PERSONAL.md, personal-release.json, docs/personal/MAINTENANCE.md and docs/personal/CHANGELOG.md. They are the authoritative maintenance record. The upstream README and old skill playbook are not release instructions.
 
+For desktop UI changes, read [the personal UI design guide](docs/personal/UI-DESIGN.md) and use the accepted Craft Agents 0.14.1 interface as the visual baseline.
+
 ## Product policy
 
 - Maintain this personal distribution, not the official upgrade stream. Evaluate upstream only when the user asks. Never merge an upstream version wholesale.

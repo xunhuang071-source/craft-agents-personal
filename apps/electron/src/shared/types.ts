@@ -673,8 +673,8 @@ export interface ElectronAPI {
   menuSelectAll(): Promise<void>
 
   browserDock?: {
-    update(action: 'open' | 'resize' | 'close' | 'pop-out', bounds?: { x: number; y: number; width: number; height: number }): Promise<void>
-    onClosed(callback: () => void): () => void
+    update(action: BrowserDockAction, bounds?: { x: number; y: number; width: number; height: number }, tabId?: string): Promise<void>
+    onState(callback: (state: BrowserDockState) => void): () => void
   }
 
   // Browser pane management
@@ -1188,4 +1188,11 @@ declare global {
   interface Window {
     electronAPI: ElectronAPI
   }
+}
+
+export type BrowserDockAction = 'open' | 'resize' | 'collapse' | 'close' | 'pop-out' | 'new-tab' | 'select-tab' | 'close-tab'
+export interface BrowserDockState {
+  tabs: { id: string; title: string; url: string }[]
+  activeId: string | null
+  open: boolean
 }

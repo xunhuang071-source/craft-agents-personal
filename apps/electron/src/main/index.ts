@@ -488,11 +488,19 @@ app.whenReady().then(async () => {
     browserPaneManager.setWindowManager(windowManager)
     browserPaneManager.registerToolbarIpc()
     browserPaneManager.registerCapabilityIpc()
-    ipcMain.handle('browser-dock:update', (event, action: 'open' | 'resize' | 'close' | 'pop-out', bounds?: Electron.Rectangle) => {
+    ipcMain.handle('browser-dock:update', (event, action: import('../shared/types').BrowserDockAction, bounds?: Electron.Rectangle, tabId?: string) => {
       const host = windowManager?.getWindowByWebContentsId(event.sender.id)
       const workspaceId = windowManager?.getWorkspaceForWindow(event.sender.id)
       if (!host || !workspaceId || event.senderFrame !== event.sender.mainFrame || !browserPaneManager) return
-      if (action === 'close' || action === 'pop-out') {
+      if (action === 'close') {
+        browserPaneManager.closeDockGroup(host)
+        return
+      }
+      if (action === 'new-tab' || action === 'select-tab' || action === 'close-tab') {
+        browserPaneManager.changeDockTab(host, action, tabId)
+        return
+      }
+      if (action === 'collapse' || action === 'pop-out') {
         browserPaneManager.closeDock(host, action === 'pop-out')
         return
       }

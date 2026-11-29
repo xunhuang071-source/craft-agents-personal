@@ -1,16 +1,17 @@
 // Main-window BrowserView positioning follows Craft Agents OSS PR #495.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { PanelRightClose, SquareArrowOutUpRight } from 'lucide-react'
+import { PanelRightClose, Plus, SquareArrowOutUpRight, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
+import type { BrowserDockAction, BrowserDockState } from '../../../shared/types'
+import { RADIUS_EDGE, RADIUS_INNER } from '../app-shell/panel-constants'
 
 const WIDTH_KEY = 'craft-browser-dock-width'
 const DEFAULT_WIDTH = 520
 const MIN_WIDTH = 240
 const clampWidth = (width: number) => Math.max(MIN_WIDTH, Math.min(window.innerWidth * 0.52, width))
 
-export function DockedBrowser({ onClose }: { onClose: () => void }) {
+export function DockedBrowser({ state, onError }: { state: BrowserDockState; onError: () => void }) {
   const { t } = useTranslation()
   const page = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; width: number } | null>(null)
@@ -29,7 +30,7 @@ export function DockedBrowser({ onClose }: { onClose: () => void }) {
       opened = true
       void api.update(action, { x, y, width, height }).catch(() => {
         toast.error(t('toast.failedToCreateBrowser'))
-        onClose()
+        onError()
       })
     }
     const schedule = () => {
@@ -39,16 +40,13 @@ export function DockedBrowser({ onClose }: { onClose: () => void }) {
     const observer = new ResizeObserver(schedule)
     observer.observe(element)
     window.addEventListener('resize', schedule)
-    const unsubscribe = api.onClosed(onClose)
     sync()
     return () => {
       observer.disconnect()
       if (frame !== undefined) cancelAnimationFrame(frame)
       window.removeEventListener('resize', schedule)
-      unsubscribe()
-      void api.update('close')
     }
-  }, [onClose, t])
+  }, [onError, t])
 
   const resize = useCallback((value: number) => {
     const next = clampWidth(value)
@@ -56,8 +54,13 @@ export function DockedBrowser({ onClose }: { onClose: () => void }) {
     localStorage.setItem(WIDTH_KEY, String(next))
   }, [])
 
+  const act = (action: BrowserDockAction, id?: string) => {
+    void window.electronAPI.browserDock?.update(action, undefined, id).catch(() => toast.error(t('toast.failedToCreateBrowser')))
+  }
+  const controlClass = 'grid size-7 shrink-0 place-items-center rounded-lg bg-background text-foreground/65 shadow-minimal hover:bg-foreground/10 focus-visible:outline focus-visible:outline-2'
+
   return (
-    <aside aria-label={t('browserDock.title')} className="relative flex min-h-0 shrink-0 flex-col border-l border-border bg-background" style={{ width: `min(${width}px, 52vw)` }}>
+    <aside aria-label={t('browserDock.title')} className="relative z-panel flex min-h-0 shrink-0 flex-col" style={{ width: `min(${width}px, 52vw)` }}>
       <div
         role="separator"
         aria-label={t('browserDock.resize')}
@@ -66,7 +69,7 @@ export function DockedBrowser({ onClose }: { onClose: () => void }) {
         aria-valuemax={Math.max(MIN_WIDTH, Math.floor(window.innerWidth * 0.52))}
         aria-valuenow={Math.floor(width)}
         tabIndex={0}
-        className="absolute -left-2 top-0 bottom-0 z-10 w-3 cursor-col-resize touch-none hover:bg-border/70 focus-visible:bg-ring"
+        className="absolute -left-1 top-0 bottom-0 z-10 w-3 cursor-col-resize touch-none rounded-full hover:bg-border/70 focus-visible:bg-ring"
         onPointerDown={(event) => {
           if (event.button !== 0) return
           event.preventDefault()
@@ -85,17 +88,35 @@ export function DockedBrowser({ onClose }: { onClose: () => void }) {
           resize((event.currentTarget.parentElement?.clientWidth ?? width) + (event.key === 'ArrowLeft' ? 24 : -24))
         }}
       />
-      <header className="flex h-8 shrink-0 items-center gap-1 px-2">
-        <span className="mr-auto text-xs font-medium">{t('browserDock.title')}</span>
-        <Button size="icon" variant="ghost" className="size-7" title={t('browserDock.popOut')} aria-label={t('browserDock.popOut')}
-          onClick={() => { void window.electronAPI.browserDock?.update('pop-out').then(onClose) }}>
-          <SquareArrowOutUpRight className="size-3.5" />
-        </Button>
-        <Button size="icon" variant="ghost" className="size-7" title={t('browserDock.collapse')} aria-label={t('browserDock.collapse')} onClick={onClose}>
-          <PanelRightClose className="size-3.5" />
-        </Button>
-      </header>
-      <div ref={page} className="min-h-0 flex-1" />
+      <div className="ml-2 flex min-h-0 flex-1 flex-col overflow-hidden bg-background shadow-middle" style={{ borderRadius: `${RADIUS_INNER}px ${RADIUS_INNER}px ${RADIUS_EDGE}px ${RADIUS_INNER}px` }}>
+        <header className="flex shrink-0 items-center gap-1 px-2 py-1.5">
+          <span className="mr-auto truncate text-xs font-medium">{t('browserDock.title')}</span>
+          <button className={controlClass} title={t('browserDock.collapse')} aria-label={t('browserDock.collapse')} onClick={() => act('collapse')}>
+            <PanelRightClose className="size-3.5" />
+          </button>
+          <button className={controlClass} title={t('browserDock.popOut')} aria-label={t('browserDock.popOut')} onClick={() => act('pop-out')}>
+            <SquareArrowOutUpRight className="size-3.5" />
+          </button>
+          <button className={controlClass} title={t('browserDock.close')} aria-label={t('browserDock.close')} onClick={() => act('close')}>
+            <X className="size-3.5" />
+          </button>
+        </header>
+        <div className="flex min-w-0 shrink-0 items-center gap-1 px-2 pb-1">
+          <div role="tablist" aria-label={t('browserDock.title')} className="flex min-w-0 flex-1 gap-1 overflow-x-auto">
+            {state.tabs.map(tab => (
+              <div key={tab.id} className={`group flex min-w-20 max-w-44 shrink-0 items-center rounded-lg ${tab.id === state.activeId ? 'bg-foreground/10' : 'hover:bg-foreground/5'}`}>
+                <button role="tab" aria-selected={tab.id === state.activeId} title={tab.url === 'about:blank' ? undefined : tab.url} className="min-w-0 flex-1 truncate px-2 py-1.5 text-left text-xs" onClick={() => act('select-tab', tab.id)}>
+                  {tab.url === 'about:blank' ? t('browserDock.newTab') : tab.title || tab.url}
+                </button>
+                <button aria-label={t('browserDock.closeTab')} className="mx-1 grid size-5 shrink-0 place-items-center rounded hover:bg-foreground/10" onClick={() => act('close-tab', tab.id)}><X className="size-3" /></button>
+              </div>
+            ))}
+          </div>
+          <button className={controlClass} title={t('browserDock.newTab')} aria-label={t('browserDock.newTab')} onClick={() => act('new-tab')}><Plus className="size-3.5" /></button>
+        </div>
+        {/* The native page sits inside the card, with a gutter clear of the full-height sash. */}
+        <div ref={page} className="mx-1.5 mb-2 min-h-0 flex-1" />
+      </div>
     </aside>
   )
 }
