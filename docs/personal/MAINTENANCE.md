@@ -95,6 +95,10 @@ bash scripts/build-native-antigravity-release.sh
 
 使用 `bash scripts/personal-package.sh '/path/to/Craft Agents.app' '/path/to/new-release.zip'`。脚本只打包已校验的程序，保留代码、执行权限和符号链接，不保存 Finder/资源叉等扩展元数据。正式发布前，在本机非 iCloud 的开发临时目录解压，再用 personal-app-inventory.py 验证签名与全文件清单一致。不要因解压到同步盘产生元数据问题而改动正在使用的应用。
 
+## 右侧浏览器与视觉批注（2026-11-29，正式版 1.7.0）
+
+使用 `scripts/personal-build-browser-dock-candidate.mjs` 和已校验的 `wallee-v1.6.0` 基础应用构建验收候选。正式版使用 `wallee-v1.7.0-rc.14` 的 ZIP 原字节。正式组件锁见 [wallee-v1.7.0.json](baselines/wallee-v1.7.0.json)。应用内上游版本和 Pi 版本分别保持 0.14.1 和 1.7.0。
+
 ## 每次改动与发布
 
 1. 读取 AGENTS.md、组件锁定和日志；先给用户改动计划。

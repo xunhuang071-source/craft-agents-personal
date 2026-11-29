@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "wallee-v1.6.0",
+  "version": "wallee-v1.7.0",
   "repository": "https://github.com/xunhuang071-source/craft-agents-personal",
   "platform": "darwin-arm64",
   "applicationId": "com.lukilabs.craft-agent",
@@ -14,26 +14,27 @@
     "oauthDefines": "empty; user credentials are never build inputs"
   },
   "expectedBuild": {
-    "mainSha256": "77c53ec30487d2c8ff401b6ddfc45ac36777495944160abed4e9abc2c1647677",
+    "mainSha256": "391e6367efbfd1c3cd4a4321c55fca17aa1a29ff8bbc987584e2ccdaa0a2042d",
     "standardPiSha256": "cc9216d5e1937b2cec5bc1137732ca0fd2309ff8809e2b66c3edb08bc318e436"
   },
   "frozen": {
-    "rendererTreeSha256": "f93236dd6afe9ff613d832a0f66c2ef2fab34232717c41b6ffc70efe5916ac2b",
+    "rendererTreeSha256": "f996e73bea9d23ca741d2249a398847f9c64aa999c407c6d232a5a7b91aed97f",
     "infoPlistSha256": "23f4b5895fbad9212625548867e7b120557536d2e56b24fe96a9ad65419b2dc1",
     "files": {
-      "Contents/Resources/app/dist/bootstrap-preload.cjs": "751f74d2a334b8eb0ca12df98733d73ad7b3a09d22fb35b86e7bfcb0fbb2cdf8",
+      "Contents/Resources/app/dist/bootstrap-preload.cjs": "bd5a211eb3883028563666ebe5a5071d95ab0ecd88a8d68daa9311c4351f8100",
       "Contents/Resources/app/dist/browser-toolbar-preload.cjs": "5778078b69762ac5edd8af94a820088c1ecfe02b4e26ace134ae6ea3d7a84049",
       "Contents/Resources/app/dist/interceptor.cjs": "6be0e75c93561e565f96a36636a6cf6048206cdb1750e544544060a05015820c",
       "Contents/Resources/app/dist/resources/docs/sources.md": "52fd72e595b7c3c4bd6d2cd9e9fd36d584154689076bceec45f619dca8713301",
       "Contents/Resources/app/resources/pi-agent-server/image-resize-worker.js": "341aa0ee622c5a302b64745955bc9a25634348f72f45c5a4c203a77f1e320f9f",
-      "Contents/Resources/app/resources/pi-agent-server/photon_rs_bg.wasm": "10468181565c56004c867f3a4af96f89a0ef5a63a72f2b5fb12c1f1992a3615c"
+      "Contents/Resources/app/resources/pi-agent-server/photon_rs_bg.wasm": "10468181565c56004c867f3a4af96f89a0ef5a63a72f2b5fb12c1f1992a3615c",
+      "Contents/Resources/app/dist/browser-page-preload.cjs": "29dbb987daa64c7e884694a25d6bb396f6ed555be01e5f38dbdd1157bb1d962b"
     }
   },
   "frozenBaseAsset": {
     "repository": "xunhuang071-source/craft-agents-personal",
-    "tag": "wallee-v1.6.0",
-    "asset": "Craft-Agents-wallee-v1.6.0-mac-arm64.zip",
-    "verification": "Use the SHA256SUMS and release-manifest.json attached to that release before using the extracted app as CRAFT_BASELINE_APP."
+    "tag": "wallee-v1.7.0",
+    "asset": "Craft-Agents-wallee-v1.7.0-mac-arm64.zip",
+    "verification": "Verify SHA256SUMS and release-manifest.json before extracting the application."
   },
   "officialAutomaticUpdates": false,
   "userProfileIncluded": false,
@@ -52,16 +53,18 @@
     }
   },
   "previousAcceptance": {
-    "version": "wallee-v1.5.4",
-    "installedByUser": true,
-    "manualReview": "Installed inventory matches candidate; image read confirmed in prior image candidate; live multi-agent collaboration not independently rerun",
-    "publicationAuthorizedByUser": true
-  },
-  "acceptance": {
     "version": "wallee-v1.6.0",
     "installedByUser": true,
     "manualReview": "Full installed inventory matches the candidate. The user confirmed normal conversation in the installed app.",
     "publicationAuthorizedByUser": true
+  },
+  "acceptance": {
+    "version": "wallee-v1.7.0",
+    "candidateVersion": "wallee-v1.7.0-rc.14",
+    "installedByUser": true,
+    "manualReview": "User tested the installed candidate and authorized release. Full installed inventory matched the candidate.",
+    "publicationAuthorizedByUser": true,
+    "acceptedOn": "2026-11-29"
   },
   "piSdkUpgrade": {
     "version": "1.4.0",
@@ -88,10 +91,10 @@
   "visualReview": {
     "version": "0.1.0",
     "feedbackSchemaVersion": 2,
-    "moduleManifestSha256": "3005c569ba6ecfa107f5ffd39da7304ca3e058f3fa7688c06da2cff0ae9a86b8",
-    "buildScript": "scripts/personal-build-visual-review.mjs",
-    "compiledSourceCommit": "3cd546b467b7b43affb4a625b6fe72906bcba1c8",
-    "releasedIn": "wallee-v1.4.0"
+    "moduleManifestSha256": "bcdabdb0678693a16ff73957079add4d4d2a6681550acb9561b31064a5d9a971",
+    "buildScript": "scripts/personal-build-browser-dock-candidate.mjs",
+    "compiledSourceCommit": "bedb671a61c84cb2d7d43d6912cae6bf6c0dbaf6",
+    "releasedIn": "wallee-v1.7.0"
   },
   "publication": {
     "visibility": "public",
@@ -99,7 +102,7 @@
     "scope": "this repository, its release history and code-only distribution artifacts",
     "officialActionsEnabled": false,
     "userProfileIncluded": false,
-    "latestAuthorizedRelease": "wallee-v1.6.0"
+    "latestAuthorizedRelease": "wallee-v1.7.0"
   },
   "readingUpdate": {
     "baselineVersion": "wallee-v1.4.0",
@@ -160,5 +163,12 @@
     "specializedTestsPassed": 112,
     "desktopStartupVerified": true,
     "syntheticHistoryRoundTripVerified": true
+  },
+  "browserDockUpdate": {
+    "baselineVersion": "wallee-v1.6.0",
+    "upstreamPullRequest": 495,
+    "implementationCommit": "bedb671a61c84cb2d7d43d6912cae6bf6c0dbaf6",
+    "buildScript": "scripts/personal-build-browser-dock-candidate.mjs",
+    "releasedIn": "wallee-v1.7.0"
   }
 }
