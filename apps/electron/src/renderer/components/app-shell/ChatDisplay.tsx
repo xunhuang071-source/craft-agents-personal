@@ -1,5 +1,5 @@
 import { useAtom } from "jotai"
-import { emptyNotionQuotes, formatNotionQuotes, notionQuoteDrafts } from "./input/notion-quote-drafts"
+import { emptyNotionQuotes, notionQuoteDrafts } from "./input/notion-quote-drafts"
 import { AnnotationIslandMenu } from "@craft-agent/ui/annotations/island-menu"
 import { buildAnnotationChipEntryTransition } from "@craft-agent/ui/annotations/island-motion"
 import type { FollowUpInputItem } from "./input/FreeFormInput"
@@ -1286,9 +1286,10 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   // Backend handles interruption and queueing if currently processing
   const handleSubmit = (message: string, attachments?: FileAttachment[], skillSlugs?: string[]) => {
     const hasBaseMessage = message.trim().length > 0
-    const followUpSection = formatFollowUpSection(pendingFollowUpAnnotations, {
-      includeTopSeparator: hasBaseMessage,
-    })
+    const followUpSection = formatFollowUpSection([
+      ...pendingFollowUpAnnotations,
+      ...notionQuotes.map(({ text, note, title, url }) => ({ selectedText: text, note, source: { title, url } })),
+    ], { includeTopSeparator: hasBaseMessage })
     const messageWithFollowUps = followUpSection.length > 0
       ? (hasBaseMessage ? `${message}\n\n${followUpSection}` : followUpSection)
       : message
@@ -1296,8 +1297,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
 
     // Force stick-to-bottom when user sends a message
     isStickToBottomRef.current = true
-    const content = [normalizedMessage, formatNotionQuotes(notionQuotes)].filter(Boolean).join('\n\n')
-    onSendMessage(content, attachments, skillSlugs)
+    onSendMessage(normalizedMessage, attachments, skillSlugs)
     if (notionQuotes.length) removeNotionQuotes(new Set(notionQuotes.map(quote => quote.id)))
 
     // Persist sent marker on follow-up annotations so TurnCard can distinguish

@@ -39,28 +39,32 @@ export function truncateForChipTooltip(text: string, maxLength: number): string 
   return `${normalized.slice(0, maxLength - 1).trimEnd()}…`
 }
 
-/**
- * Format pending follow-up annotations as a markdown section appended to
- * the user's message before it is sent to the agent. Quotes pass through
- * in full — only whitespace is normalized so the round-trip parser
- * (`normalizeFollowUpsMarkdown`) can re-parse them on message edit.
- */
+type FollowUpEntry = Pick<PendingFollowUpAnnotation, 'selectedText' | 'note'> & {
+  source?: { title: string; url: string }
+}
+
 export function formatFollowUpSection(
-  followUps: PendingFollowUpAnnotation[],
+  followUps: FollowUpEntry[],
   options?: { includeTopSeparator?: boolean },
 ): string {
-  if (followUps.length === 0) return ''
-
-  const includeTopSeparator = options?.includeTopSeparator ?? true
-
-  const items = followUps.map((followUp, idx) => {
-    const quoteText = normalizeFollowUpText(followUp.selectedText)
-    return [
-      `> [#${idx + 1}] ${quoteText}`,
-      `→ ${followUp.note}`,
-    ].join('\n')
+  if (!followUps.length) return ''
+  const items = followUps.map(({ selectedText, note, source }, index) => {
+    const [first, ...rest] = source
+      ? selectedText.split(/\r?\n/)
+      : [normalizeFollowUpText(selectedText)]
+    const lines = [`> [#${index + 1}] ${first}`, ...rest.map(line => `> ${line}`)]
+    if (note.trim()) lines.push(`→ ${normalizeFollowUpText(note)}`)
+    if (source) {
+      const title = normalizeFollowUpText(source.title).replace(/[\\[\]]/g, '\\$&')
+      const url = source.url.replace(/[()]/g, char => char === '(' ? '%28' : '%29')
+      lines.push('', `Notion 引用 · [${title}](${url})`)
+    }
+    return lines.join('\n')
   })
+  return formatSection(items, options?.includeTopSeparator ?? true)
+}
 
+function formatSection(items: string[], includeTopSeparator: boolean): string {
   const body = ['**Follow-ups**', items.join('\n\n---\n\n')].join('\n\n')
   return includeTopSeparator ? `---\n\n${body}` : body
 }
@@ -89,6 +93,20 @@ export function normalizeFollowUpsMarkdown(message: string): string {
   // Remove heading and optional leading separator so we can parse items robustly.
   const body = sectionText
     .replace(/^\s*(?:---\s*)?(?:\*\*Follow-ups\*\*|Follow-up annotations:)\s*/i, '')
+
+  // Preserve the earlier candidate's separate Notion section when editing an old message.
+  if (/^\*\*Notion 引用\*\*$/m.test(body)) return message
+
+  // The unified format uses quoted continuation lines and a separate source line.
+  // Advance only at unquoted separators so quoted text cannot create a new item.
+  if (/^Notion 引用 · \[/m.test(body)) {
+    const items = body.trimEnd().split(/\n\n---\n\n(?=> \[#\d+\])/)
+    if (!items.every(item => /^> \[#\d+\]/.test(item))) return message
+    const renumbered = items.map((item, index) => item.replace(/^> \[#\d+\]/, `> [#${index + 1}]`))
+    const section = formatSection(renumbered, beforeHeading.length > 0 && !hasTrailingSeparator)
+    return beforeHeading ? `${beforeHeading}\n\n${section}` : section
+  }
+
 
   const itemRegex = />?\s*\[#(\d+)\]\s*([\s\S]*?)\s*→\s*([\s\S]*?)(?=(?:\s*---\s*>?\s*\[#\d+\])|$)/g
   const parsedItems: Array<{ quote: string; note: string }> = []

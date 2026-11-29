@@ -103,6 +103,33 @@ describe('normalizeFollowUpsMarkdown — round-trip parser', () => {
   })
 })
 
+describe('unified conversation and Notion follow-ups', () => {
+  test('uses one section with continuous numbering and optional notes', () => {
+    const section = formatFollowUpSection([
+      followUp({ selectedText: 'conversation', note: 'chat note' }),
+      { selectedText: 'first paragraph\n\nsecond paragraph', note: '', source: { title: 'Page [one]', url: 'https://app.notion.com/p/one' } },
+      { selectedText: 'second quote', note: 'Notion note', source: { title: 'Page two', url: 'https://app.notion.com/p/two' } },
+    ])
+    const expected = [
+      '---', '', '**Follow-ups**', '',
+      '> [#1] conversation', '→ chat note', '', '---', '',
+      '> [#2] first paragraph', '> ', '> second paragraph', '',
+      'Notion 引用 · [Page \\[one\\]](https://app.notion.com/p/one)', '', '---', '',
+      '> [#3] second quote', '→ Notion note', '', 'Notion 引用 · [Page two](https://app.notion.com/p/two)',
+    ].join('\n')
+    expect(section).toBe(expected)
+    const message = `message\n\n${section}`
+    expect(normalizeFollowUpsMarkdown(message)).toBe(message)
+    const edited = message.replace('[#2]', '[#8]').replace('chat note', 'edited chat note')
+    expect(normalizeFollowUpsMarkdown(edited)).toBe(message.replace('chat note', 'edited chat note'))
+  })
+
+  test('preserves messages from the previous candidate during normalization', () => {
+    const legacy = '**Follow-ups**\n\n> [#1] chat quote\n→ chat note\n\n**Notion 引用**\n\n**1. Page**\n\nhttps://app.notion.com/p/page\n\n> selected text'
+    expect(normalizeFollowUpsMarkdown(legacy)).toBe(legacy)
+  })
+})
+
 describe('truncateForChipTooltip', () => {
   test('returns input unchanged when below the cap', () => {
     expect(truncateForChipTooltip('short', 100)).toBe('short')
