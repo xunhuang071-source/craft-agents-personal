@@ -25,6 +25,7 @@ export interface AnnotationIslandMenuProps {
   activeView: AnnotationIslandView
   mode: AnnotationIslandMode
   draft: string
+  followUpContext?: React.ReactNode
   onDraftChange: (next: string) => void
   onOpenFollowUp: () => void
   onCancel: () => void
@@ -48,6 +49,7 @@ export function AnnotationIslandMenu({
   activeView,
   mode,
   draft,
+  followUpContext,
   onDraftChange,
   onOpenFollowUp,
   onCancel,
@@ -154,6 +156,7 @@ export function AnnotationIslandMenu({
           onSubmitAndSend={onSubmitAndSend}
           onDelete={onDelete}
           title={t('chat.followUp')}
+          context={followUpContext}
           submitLabel={t('common.save')}
           placeholder={t('chat.annotationPlaceholder')}
           maxInputHeight={320}

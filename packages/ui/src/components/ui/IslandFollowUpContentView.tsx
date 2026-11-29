@@ -19,6 +19,7 @@ export interface IslandFollowUpContentViewProps {
   onSubmit: (value: string) => void
   onSubmitAndSend?: (value: string) => void
   onDelete?: () => void
+  context?: React.ReactNode
   title?: string
   placeholder?: string
   submitLabel?: string
@@ -50,6 +51,7 @@ export function IslandFollowUpContentView({
   onSubmitAndSend,
   onDelete,
   title: titleProp,
+  context,
   placeholder: placeholderProp,
   submitLabel: submitLabelProp,
   submitAndSendLabel: submitAndSendLabelProp,
@@ -140,6 +142,7 @@ export function IslandFollowUpContentView({
           <div className="pl-[4px] text-sm font-medium">{title}</div>
         </div>
 
+        {context}
         <div className="relative rounded-[8px] px-0 py-1">
           <textarea
             ref={measureTextareaRef}

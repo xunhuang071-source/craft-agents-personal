@@ -1769,8 +1769,6 @@
   "browserHome.openNotion": "打开 Notion",
   "browserHome.recent": "最近访问",
   "browserDock.quote": "Notion 引用",
-  "browserDock.removeQuote": "移除 Notion 引用",
-  "browserDock.quoteNote": "给这段引用补充说明（可选）",
   "browserDock.restore": "展开浏览器",
   "browserDock.close": "关闭浏览器",
   "browserDock.newTab": "新建标签页",

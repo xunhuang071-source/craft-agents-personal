@@ -1,5 +1,8 @@
 import { useAtom } from "jotai"
-import { NotionQuoteCard, formatNotionQuote, notionQuoteDrafts } from "./input/NotionQuoteCard"
+import { emptyNotionQuotes, formatNotionQuotes, notionQuoteDrafts } from "./input/notion-quote-drafts"
+import { AnnotationIslandMenu } from "@craft-agent/ui/annotations/island-menu"
+import { buildAnnotationChipEntryTransition } from "@craft-agent/ui/annotations/island-motion"
+import type { FollowUpInputItem } from "./input/FreeFormInput"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 import { useEffect, useState, useMemo, useCallback } from "react"
@@ -510,28 +513,52 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   const isFocusedPanel = appShellContext?.isFocusedPanel ?? true
   const [notionDrafts, setNotionDrafts] = useAtom(notionQuoteDrafts)
   const quoteSessionId = enableNotionQuotes ? session?.id : undefined
-  const notionQuote = quoteSessionId ? notionDrafts[quoteSessionId] : undefined
+  const notionQuotes = (quoteSessionId ? notionDrafts[quoteSessionId] : undefined) ?? emptyNotionQuotes
+  const [notionEditor, setNotionEditor] = useState<{
+    sessionId: string
+    id: string
+    anchor: { x: number; y: number }
+    mode: 'view' | 'edit'
+    note: string
+  } | null>(null)
+  const editingNotionQuote = notionEditor?.sessionId === quoteSessionId
+    ? notionQuotes.find(quote => quote.id === notionEditor?.id) : undefined
+  const activeNotionEditor = editingNotionQuote ? notionEditor : null
 
   useEffect(() => {
     if (!quoteSessionId || !isFocusedPanel || !window.electronAPI.browserDock) return
     return window.electronAPI.browserDock.onNotionQuote?.(quote => {
+      const draft = { ...quote, id: crypto.randomUUID(), note: '' }
       setNotionDrafts(drafts => {
-        const previous = drafts[quoteSessionId]
-        if (previous?.text === quote.text && previous.url === quote.url) return drafts
-        return { ...drafts, [quoteSessionId]: { ...quote, note: '' } }
+        const previous = drafts[quoteSessionId] ?? emptyNotionQuotes
+        return { ...drafts, [quoteSessionId]: [...previous, draft] }
       })
     })
   }, [quoteSessionId, isFocusedPanel, setNotionDrafts])
 
-  const removeNotionQuote = () => {
+  useEffect(() => { setNotionEditor(null) }, [quoteSessionId])
+
+  const closeNotionEditor = () => setNotionEditor(null)
+  const saveNotionNote = (note: string) => {
+    if (!quoteSessionId || !activeNotionEditor) return
+    const id = activeNotionEditor.id
+    setNotionDrafts(drafts => ({
+      ...drafts,
+      [quoteSessionId]: (drafts[quoteSessionId] ?? emptyNotionQuotes).map(quote => quote.id === id ? { ...quote, note } : quote),
+    }))
+    closeNotionEditor()
+  }
+  const removeNotionQuotes = (ids: Set<string>) => {
     if (!quoteSessionId) return
     setNotionDrafts(drafts => {
+      const remaining = (drafts[quoteSessionId] ?? emptyNotionQuotes).filter(quote => !ids.has(quote.id))
+      if (remaining.length) return { ...drafts, [quoteSessionId]: remaining }
       const next = { ...drafts }
       delete next[quoteSessionId]
       return next
     })
+    closeNotionEditor()
   }
-
 
   // Input is only disabled when explicitly disabled (e.g., agent needs activation)
   // User can type during streaming - submitting will stop the stream and send
@@ -1112,17 +1139,22 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     return pending.sort((a, b) => a.createdAt - b.createdAt)
   }, [session?.messages])
 
-  const followUpInputItems = useMemo(() => {
-    return pendingFollowUpAnnotations.map((followUp, idx) => ({
+  const followUpInputItems = useMemo<FollowUpInputItem[]>(() => [
+    ...pendingFollowUpAnnotations.map(followUp => ({
       id: `${followUp.messageId}:${followUp.annotationId}`,
       messageId: followUp.messageId,
       annotationId: followUp.annotationId,
-      index: idx + 1,
       noteLabel: normalizeFollowUpText(followUp.note),
       selectedText: truncateForChipTooltip(followUp.selectedText, 260),
       color: followUp.color,
-    }))
-  }, [pendingFollowUpAnnotations])
+    })),
+    ...notionQuotes.map(quote => ({
+      id: quote.id,
+      source: { title: quote.title, url: quote.url },
+      noteLabel: normalizeFollowUpText(quote.note) || quote.title,
+      selectedText: truncateForChipTooltip(quote.text, 260),
+    })),
+  ], [pendingFollowUpAnnotations, notionQuotes])
 
   // Track scroll position to toggle sticky-bottom behavior
   // - User scrolls up → unstick (stop auto-scrolling)
@@ -1264,11 +1296,9 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
 
     // Force stick-to-bottom when user sends a message
     isStickToBottomRef.current = true
-    const content = notionQuote
-      ? [normalizedMessage, formatNotionQuote(notionQuote)].filter(Boolean).join('\n\n')
-      : normalizedMessage
+    const content = [normalizedMessage, formatNotionQuotes(notionQuotes)].filter(Boolean).join('\n\n')
     onSendMessage(content, attachments, skillSlugs)
-    if (notionQuote) removeNotionQuote()
+    if (notionQuotes.length) removeNotionQuotes(new Set(notionQuotes.map(quote => quote.id)))
 
     // Persist sent marker on follow-up annotations so TurnCard can distinguish
     // sent vs pending follow-ups. If user edits a follow-up later, TurnCard
@@ -2002,15 +2032,17 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                 contextWindow: session.tokenUsage?.contextWindow,
                 contextUsage: session.tokenUsage?.contextUsage,
               },
-              notionQuoteCard: notionQuote && quoteSessionId && (
-                <NotionQuoteCard key={quoteSessionId} draft={notionQuote} onRemove={removeNotionQuote}
-                  onNoteChange={note => setNotionDrafts(drafts => ({
-                    ...drafts, [quoteSessionId]: { ...notionQuote, note },
-                  }))} />
-              ),
               followUpItems: followUpInputItems,
-              onFollowUpClick: handleFollowUpChipClick,
-              onFollowUpIndexClick: handleFollowUpIndexClick,
+              onFollowUpClick: (item, anchor) => {
+                if (!item.source) return handleFollowUpChipClick(item, anchor)
+                const quote = notionQuotes.find(candidate => candidate.id === item.id)
+                if (!quote || !quoteSessionId || !anchor) return
+                setNotionEditor({ sessionId: quoteSessionId, id: quote.id, anchor, mode: quote.note.trim() ? 'view' : 'edit', note: quote.note })
+              },
+              onFollowUpIndexClick: item => {
+                if (item.source) onOpenUrl(item.source.url)
+                else handleFollowUpIndexClick(item)
+              },
             }}
           />
           </div>
@@ -2018,6 +2050,37 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
       ) : null}
 
       {/* ================================================================== */}
+      {activeNotionEditor && editingNotionQuote && (
+        <AnnotationIslandMenu
+          anchor={activeNotionEditor.anchor}
+          sourceKey={activeNotionEditor.id}
+          replayNonce={0}
+          isVisible
+          activeView="confirm-follow-up"
+          mode={activeNotionEditor.mode}
+          draft={activeNotionEditor.note}
+          followUpContext={(
+            <div className="space-y-1 px-1 text-xs text-muted-foreground">
+              <button type="button" className="block max-w-full truncate text-left hover:underline"
+                title={editingNotionQuote.url} onClick={() => { closeNotionEditor(); onOpenUrl(editingNotionQuote.url) }}>
+                {editingNotionQuote.title}
+              </button>
+              <blockquote data-notion-quote-text className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-border pl-2 select-text">
+                {editingNotionQuote.text}
+              </blockquote>
+            </div>
+          )}
+          onDraftChange={note => setNotionEditor({ ...activeNotionEditor, note })}
+          onOpenFollowUp={() => setNotionEditor({ ...activeNotionEditor, mode: 'edit' })}
+          onCancel={closeNotionEditor}
+          onRequestEdit={() => setNotionEditor({ ...activeNotionEditor, mode: 'edit' })}
+          onSubmit={saveNotionNote}
+          onDelete={() => removeNotionQuotes(new Set([activeNotionEditor.id]))}
+          sendMessageKey={sendMessageKey}
+          transitionConfig={buildAnnotationChipEntryTransition()}
+        />
+      )}
+
       {/* Preview Overlays - Rendered outside the main chat flow            */}
       {/* ================================================================== */}
 

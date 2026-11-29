@@ -122,10 +122,9 @@ function shuffleArray<T>(array: T[]): T[] {
   return shuffled
 }
 
-export interface FollowUpInputItem {
+export type FollowUpInputItem = ({ messageId: string; annotationId: string; source?: undefined }
+  | { source: { title: string; url: string } }) & {
   id: string
-  messageId: string
-  annotationId: string
   index?: number
   noteLabel: string
   selectedText: string
@@ -215,7 +214,6 @@ export interface FreeFormInputProps {
   contextStatus?: ContextStatus
   /** Follow-up annotations shown as context chips above the input */
   followUpItems?: FollowUpInputItem[]
-  notionQuoteCard?: React.ReactNode
   /** Callback when user clicks a follow-up chip body */
   onFollowUpClick?: (item: FollowUpInputItem, anchor?: { x: number; y: number }) => void
   /** Callback when user clicks the follow-up index badge */
@@ -301,7 +299,6 @@ export function FreeFormInput({
   isEmptySession = false,
   contextStatus,
   followUpItems = [],
-  notionQuoteCard,
   onFollowUpClick,
   onFollowUpIndexClick,
   compactMode = false,
@@ -1184,7 +1181,7 @@ export function FreeFormInput({
 
   // Submit message - backend handles queueing and interruption
   const submitMessage = React.useCallback(() => {
-    const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0 || !!notionQuoteCard
+    const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0
     if (!hasContent || disabled) return false
 
     // Tutorial may disable sending to guide user through specific steps
@@ -1225,7 +1222,7 @@ export function FreeFormInput({
     })
 
     return true
-  }, [input, attachments, followUpItems, notionQuoteCard, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, skills, sources, optimisticSourceSlugs, onSourcesChange, onWorkingDirectoryChange, homeDir])
+  }, [input, attachments, followUpItems, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, skills, sources, optimisticSourceSlugs, onSourcesChange, onWorkingDirectoryChange, homeDir])
 
   // Listen for craft:submit-input events (simulate pressing the Send button)
   React.useEffect(() => {
@@ -1493,7 +1490,7 @@ export function FreeFormInput({
     return () => window.clearTimeout(timer)
   }, [followUpLayoutKey])
 
-  const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0 || !!notionQuoteCard
+  const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0
 
   // Pre-flight image-support check: warn when staged images would be silently
   // stripped by Pi SDK because the active custom-endpoint model is text-only.
@@ -1615,7 +1612,6 @@ export function FreeFormInput({
 
         {/* Follow-up context chips */}
         <AnimatePresence initial={false}>
-          {notionQuoteCard}
           {followUpItems.length > 0 && (
             <motion.div
               key="follow-up-chips"
@@ -1639,6 +1635,7 @@ export function FreeFormInput({
                         <motion.button
                           key={item.id}
                           type="button"
+                          aria-label={item.source ? `${t('browserDock.quote')} ${chipIndex}` : undefined}
                           layout={animateFollowUpLayout}
                           initial={{ opacity: 0, y: 6, scale: 0.98 }}
                           animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1680,6 +1677,7 @@ export function FreeFormInput({
                               </span>
                             </TooltipTrigger>
                             <TooltipContent side="top" className="max-w-[420px] break-words text-xs">
+                              {item.source && <div className="mb-1 font-medium">{item.source.title}</div>}
                               {tooltipText}
                             </TooltipContent>
                           </Tooltip>
