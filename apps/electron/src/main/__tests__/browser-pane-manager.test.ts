@@ -19,6 +19,17 @@ let nextMockWebContentsId = 1
 function createMockWebContents() {
   const listeners: Record<string, Function[]> = {}
   let currentUrl = 'about:blank'
+  let remainingFailures: number | undefined
+  const failToolbarLoad = () => {
+    if (remainingFailures === undefined) {
+      remainingFailures = toolbarLoadFailuresRemaining
+      toolbarLoadFailuresRemaining = 0
+    }
+    if (remainingFailures > 0) {
+      remainingFailures--
+      throw new Error('mock toolbar load failure')
+    }
+  }
   return {
     ipc: { on: mock(() => {}) },
     id: nextMockWebContentsId++,
@@ -40,16 +51,10 @@ function createMockWebContents() {
     loadURL: mock(async (url: string) => {
       currentUrl = url
       const isToolbarUrl = typeof url === 'string' && url.includes('browser-toolbar.html')
-      if (isToolbarUrl && toolbarLoadFailuresRemaining > 0) {
-        toolbarLoadFailuresRemaining--
-        throw new Error('mock toolbar load failure')
-      }
+      if (isToolbarUrl) failToolbarLoad()
     }),
     loadFile: mock(async (_path: string, _opts?: unknown) => {
-      if (toolbarLoadFailuresRemaining > 0) {
-        toolbarLoadFailuresRemaining--
-        throw new Error('mock toolbar load failure')
-      }
+      if (_path.endsWith('browser-toolbar.html')) failToolbarLoad()
     }),
     getTitle: mock(() => 'Test Page'),
     getURL: mock(() => currentUrl),

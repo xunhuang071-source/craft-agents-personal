@@ -48,4 +48,9 @@ run('python3', ['scripts/personal-app-inventory.py', '--app', app, '--lock', pat
 const sourceCommit = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).stdout.trim()
 const dirty = spawnSync('git', ['status', '--porcelain'], { cwd: root, encoding: 'utf8' }).stdout.trim()
 run('python3', ['scripts/personal-audit-candidate.py', '--base-app', base, '--app', app, '--baseline-inventory', path.join(out, 'baseline-application-files.json'), '--inventory', path.join(out, 'application-files.json'), '--out', out, '--scope', 'browser-performance'])
+fs.writeFileSync(path.join(out, 'candidate-manifest.json'), JSON.stringify({
+  schemaVersion: 1, version, baselineVersion: baseline.version, sourceCommit, sourceDirty: !!dirty,
+  rendererTreeSha256: lock.frozen.rendererTreeSha256, mainSha256: lock.expectedBuild.mainSha256,
+  standardPiSha256: lock.expectedBuild.standardPiSha256, installed: false, published: false,
+}, null, 2) + '\n')
 console.log(JSON.stringify({ version, app, installed: false, published: false }))
