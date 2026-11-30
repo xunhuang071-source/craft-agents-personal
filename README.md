@@ -6,10 +6,10 @@
 
 ## 下载与安装
 
-**当前正式版：[wallee-v1.7.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.7.0)**
+**当前正式版：[wallee-v1.7.1](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.7.1)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.7.0/Craft-Agents-wallee-v1.7.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.7.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.7.1/Craft-Agents-wallee-v1.7.1-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.7.1/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。
@@ -20,7 +20,7 @@
 
 ### 右侧浏览器与视觉批注
 
-在会话旁打开网页和本地 HTML，使用多标签、最近访问和地址栏建议。Notion 选区、网页批注与视觉工作台反馈可以加入当前会话的批注草稿。视觉工作台支持图标工具栏、触摸板缩放、适合宽度、适合视图和可编辑的编号批注。
+在会话旁打开网页和本地 HTML，使用多标签、最近访问和地址栏建议。Notion 选区、网页批注与视觉工作台反馈可以加入当前会话的批注草稿。视觉工作台支持图标工具栏、触摸板缩放、适合宽度、适合视图和可编辑的编号批注。后台打开的普通网页按需加载。符合条件的闲置标签可释放网页占用的内存，切回后重新加载。
 
 ### 项目规则扫描与 OpenAI 工具调用
 
