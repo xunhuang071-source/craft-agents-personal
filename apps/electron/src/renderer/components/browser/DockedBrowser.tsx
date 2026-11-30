@@ -35,14 +35,18 @@ export function DockedBrowser({ state, maxWidth, onError }: { state: BrowserDock
     const api = window.electronAPI.browserDock
     const element = page.current
     if (!api || !element) return
-    let opened = false
+    let lastBounds: { x: number; y: number; width: number; height: number } | undefined
     let frame: number | undefined
     const sync = () => {
-      const { x, y, width, height } = element.getBoundingClientRect()
-      if (!width || !height) return
-      const action = opened ? 'resize' : 'open'
-      opened = true
-      void api.update(action, { x, y, width, height }).catch(() => {
+      frame = undefined
+      const rect = element.getBoundingClientRect()
+      const bounds = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) }
+      if (!bounds.width || !bounds.height) return
+      if (lastBounds && bounds.x === lastBounds.x && bounds.y === lastBounds.y
+        && bounds.width === lastBounds.width && bounds.height === lastBounds.height) return
+      const action = lastBounds ? 'resize' : 'open'
+      lastBounds = bounds
+      void api.update(action, bounds).catch(() => {
         toast.error(t('toast.failedToCreateBrowser'))
         onError()
       })

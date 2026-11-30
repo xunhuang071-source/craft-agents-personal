@@ -181,7 +181,7 @@ interface AgentControlLockState {
 interface BrowserInstance {
   id: string
   window: BrowserWindow
-  toolbarView: BrowserView
+  toolbarView: BrowserView | null
   pageView: BrowserView
   /**
    * `pageView.webContents.id`, captured at creation. Lookups and teardown use
@@ -189,7 +189,7 @@ interface BrowserInstance {
    * "Object has been destroyed" (OSS #1059).
    */
   pageWebContentsId: number
-  nativeOverlayView: BrowserView
+  nativeOverlayView: BrowserView | null
   cdp: BrowserCDP
   currentUrl: string
   title: string
@@ -221,6 +221,7 @@ interface BrowserInstance {
   agentControl: AgentControlState | null
   lockState: AgentControlLockState
   nativeOverlayReady: boolean
+  dockTab: boolean
   themeColor: string | null
   inPageThemeTimer: ReturnType<typeof setTimeout> | null
   themeObserverToken: string | null
@@ -228,8 +229,11 @@ interface BrowserInstance {
   networkLogs: BrowserNetworkEntry[]
   downloads: BrowserDownloadEntry[]
   lastLaunchToken: string | null
-  /** Background throttling is off: the hidden page keeps painting (agent control, or a capture). */
+  /** Background throttling is off only while a browser operation needs fresh frames. */
   rendersWhileHidden: boolean
+  renderRequests: number
+  lastDockUse: number
+  preventIdleDiscard: boolean
   /**
    * The page shows (or is loading) the app's own empty-state page, whose requests (the Vite dev
    * server in development) and console output are not the site's and are never logged.
@@ -254,10 +258,24 @@ interface PopupEvent {
 }
 
 const MAX_POPUP_EVENTS = 20
+const DOCK_IDLE_DISCARD_MS = 5 * 60_000
+const DOCK_IDLE_CHECK_MS = 30_000
+const MAX_WARM_BACKGROUND_DOCK_TABS = 3
+
+interface DormantDockTab {
+  url: string
+  title: string
+  workspaceId: string
+  referrer?: Electron.Referrer
+  history?: Electron.RestoreOptions
+}
 
 interface CreateBrowserInstanceOptions {
   initialPage?: { url: string; referrer?: Electron.Referrer }
   show?: boolean
+  history?: Electron.RestoreOptions
+  initialTitle?: string
+  dockTab?: boolean
   ownerType?: 'session' | 'manual'
   ownerSessionId?: string
   workspaceId?: string | null
@@ -429,6 +447,12 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     workspaceId: string; ids: string[]; activeId: string | null; mode: 'open' | 'collapsed' | 'popup'
   }>()
   private readonly dockHosts = new Map<string, { window: BrowserWindow; bounds: Electron.Rectangle }>()
+  private readonly dockOverlays = new WeakMap<BrowserWindow, { view: BrowserView; owner: BrowserInstance | null; ready: boolean }>()
+  private readonly dormantDockTabs = new Map<string, DormantDockTab>()
+  private dockIdleTimer: ReturnType<typeof setTimeout> | undefined
+  private readonly discardingDockTabs = new Set<string>()
+  private readonly lastDockStates = new WeakMap<BrowserWindow, string>()
+
 
   readVisualReviewFeedback?: (url: string, submissionId: string) => Promise<NotionBrowserQuote[]>
 
@@ -447,7 +471,9 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     return {
       tabs: (group?.ids ?? []).flatMap(id => {
         const page = this.instances.get(id)
-        return page ? [{ id, title: page.title, url: page.currentUrl }] : []
+        if (page) return [{ id, title: page.title, url: page.currentUrl }]
+        const dormant = this.dormantDockTabs.get(id)
+        return dormant ? [{ id, title: dormant.title, url: dormant.url }] : []
       }),
       activeId: group?.activeId ?? null,
       open: group?.mode === 'open',
@@ -455,7 +481,12 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   }
 
   private emitDockState(host: BrowserWindow): void {
-    if (!host.isDestroyed()) host.webContents.send('browser-dock:state', this.getDockState(host))
+    if (host.isDestroyed()) return
+    const state = this.getDockState(host)
+    const serialized = JSON.stringify(state)
+    if (this.lastDockStates.get(host) === serialized) return
+    this.lastDockStates.set(host, serialized)
+    host.webContents.send('browser-dock:state', state)
   }
 
   private getOrCreateDockGroup(host: BrowserWindow, workspaceId: string) {
@@ -478,9 +509,9 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   openDockUrl(host: BrowserWindow, workspaceId: string, url: string): void {
     const group = this.getOrCreateDockGroup(host, workspaceId)
     const previous = group.activeId ? this.instances.get(group.activeId) : undefined
-    let id = group.ids.find(tabId => this.instances.get(tabId)?.currentUrl === url)
+    let id = group.ids.find(tabId => (this.instances.get(tabId)?.currentUrl ?? this.dormantDockTabs.get(tabId)?.url) === url)
     if (!id) {
-      id = this.createInstance(undefined, { show: false, workspaceId, initialPage: { url } })
+      id = this.createInstance(undefined, { show: false, workspaceId, dockTab: true, initialPage: { url } })
       group.ids.push(id)
     }
     if (group.mode === 'popup' && previous?.id !== id && previous) this.hide(previous.id)
@@ -492,7 +523,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     const group = this.getOrCreateDockGroup(host, workspaceId)
     group.mode = 'open'
     if (!group.activeId) {
-      group.activeId = this.createInstance(undefined, { show: false, workspaceId })
+      group.activeId = this.createInstance(undefined, { show: false, workspaceId, dockTab: true })
       group.ids.push(group.activeId)
     }
     this.mountDockTab(host, group.activeId, bounds)
@@ -500,8 +531,9 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   }
 
   private mountDockTab(host: BrowserWindow, id: string, bounds: Electron.Rectangle): void {
-    const instance = this.instances.get(id)
+    const instance = this.wakeDockTab(id)
     if (!instance) return
+    instance.lastDockUse = Date.now()
     if (!this.dockHosts.has(id)) {
       this.forceCloseToolbarMenu(instance, 'dock')
       instance.pendingShowOnReady = false
@@ -509,16 +541,24 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       // Register first: Electron may report hide synchronously or in a later tick.
       this.dockHosts.set(id, { window: host, bounds })
       instance.window.hide()
-      for (const view of [instance.pageView, instance.nativeOverlayView, instance.toolbarView]) {
-        instance.window.removeBrowserView(view)
-        host.addBrowserView(view)
+      this.dropOverlay(instance, instance.window)
+      instance.window.removeBrowserView(instance.pageView)
+      host.addBrowserView(instance.pageView)
+      if (instance.toolbarView) {
+        instance.window.removeBrowserView(instance.toolbarView)
+        host.addBrowserView(instance.toolbarView)
+      } else {
+        this.ensureToolbar(instance)
       }
+      this.layoutAllViews(instance)
+    } else {
+      this.resizeDock(host, bounds)
     }
-    this.resizeDock(host, bounds)
     if (!instance.isVisible) {
       instance.isVisible = true
       this.emitStateChange(instance)
     }
+    this.pushToolbarState(instance)
   }
 
   resizeDock(host: BrowserWindow, bounds: Electron.Rectangle): void {
@@ -526,6 +566,8 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     const instance = id ? this.instances.get(id) : undefined
     const dock = id ? this.dockHosts.get(id) : undefined
     if (!dock || !instance || dock.window !== host) return
+    if (dock.bounds.x === bounds.x && dock.bounds.y === bounds.y
+      && dock.bounds.width === bounds.width && dock.bounds.height === bounds.height) return
     dock.bounds = bounds
     this.layoutAllViews(instance)
   }
@@ -544,12 +586,13 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     const group = this.dockedPages.get(host)
     if (!group) return
     if (action === 'new-tab') {
-      id = this.createInstance(undefined, { show: false, workspaceId: group.workspaceId })
+      id = this.createInstance(undefined, { show: false, workspaceId: group.workspaceId, dockTab: true })
       group.ids.push(id)
     }
     if (!id || !group.ids.includes(id)) return
     if (action === 'close-tab') {
-      this.destroyInstance(id)
+      if (this.dormantDockTabs.delete(id)) this.removeDockTab(id)
+      else this.destroyInstance(id)
       return
     }
     const current = group.activeId && this.instances.get(group.activeId)
@@ -570,10 +613,12 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       && (details.features ?? '').split(',').every(feature => /^(?:|noopener|noreferrer)(?:=(?:1|yes|true))?$/i.test(feature.trim()))
     if (!isTab && !isPlainBlankTarget) return false
 
-    const id = this.createInstance(undefined, {
-      show: false,
+    const id = `browser-${++instanceCounter}`
+    this.dormantDockTabs.set(id, {
+      url: details.url,
+      title: details.url,
+      referrer: details.referrer,
       workspaceId: group.workspaceId,
-      initialPage: { url: details.url, referrer: details.referrer },
     })
     group.ids.splice(group.ids.indexOf(instance.id) + 1, 0, id)
     if (details.disposition === 'background-tab') this.emitDockState(dock.window)
@@ -593,48 +638,161 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
   closeDockGroup(host: BrowserWindow): void {
     const group = this.dockedPages.get(host)
-    if (!group) return
     this.dockedPages.delete(host)
-    for (const id of group.ids) this.destroyInstance(id)
+    const overlay = this.dockOverlays.get(host)
+    this.dockOverlays.delete(host)
+    if (overlay) {
+      if (overlay.owner) overlay.owner.nativeOverlayView = null
+      if (!host.isDestroyed()) host.removeBrowserView(overlay.view)
+      if (!overlay.view.webContents.isDestroyed()) overlay.view.webContents.close()
+    }
+    for (const id of group?.ids ?? []) {
+      if (!this.dormantDockTabs.delete(id)) this.destroyInstance(id)
+    }
     this.emitDockState(host)
   }
 
   private hideDockTab(instance: BrowserInstance): void {
     this.detachDock(instance)
     instance.isVisible = false
+    instance.lastDockUse = Date.now()
     this.emitStateChange(instance)
+    this.scheduleDockIdleCheck()
   }
 
-  private removeDockTab(instance: BrowserInstance): void {
+  private wakeDockTab(id: string): BrowserInstance | undefined {
+    const dormant = this.dormantDockTabs.get(id)
+    if (dormant) {
+      this.createInstance(id, {
+        workspaceId: dormant.workspaceId,
+        initialPage: { url: dormant.url, referrer: dormant.referrer },
+        initialTitle: dormant.title,
+        dockTab: true,
+        history: dormant.history,
+      })
+      this.dormantDockTabs.delete(id)
+    }
+    return this.instances.get(id)
+  }
+
+  private removeDockTab(id: string): void {
     for (const [host, group] of this.dockedPages) {
-      const index = group.ids.indexOf(instance.id)
+      const index = group.ids.indexOf(id)
       if (index < 0) continue
-      const bounds = this.dockHosts.get(instance.id)?.bounds
-      this.detachDock(instance)
+      const bounds = this.dockHosts.get(id)?.bounds
+      const instance = this.instances.get(id)
+      if (instance) this.detachDock(instance)
       group.ids.splice(index, 1)
-      if (group.activeId === instance.id) {
+      if (group.activeId === id) {
         group.activeId = group.ids[Math.min(index, group.ids.length - 1)] ?? null
         if (group.activeId && bounds) this.mountDockTab(host, group.activeId, bounds)
       }
-      if (!group.ids.length) this.dockedPages.delete(host)
-      this.emitDockState(host)
+      if (!group.ids.length) this.closeDockGroup(host)
+      else this.emitDockState(host)
       break
     }
+  }
+
+  private dockTabCanSleep(instance: BrowserInstance): boolean {
+    return !instance.isVisible && !instance.window.isVisible() && !instance.isHiding
+      && !instance.window.isDestroyed() && !instance.boundSessionId && instance.ownerType === 'manual'
+      && !instance.agentControl?.active && !instance.renderRequests && !instance.isLoading
+      && !instance.preventIdleDiscard && !instance.onInternalPage && !instance.toolbarMenuOpen
+      && this.webAnnotationModes.get(instance) !== 'element' && this.webAnnotationModes.get(instance) !== 'region'
+      && !this.popupWindowsByParentInstanceId.get(instance.id)?.size
+      && !instance.downloads.some(download => download.state === 'started' || download.state === 'interrupted')
+      && !this.inFlightRequestsByWebContentsId.get(instance.pageWebContentsId)
+      && !instance.pageView.webContents.isCurrentlyAudible()
+      && /^https?:\/\//i.test(instance.currentUrl) && !isSignInPopupUrl(instance.currentUrl)
+  }
+
+  private scheduleDockIdleCheck(): void {
+    if (this.dockIdleTimer) return
+    this.dockIdleTimer = setTimeout(() => {
+      this.dockIdleTimer = undefined
+      void this.checkIdleDockTabs().catch(error => mainLog.warn('[browser-pane] idle check failed', error))
+    }, DOCK_IDLE_CHECK_MS)
+    this.dockIdleTimer.unref()
+  }
+
+  private async checkIdleDockTabs(): Promise<void> {
+    const now = Date.now()
+    let recheck = false
+    for (const [host, group] of this.dockedPages) {
+      const tabs = group.ids.flatMap(id => {
+        const tab = this.instances.get(id)
+        return tab && !tab.isVisible && (id !== group.activeId || group.mode === 'collapsed') ? [tab] : []
+      }).sort((a, b) => a.lastDockUse - b.lastDockUse)
+      let backgroundCount = tabs.length
+      for (const tab of tabs) {
+        if (tab.preventIdleDiscard || tab.onInternalPage || tab.boundSessionId || !/^https?:\/\//i.test(tab.currentUrl) || isSignInPopupUrl(tab.currentUrl)) continue
+        const age = now - tab.lastDockUse
+        if (age >= DOCK_IDLE_DISCARD_MS || (age >= DOCK_IDLE_CHECK_MS && backgroundCount > MAX_WARM_BACKGROUND_DOCK_TABS)) {
+          if (await this.sleepDockTab(host, tab)) backgroundCount -= 1
+        }
+        if (this.instances.get(tab.id) === tab && !tab.preventIdleDiscard) recheck = true
+      }
+    }
+    if (recheck) this.scheduleDockIdleCheck()
+  }
+
+  private async sleepDockTab(host: BrowserWindow, tab: BrowserInstance): Promise<boolean> {
+    if (!this.dockTabCanSleep(tab)) return false
+    const wc = tab.pageView.webContents
+    const lastUse = tab.lastDockUse
+    const url = tab.currentUrl
+    // Only admit pages that pass a conservative check. Stateful app pages,
+    // editors, media and frames could hold work unknown to the browser host.
+    let probeTimeout: ReturnType<typeof setTimeout> | undefined
+    const timeout = new Promise<false>(resolve => { probeTimeout = setTimeout(() => resolve(false), 1_500) })
+    const probe = wc.executeJavaScriptInIsolatedWorld(190, [{ code: `(() => {
+      if (document.readyState !== 'complete' || document.designMode === 'on'
+        || document.querySelector('form, input, textarea, select, [contenteditable], [role="textbox"], [role="application"], iframe, frame, object, embed, canvas, dialog[open]')) return false;
+      for (const element of document.querySelectorAll('audio, video')) {
+        if (!element.paused && !element.ended || element.srcObject) return false;
+      }
+      return true;
+    })()` }]).catch(() => false)
+    const safe = await Promise.race([probe, timeout]).finally(() => clearTimeout(probeTimeout))
+    const group = this.dockedPages.get(host)
+    if (host.isDestroyed() || !group?.ids.includes(tab.id) || this.instances.get(tab.id) !== tab
+      || (group.activeId === tab.id && group.mode !== 'collapsed') || tab.lastDockUse !== lastUse
+      || tab.currentUrl !== url || wc.getURL() !== url || !this.dockTabCanSleep(tab)) return false
+    if (!safe) {
+      tab.preventIdleDiscard = true
+      return false
+    }
+    const entries = wc.navigationHistory.getAllEntries()
+    const active = wc.navigationHistory.getActiveIndex()
+    const canRestore = (entry: Electron.NavigationEntry) => /^https?:\/\//i.test(entry.url) && !isSignInPopupUrl(entry.url)
+    const history = entries[active]?.url === url
+      ? { entries: entries.filter(canRestore), index: entries.slice(0, active).filter(canRestore).length }
+      : undefined
+    this.dormantDockTabs.set(tab.id, { url, title: tab.title, workspaceId: group.workspaceId, history })
+    this.discardingDockTabs.add(tab.id)
+    try {
+      this.destroyInstance(tab.id)
+    } finally {
+      this.discardingDockTabs.delete(tab.id)
+    }
+    this.emitDockState(host)
+    return true
   }
 
   private detachDock(instance: BrowserInstance): void {
     const dock = this.dockHosts.get(instance.id)
     if (!dock) return
+    if (!dock.window.isDestroyed()) this.forceCloseToolbarMenu(instance, 'undock')
+    this.dropOverlay(instance, dock.window)
     this.dockHosts.delete(instance.id)
-    if (!dock.window.isDestroyed()) {
-      for (const view of [instance.pageView, instance.nativeOverlayView, instance.toolbarView]) {
-        dock.window.removeBrowserView(view)
-        if (!instance.window.isDestroyed()) instance.window.addBrowserView(view)
-      }
-    }
-    if (!instance.window.isDestroyed()) {
-      this.forceCloseToolbarMenu(instance, 'undock')
-      this.layoutAllViews(instance)
+    if (!dock.window.isDestroyed()) dock.window.removeBrowserView(instance.pageView)
+    if (!instance.window.isDestroyed()) instance.window.addBrowserView(instance.pageView)
+    const toolbar = instance.toolbarView
+    if (toolbar) {
+      instance.toolbarView = null
+      instance.toolbarReady = false
+      if (!dock.window.isDestroyed()) dock.window.removeBrowserView(toolbar)
+      if (!toolbar.webContents.isDestroyed()) toolbar.webContents.close()
     }
   }
 
@@ -709,17 +867,6 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       },
     })
 
-    const toolbarView = new BrowserView({
-      webPreferences: {
-        preload: join(__dirname, 'browser-toolbar-preload.cjs'),
-        partition: SESSION_PARTITION,
-        session: ses,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: false,
-      },
-    })
-
     const pageView = new BrowserView({
       webPreferences: {
         preload: join(__dirname, 'browser-page-preload.cjs'),
@@ -736,35 +883,19 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       throw new Error('[browser-pane] Native overlay requires BrowserWindow.addBrowserView + setTopBrowserView')
     }
 
-    const nativeOverlayView = new BrowserView({
-      webPreferences: {
-        partition: SESSION_PARTITION,
-        session: ses,
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-      },
-    })
-
-    // Set BrowserView backgrounds to match theme so about:blank doesn't flash white
-    const toolbarWcWithBg = toolbarView.webContents as typeof toolbarView.webContents & { setBackgroundColor?: (color: string) => void }
-    toolbarWcWithBg.setBackgroundColor?.('#00000000')
-    const pageWcWithBg = pageView.webContents as typeof pageView.webContents & { setBackgroundColor?: (color: string) => void }
-    pageWcWithBg.setBackgroundColor?.(bgColor)
-    const overlayWcWithBg = nativeOverlayView.webContents as typeof nativeOverlayView.webContents & { setBackgroundColor?: (color: string) => void }
-    overlayWcWithBg.setBackgroundColor?.('#00000000')
+    pageView.setBackgroundColor(bgColor)
 
     const cdp = new BrowserCDP(pageView.webContents)
 
     const instance: BrowserInstance = {
       id: instanceId,
       window,
-      toolbarView,
+      toolbarView: null,
       pageView,
-      nativeOverlayView,
+      nativeOverlayView: null,
       cdp,
       currentUrl: options?.initialPage?.url ?? 'about:blank',
-      title: 'New Tab',
+      title: options?.initialTitle ?? 'New Tab',
       favicon: null,
       isLoading: false,
       canGoBack: false,
@@ -790,6 +921,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
         previousResizable: this.getWindowResizable(window),
       },
       nativeOverlayReady: false,
+      dockTab: options?.dockTab ?? false,
       themeColor: null,
       inPageThemeTimer: null,
       themeObserverToken: null,
@@ -799,6 +931,9 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       lastLaunchToken: null,
       pageWebContentsId: pageView.webContents.id,
       rendersWhileHidden: false,
+      renderRequests: 0,
+      lastDockUse: Date.now(),
+      preventIdleDiscard: false,
       onInternalPage: !options?.initialPage,
       pendingNavigation: null,
       logOrigin: null,
@@ -813,30 +948,21 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     }
 
     window.addBrowserView(pageView)
-    window.addBrowserView(nativeOverlayView)
-    window.addBrowserView(toolbarView)
-    window.setTopBrowserView(toolbarView)
-    void this.loadNativeOverlayPage(instance)
-
-    this.layoutAllViews(instance)
-
     this.setupWindowListeners(instance)
     this.instances.set(instanceId, instance)
+    if (!instance.dockTab) this.ensureToolbar(instance)
+    this.layoutAllViews(instance)
     this.emitStateChange(instance)
     mainLog.info(`[browser-pane] toolbar version: v4-react-chromeless`)
     mainLog.info(`[browser-pane] Created instance: ${instanceId} (show=${shouldShow}, ownerType=${ownerType}, ownerSessionId=${ownerSessionId ?? 'none'})`)
 
-    void this.loadToolbarPage(instance)
-      .finally(() => {
-        // Safety net: if Electron never fires ready-to-show, still unblock focus/show behavior.
-        if (!instance.toolbarReady) {
-          this.markToolbarReady(instance, 'toolbar-load-finalized')
-        }
-      })
     const initialPage = options?.initialPage
-    const initialLoad = initialPage
+    const loadPage = () => initialPage
       ? pageView.webContents.loadURL(initialPage.url, initialPage.referrer?.url ? { httpReferrer: initialPage.referrer } : undefined)
       : this.loadEmptyStatePage(instance)
+    const initialLoad = options?.history
+      ? pageView.webContents.navigationHistory.restore(options.history).catch(loadPage)
+      : loadPage()
     void initialLoad.catch(error => {
       mainLog.warn(`[browser-pane] initial page load failed id=${instance.id}: ${error instanceof Error ? error.message : String(error)}`)
     })
@@ -851,7 +977,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       return
     }
 
-    this.removeDockTab(instance)
+    if (!this.discardingDockTabs.has(instance.id)) this.removeDockTab(instance.id)
     this.detachDock(instance)
     const destroyedBefore = instance.window.isDestroyed()
     mainLog.info(`[browser-pane] destroy requested id=${id} destroyedBefore=${destroyedBefore} keepAlive=${instance.keepAliveOnWindowClose}`)
@@ -872,7 +998,6 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
     this.runCleanupStep(id, 'closePopupsForParent', () => this.closePopupsForParent(instance.id, 'parent_destroy'))
     this.runCleanupStep(id, 'applyAgentControlLock', () => this.applyAgentControlLock(instance, false))
-    this.runCleanupStep(id, 'updateNativeOverlayState', () => this.updateNativeOverlayState(instance))
 
     try {
       if (!instance.window.isDestroyed()) {
@@ -1048,49 +1173,63 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
   async navigate(id: string, url: string): Promise<{ url: string; title: string }> {
     const instance = this.requireAliveInstance(id)
-
-    let normalizedUrl = url.trim()
-    const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(normalizedUrl)
-    const isAbout = normalizedUrl.startsWith('about:')
-    if (!hasScheme && !isAbout) {
-      const looksLikeHost = /^(localhost|\d{1,3}(?:\.\d{1,3}){3}|[\w-]+(?:\.[\w-]+)+)(?::\d+)?(?:\/|$)/i.test(normalizedUrl)
-      if (looksLikeHost) {
-        normalizedUrl = `https://${normalizedUrl}`
-      } else {
-        normalizedUrl = `https://duckduckgo.com/?q=${encodeURIComponent(normalizedUrl)}`
-      }
-    }
-
-    const timeoutMs = 30_000
-    let timeoutHandle: ReturnType<typeof setTimeout> | null = null
-
+    const release = this.requestBrowserRendering(instance)
     try {
-      const loaded = instance.pageView.webContents.loadURL(normalizedUrl)
-      const timeout = new Promise<never>((_, reject) => {
-        timeoutHandle = setTimeout(() => reject(new Error(`Navigation to "${normalizedUrl}" timed out after ${timeoutMs / 1000}s`)), timeoutMs)
-      })
-      await Promise.race([loaded, timeout])
-      this.pushToolbarState(instance)
-
-      return { url: instance.currentUrl, title: instance.title }
-    } finally {
-      if (timeoutHandle) {
-        clearTimeout(timeoutHandle)
+      let normalizedUrl = url.trim()
+      const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(normalizedUrl)
+      const isAbout = normalizedUrl.startsWith('about:')
+      if (!hasScheme && !isAbout) {
+        const looksLikeHost = /^(localhost|\d{1,3}(?:\.\d{1,3}){3}|[\w-]+(?:\.[\w-]+)+)(?::\d+)?(?:\/|$)/i.test(normalizedUrl)
+        if (looksLikeHost) {
+          normalizedUrl = `https://${normalizedUrl}`
+        } else {
+          normalizedUrl = `https://duckduckgo.com/?q=${encodeURIComponent(normalizedUrl)}`
+        }
       }
+
+      const timeoutMs = 30_000
+      let timeoutHandle: ReturnType<typeof setTimeout> | null = null
+
+      try {
+        const loaded = instance.pageView.webContents.loadURL(normalizedUrl)
+        const timeout = new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => reject(new Error(`Navigation to "${normalizedUrl}" timed out after ${timeoutMs / 1000}s`)), timeoutMs)
+        })
+        await Promise.race([loaded, timeout])
+        this.pushToolbarState(instance)
+
+        return { url: instance.currentUrl, title: instance.title }
+      } finally {
+        if (timeoutHandle) {
+          clearTimeout(timeoutHandle)
+        }
+      }
+    } finally {
+      release()
     }
   }
 
   async goBack(id: string): Promise<void> {
     const instance = this.requireAliveInstance(id)
-    if (instance.pageView.webContents.canGoBack()) {
-      instance.pageView.webContents.goBack()
+    const release = this.requestBrowserRendering(instance)
+    try {
+      if (instance.pageView.webContents.canGoBack()) {
+        instance.pageView.webContents.goBack()
+      }
+    } finally {
+      release()
     }
   }
 
   async goForward(id: string): Promise<void> {
     const instance = this.requireAliveInstance(id)
-    if (instance.pageView.webContents.canGoForward()) {
-      instance.pageView.webContents.goForward()
+    const release = this.requestBrowserRendering(instance)
+    try {
+      if (instance.pageView.webContents.canGoForward()) {
+        instance.pageView.webContents.goForward()
+      }
+    } finally {
+      release()
     }
   }
 
@@ -1107,7 +1246,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   }
 
   focus(id: string): void {
-    const instance = this.instances.get(id)
+    const instance = this.wakeDockTab(id)
     if (!instance) return
 
     const win = instance.window
@@ -1129,6 +1268,8 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       return
     }
 
+    this.ensureToolbar(instance)
+    this.layoutAllViews(instance)
     // If toolbar hasn't painted yet, defer showing until markToolbarReady runs.
     // Token guard prevents stale deferred focus from showing after hide/destroy.
     if (!instance.toolbarReady) {
@@ -1201,66 +1342,83 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
   async getAccessibilitySnapshot(id: string): Promise<AccessibilitySnapshot> {
     const instance = this.requireAliveInstance(id)
-    return instance.cdp.getAccessibilitySnapshot()
+    const release = this.requestBrowserRendering(instance)
+    try {
+      return await instance.cdp.getAccessibilitySnapshot()
+    } finally {
+      release()
+    }
   }
 
   async clickAtCoordinates(id: string, x: number, y: number): Promise<void> {
     const instance = this.requireAliveInstance(id)
-
+    const release = this.requestBrowserRendering(instance)
     try {
-      await instance.cdp.clickAtCoordinates(x, y)
-      instance.lastAction = {
-        tool: 'browser_click_at',
-        status: 'succeeded',
-        timestamp: Date.now(),
+      try {
+        await instance.cdp.clickAtCoordinates(x, y)
+        instance.lastAction = {
+          tool: 'browser_click_at',
+          status: 'succeeded',
+          timestamp: Date.now(),
+        }
+      } catch (error) {
+        instance.lastAction = {
+          tool: 'browser_click_at',
+          status: 'failed',
+          timestamp: Date.now(),
+        }
+        throw error
       }
-    } catch (error) {
-      instance.lastAction = {
-        tool: 'browser_click_at',
-        status: 'failed',
-        timestamp: Date.now(),
-      }
-      throw error
+    } finally {
+      release()
     }
   }
 
   async drag(id: string, x1: number, y1: number, x2: number, y2: number): Promise<void> {
     const instance = this.requireAliveInstance(id)
-
+    const release = this.requestBrowserRendering(instance)
     try {
-      await instance.cdp.drag(x1, y1, x2, y2)
-      instance.lastAction = {
-        tool: 'browser_drag',
-        status: 'succeeded',
-        timestamp: Date.now(),
+      try {
+        await instance.cdp.drag(x1, y1, x2, y2)
+        instance.lastAction = {
+          tool: 'browser_drag',
+          status: 'succeeded',
+          timestamp: Date.now(),
+        }
+      } catch (error) {
+        instance.lastAction = {
+          tool: 'browser_drag',
+          status: 'failed',
+          timestamp: Date.now(),
+        }
+        throw error
       }
-    } catch (error) {
-      instance.lastAction = {
-        tool: 'browser_drag',
-        status: 'failed',
-        timestamp: Date.now(),
-      }
-      throw error
+    } finally {
+      release()
     }
   }
 
   async typeText(id: string, text: string): Promise<void> {
     const instance = this.requireAliveInstance(id)
-
+    const release = this.requestBrowserRendering(instance)
     try {
-      await instance.cdp.typeText(text)
-      instance.lastAction = {
-        tool: 'browser_type',
-        status: 'succeeded',
-        timestamp: Date.now(),
+      try {
+        await instance.cdp.typeText(text)
+        instance.lastAction = {
+          tool: 'browser_type',
+          status: 'succeeded',
+          timestamp: Date.now(),
+        }
+      } catch (error) {
+        instance.lastAction = {
+          tool: 'browser_type',
+          status: 'failed',
+          timestamp: Date.now(),
+        }
+        throw error
       }
-    } catch (error) {
-      instance.lastAction = {
-        tool: 'browser_type',
-        status: 'failed',
-        timestamp: Date.now(),
-      }
-      throw error
+    } finally {
+      release()
     }
   }
 
@@ -1280,114 +1438,125 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     options?: { waitFor?: 'none' | 'navigation' | 'network-idle'; timeoutMs?: number }
   ): Promise<BrowserClickResult> {
     const instance = this.requireAliveInstance(id)
-    // window.open runs inside the click handler, so popups it opens (or that were refused) are recorded by the time the click returns.
-    const popupMark = this.popupEventSeq
-
+    const release = this.requestBrowserRendering(instance)
     try {
-      const { via, note, point: _point, ...geometry } = await instance.cdp.clickElement(ref)
-      instance.lastAction = {
-        tool: 'browser_click',
-        ref,
-        status: 'succeeded',
-        geometry,
-        timestamp: Date.now(),
+      // window.open runs inside the click handler, so popups it opens (or that were refused) are recorded by the time the click returns.
+      const popupMark = this.popupEventSeq
+
+      try {
+        const { via, note, point: _point, ...geometry } = await instance.cdp.clickElement(ref)
+        instance.lastAction = {
+          tool: 'browser_click',
+          ref,
+          status: 'succeeded',
+          geometry,
+          timestamp: Date.now(),
+        }
+
+        const waitFor = options?.waitFor ?? 'none'
+        if (waitFor === 'navigation') {
+          const timeoutMs = Math.max(100, options?.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS)
+          await new Promise<void>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              cleanup()
+              reject(new Error(
+                `Click navigation wait timed out after ${timeoutMs}ms (no navigation event observed). `
+                + `Tip: retry with "click ${ref}" (no navigation wait), then use "wait url <pattern>" or "wait network-idle".`
+              ))
+            }, timeoutMs)
+
+            const onNav = () => {
+              cleanup()
+              resolve()
+            }
+
+            const cleanup = () => {
+              clearTimeout(timer)
+              instance.pageView.webContents.removeListener('did-navigate', onNav)
+              instance.pageView.webContents.removeListener('did-navigate-in-page', onNav)
+            }
+
+            instance.pageView.webContents.once('did-navigate', onNav)
+            instance.pageView.webContents.once('did-navigate-in-page', onNav)
+          })
+        } else if (waitFor === 'network-idle') {
+          await this.waitFor(id, { kind: 'network-idle', timeoutMs: options?.timeoutMs })
+        }
+        const popup = this.describePopupEvents(instance, popupMark)
+        return { via, ...(note ? { note } : {}), ...(popup ? { popup } : {}) }
+      } catch (error) {
+        instance.lastAction = {
+          tool: 'browser_click',
+          ref,
+          status: 'failed',
+          timestamp: Date.now(),
+        }
+        throw error
       }
-
-      const waitFor = options?.waitFor ?? 'none'
-      if (waitFor === 'navigation') {
-        const timeoutMs = Math.max(100, options?.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS)
-        await new Promise<void>((resolve, reject) => {
-          const timer = setTimeout(() => {
-            cleanup()
-            reject(new Error(
-              `Click navigation wait timed out after ${timeoutMs}ms (no navigation event observed). `
-              + `Tip: retry with "click ${ref}" (no navigation wait), then use "wait url <pattern>" or "wait network-idle".`
-            ))
-          }, timeoutMs)
-
-          const onNav = () => {
-            cleanup()
-            resolve()
-          }
-
-          const cleanup = () => {
-            clearTimeout(timer)
-            instance.pageView.webContents.removeListener('did-navigate', onNav)
-            instance.pageView.webContents.removeListener('did-navigate-in-page', onNav)
-          }
-
-          instance.pageView.webContents.once('did-navigate', onNav)
-          instance.pageView.webContents.once('did-navigate-in-page', onNav)
-        })
-      } else if (waitFor === 'network-idle') {
-        await this.waitFor(id, { kind: 'network-idle', timeoutMs: options?.timeoutMs })
-      }
-      const popup = this.describePopupEvents(instance, popupMark)
-      return { via, ...(note ? { note } : {}), ...(popup ? { popup } : {}) }
-    } catch (error) {
-      instance.lastAction = {
-        tool: 'browser_click',
-        ref,
-        status: 'failed',
-        timestamp: Date.now(),
-      }
-      throw error
+    } finally {
+      release()
     }
   }
 
   async fillElement(id: string, ref: string, value: string): Promise<void> {
     const instance = this.requireAliveInstance(id)
-
+    const release = this.requestBrowserRendering(instance)
     try {
-      const geometry = await instance.cdp.fillElement(ref, value)
-      instance.lastAction = {
-        tool: 'browser_fill',
-        ref,
-        status: 'succeeded',
-        geometry,
-        timestamp: Date.now(),
+      try {
+        const geometry = await instance.cdp.fillElement(ref, value)
+        instance.lastAction = {
+          tool: 'browser_fill',
+          ref,
+          status: 'succeeded',
+          geometry,
+          timestamp: Date.now(),
+        }
+      } catch (error) {
+        instance.lastAction = {
+          tool: 'browser_fill',
+          ref,
+          status: 'failed',
+          timestamp: Date.now(),
+        }
+        throw error
       }
-    } catch (error) {
-      instance.lastAction = {
-        tool: 'browser_fill',
-        ref,
-        status: 'failed',
-        timestamp: Date.now(),
-      }
-      throw error
+    } finally {
+      release()
     }
   }
 
   async selectOption(id: string, ref: string, value: string): Promise<void> {
     const instance = this.requireAliveInstance(id)
-
+    const release = this.requestBrowserRendering(instance)
     try {
-      const geometry = await instance.cdp.selectOption(ref, value)
-      instance.lastAction = {
-        tool: 'browser_select',
-        ref,
-        status: 'succeeded',
-        geometry,
-        timestamp: Date.now(),
+      try {
+        const geometry = await instance.cdp.selectOption(ref, value)
+        instance.lastAction = {
+          tool: 'browser_select',
+          ref,
+          status: 'succeeded',
+          geometry,
+          timestamp: Date.now(),
+        }
+      } catch (error) {
+        instance.lastAction = {
+          tool: 'browser_select',
+          ref,
+          status: 'failed',
+          timestamp: Date.now(),
+        }
+        throw error
       }
-    } catch (error) {
-      instance.lastAction = {
-        tool: 'browser_select',
-        ref,
-        status: 'failed',
-        timestamp: Date.now(),
-      }
-      throw error
+    } finally {
+      release()
     }
   }
 
   private suspendOverlayForCapture(instance: BrowserInstance): boolean {
-    const shouldSuspend = !!instance.agentControl?.active
-      && instance.nativeOverlayReady
+    const overlay = instance.nativeOverlayView
+    if (!instance.agentControl?.active || !instance.nativeOverlayReady || !overlay) return false
 
-    if (!shouldSuspend) return false
-
-    instance.nativeOverlayView.setBounds({ x: 0, y: 0, width: 0, height: 0 })
+    overlay.setBounds({ x: 0, y: 0, width: 0, height: 0 })
     return true
   }
 
@@ -1653,12 +1822,11 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     // which agents took for the current page (found 2026-10-11); later the surface is gone and
     // capturePage fails. Unthrottled it keeps painting while it can; hidden captures are used only
     // once it has painted, otherwise the window is shown invisibly for the capture.
-    const unthrottledForCapture = !instance.rendersWhileHidden
-    if (unthrottledForCapture) this.setRendersWhileHidden(instance, true)
+    const release = this.requestBrowserRendering(instance)
     try {
       return await this.capturePageWhenPainted(instance, options)
     } finally {
-      if (unthrottledForCapture && !instance.agentControl?.active) this.setRendersWhileHidden(instance, false)
+      release()
     }
   }
 
@@ -1842,6 +2010,17 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     }
   }
 
+  private requestBrowserRendering(instance: BrowserInstance): () => void {
+    this.setRendersWhileHidden(instance, true)
+    instance.renderRequests += 1
+    return () => {
+      instance.renderRequests -= 1
+      if (instance.renderRequests === 0 && !instance.window.isDestroyed()) {
+        this.setRendersWhileHidden(instance, false)
+      }
+    }
+  }
+
   /**
    * Turn background throttling off (or back on) for the page. Off, a window that was just hidden or
    * is covered keeps drawing frames, and timers and animations run at full speed: wanted while an
@@ -1959,91 +2138,99 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
   async waitFor(id: string, args: BrowserWaitArgs): Promise<BrowserWaitResult> {
     const instance = this.requireAliveInstance(id)
+    const release = this.requestBrowserRendering(instance)
+    try {
+      const timeoutMs = Math.max(100, args.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS)
+      const pollMs = Math.max(25, args.pollMs ?? DEFAULT_WAIT_POLL_MS)
+      const idleMs = Math.max(100, args.idleMs ?? 700)
+      const started = Date.now()
 
-    const timeoutMs = Math.max(100, args.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS)
-    const pollMs = Math.max(25, args.pollMs ?? DEFAULT_WAIT_POLL_MS)
-    const idleMs = Math.max(100, args.idleMs ?? 700)
-    const started = Date.now()
-
-    const until = async (predicate: () => Promise<boolean>, detail: string): Promise<BrowserWaitResult> => {
-      while (Date.now() - started <= timeoutMs) {
-        if (await predicate()) {
-          return {
-            ok: true,
-            kind: args.kind,
-            elapsedMs: Date.now() - started,
-            detail,
+      const until = async (predicate: () => Promise<boolean>, detail: string): Promise<BrowserWaitResult> => {
+        while (Date.now() - started <= timeoutMs) {
+          if (await predicate()) {
+            return {
+              ok: true,
+              kind: args.kind,
+              elapsedMs: Date.now() - started,
+              detail,
+            }
           }
+          await this.sleep(pollMs)
         }
-        await this.sleep(pollMs)
+        throw new Error(`Wait timed out after ${timeoutMs}ms (${args.kind})`)
       }
-      throw new Error(`Wait timed out after ${timeoutMs}ms (${args.kind})`)
-    }
 
-    if (args.kind === 'selector') {
-      const selector = args.value?.trim()
-      if (!selector) throw new Error('browser_wait selector requires value')
-      return until(async () => {
-        const exists = await instance.pageView.webContents.executeJavaScript(
-          `Boolean(document.querySelector(${JSON.stringify(selector)}))`
-        )
-        return Boolean(exists)
-      }, `selector matched: ${selector}`)
-    }
+      if (args.kind === 'selector') {
+        const selector = args.value?.trim()
+        if (!selector) throw new Error('browser_wait selector requires value')
+        return await until(async () => {
+          const exists = await instance.pageView.webContents.executeJavaScript(
+            `Boolean(document.querySelector(${JSON.stringify(selector)}))`
+          )
+          return Boolean(exists)
+        }, `selector matched: ${selector}`)
+      }
 
-    if (args.kind === 'text') {
-      const text = args.value?.trim()
-      if (!text) throw new Error('browser_wait text requires value')
-      return until(async () => {
-        const found = await instance.pageView.webContents.executeJavaScript(
-          `document.body && document.body.innerText && document.body.innerText.includes(${JSON.stringify(text)})`
-        )
-        return Boolean(found)
-      }, `text found: ${text}`)
-    }
+      if (args.kind === 'text') {
+        const text = args.value?.trim()
+        if (!text) throw new Error('browser_wait text requires value')
+        return await until(async () => {
+          const found = await instance.pageView.webContents.executeJavaScript(
+            `document.body && document.body.innerText && document.body.innerText.includes(${JSON.stringify(text)})`
+          )
+          return Boolean(found)
+        }, `text found: ${text}`)
+      }
 
-    if (args.kind === 'url') {
-      const needle = args.value?.trim()
-      if (!needle) throw new Error('browser_wait url requires value')
-      return until(async () => {
-        return instance.currentUrl.includes(needle)
-      }, `url matched: ${needle}`)
-    }
+      if (args.kind === 'url') {
+        const needle = args.value?.trim()
+        if (!needle) throw new Error('browser_wait url requires value')
+        return await until(async () => {
+          return instance.currentUrl.includes(needle)
+        }, `url matched: ${needle}`)
+      }
 
-    if (args.kind === 'network-idle') {
-      const wcId = instance.pageWebContentsId
-      return until(async () => {
-        const inflight = this.inFlightRequestsByWebContentsId.get(wcId) ?? 0
-        const last = this.lastNetworkActivityByWebContentsId.get(wcId) ?? started
-        return inflight === 0 && (Date.now() - last) >= idleMs
-      }, `network idle for ${idleMs}ms`)
-    }
+      if (args.kind === 'network-idle') {
+        const wcId = instance.pageWebContentsId
+        return await until(async () => {
+          const inflight = this.inFlightRequestsByWebContentsId.get(wcId) ?? 0
+          const last = this.lastNetworkActivityByWebContentsId.get(wcId) ?? started
+          return inflight === 0 && (Date.now() - last) >= idleMs
+        }, `network idle for ${idleMs}ms`)
+      }
 
-    throw new Error(`Unknown wait kind: ${args.kind}`)
+      throw new Error(`Unknown wait kind: ${args.kind}`)
+    } finally {
+      release()
+    }
   }
 
   async sendKey(id: string, args: BrowserKeyArgs): Promise<void> {
     const instance = this.requireAliveInstance(id)
+    const release = this.requestBrowserRendering(instance)
+    try {
+      const key = args.key?.trim()
+      if (!key) throw new Error('browser_key requires key')
 
-    const key = args.key?.trim()
-    if (!key) throw new Error('browser_key requires key')
+      const modifiers = (args.modifiers ?? []) as Array<'shift' | 'control' | 'alt' | 'meta'>
 
-    const modifiers = (args.modifiers ?? []) as Array<'shift' | 'control' | 'alt' | 'meta'>
+      // CDP needs no window focus (agent windows are usually hidden); unknown keys and Ctrl/Cmd
+      // shortcuts stay on the native path.
+      if (await instance.cdp.pressKey(key, modifiers)) return
 
-    // CDP needs no window focus (agent windows are usually hidden); unknown keys and Ctrl/Cmd
-    // shortcuts stay on the native path.
-    if (await instance.cdp.pressKey(key, modifiers)) return
-
-    instance.pageView.webContents.sendInputEvent({
-      type: 'keyDown',
-      keyCode: key,
-      modifiers,
-    } as any)
-    instance.pageView.webContents.sendInputEvent({
-      type: 'keyUp',
-      keyCode: key,
-      modifiers,
-    } as any)
+      instance.pageView.webContents.sendInputEvent({
+        type: 'keyDown',
+        keyCode: key,
+        modifiers,
+      } as any)
+      instance.pageView.webContents.sendInputEvent({
+        type: 'keyUp',
+        keyCode: key,
+        modifiers,
+      } as any)
+    } finally {
+      release()
+    }
   }
 
   async getDownloads(id: string, options?: BrowserDownloadOptions): Promise<BrowserDownloadEntry[]> {
@@ -2069,16 +2256,20 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
   async uploadFile(id: string, ref: string, filePaths: string[]): Promise<ElementGeometry> {
     const instance = this.requireAliveInstance(id)
+    const release = this.requestBrowserRendering(instance)
+    try {
+      const safePaths: string[] = []
+      for (const p of filePaths) {
+        const workspaceId = this.resolveLaunchWorkspaceId()
+        const safePath = await validateFilePath(p, getWorkspaceAllowedDirs(workspaceId))
+        if (!existsSync(safePath)) throw new Error(`File not found: ${p}`)
+        safePaths.push(safePath)
+      }
 
-    const safePaths: string[] = []
-    for (const p of filePaths) {
-      const workspaceId = this.resolveLaunchWorkspaceId()
-      const safePath = await validateFilePath(p, getWorkspaceAllowedDirs(workspaceId))
-      if (!existsSync(safePath)) throw new Error(`File not found: ${p}`)
-      safePaths.push(safePath)
+      return await instance.cdp.setFileInputFiles(ref, safePaths)
+    } finally {
+      release()
     }
-
-    return instance.cdp.setFileInputFiles(ref, safePaths)
   }
 
   windowResize(id: string, width: number, height: number): { width: number; height: number } {
@@ -2100,7 +2291,12 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
   async evaluate(id: string, expression: string): Promise<unknown> {
     const instance = this.requireAliveInstance(id)
-    return instance.pageView.webContents.executeJavaScript(expression)
+    const release = this.requestBrowserRendering(instance)
+    try {
+      return instance.pageView.webContents.executeJavaScript(expression)
+    } finally {
+      release()
+    }
   }
 
   /**
@@ -2161,11 +2357,15 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
   async scroll(id: string, direction: 'up' | 'down' | 'left' | 'right', amount = 500): Promise<void> {
     const instance = this.requireAliveInstance(id)
+    const release = this.requestBrowserRendering(instance)
+    try {
+      const deltaX = direction === 'left' ? -amount : direction === 'right' ? amount : 0
+      const deltaY = direction === 'up' ? -amount : direction === 'down' ? amount : 0
 
-    const deltaX = direction === 'left' ? -amount : direction === 'right' ? amount : 0
-    const deltaY = direction === 'up' ? -amount : direction === 'down' ? amount : 0
-
-    await instance.pageView.webContents.executeJavaScript(`window.scrollBy(${deltaX}, ${deltaY})`)
+      await instance.pageView.webContents.executeJavaScript(`window.scrollBy(${deltaX}, ${deltaY})`)
+    } finally {
+      release()
+    }
   }
 
   bindSession(id: string, sessionId: string, options?: { workspaceId?: string | null }): void {
@@ -2359,7 +2559,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     return accent
   }
 
-  private async loadNativeOverlayPage(instance: BrowserInstance): Promise<void> {
+  private async loadNativeOverlayPage(view: BrowserView): Promise<void> {
     const liveFxPlatform: Parameters<typeof getBrowserLiveFxCornerRadii>[0] =
       process.platform === 'darwin' || process.platform === 'win32' || process.platform === 'linux'
         ? process.platform
@@ -2423,15 +2623,73 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   </body>
 </html>`
 
-    try {
-      await instance.nativeOverlayView.webContents.loadURL(`data:text/html;charset=UTF-8,${encodeURIComponent(html)}`)
-      instance.nativeOverlayReady = true
-      mainLog.info(`[browser-pane] native overlay ready id=${instance.id} platform=${liveFxPlatform} corners=${cornerRadii.bottomLeft}/${cornerRadii.bottomRight}`)
-      this.updateNativeOverlayState(instance)
-    } catch (error) {
-      instance.nativeOverlayReady = false
-      mainLog.warn(`[browser-pane] native overlay load failed id=${instance.id}: ${error instanceof Error ? error.message : String(error)}`)
+    await view.webContents.loadURL(`data:text/html;charset=UTF-8,${encodeURIComponent(html)}`)
+  }
+
+  private ensureOverlay(instance: BrowserInstance, host: BrowserWindow): BrowserView {
+    if (instance.nativeOverlayView) return instance.nativeOverlayView
+    const docked = this.dockHosts.has(instance.id)
+    const existing = docked ? this.dockOverlays.get(host) : undefined
+    if (existing) {
+      existing.owner = instance
+      host.addBrowserView(existing.view)
+      instance.nativeOverlayView = existing.view
+      instance.nativeOverlayReady = existing.ready
+      return existing.view
     }
+
+    const view = new BrowserView({ webPreferences: {
+      session: instance.pageView.webContents.session,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    } })
+    view.setBackgroundColor('#00000000')
+    view.setBounds({ x: 0, y: 0, width: 0, height: 0 })
+    const overlay = { view, owner: instance as BrowserInstance | null, ready: false }
+    if (docked) this.dockOverlays.set(host, overlay)
+    host.addBrowserView(view)
+    instance.nativeOverlayView = view
+    view.webContents.on('before-input-event', (event, input) => {
+      const owner = overlay.owner
+      if (!owner?.toolbarMenuOverlayActive) return
+      if (input.type === 'mouseDown' || input.type === 'touchStart' || input.type === 'pointerDown') {
+        event.preventDefault()
+        this.forceCloseToolbarMenu(owner, 'overlay-tap')
+      }
+    })
+    void this.loadNativeOverlayPage(view).then(() => {
+      overlay.ready = true
+      const owner = overlay.owner
+      if (owner?.nativeOverlayView === view) {
+        owner.nativeOverlayReady = true
+        this.updateNativeOverlayState(owner)
+      }
+    }).catch(error => {
+      const owner = overlay.owner
+      if (owner?.nativeOverlayView === view) this.dropOverlay(owner, host, true)
+      else if (docked && this.dockOverlays.get(host) === overlay) {
+        this.dockOverlays.delete(host)
+        if (!view.webContents.isDestroyed()) view.webContents.close()
+      }
+      mainLog.warn('[browser-pane] native overlay load failed', error)
+    })
+    return view
+  }
+
+  private dropOverlay(instance: BrowserInstance, host: BrowserWindow, discard = false): void {
+    const view = instance.nativeOverlayView
+    if (!view) return
+    instance.nativeOverlayView = null
+    instance.nativeOverlayReady = false
+    const pooled = this.dockOverlays.get(host)
+    if (!host.isDestroyed()) host.removeBrowserView(view)
+    if (pooled?.view === view) {
+      pooled.owner = null
+      if (!discard) return
+      this.dockOverlays.delete(host)
+    }
+    if (!view.webContents.isDestroyed()) view.webContents.close()
   }
 
   private getToolbarEffectiveHeight(instance: BrowserInstance): number {
@@ -2445,8 +2703,8 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     const { bounds: { x, y, width }, autoResize } = this.getViewGeometry(instance)
     const toolbarHeight = this.getToolbarEffectiveHeight(instance)
 
-    instance.toolbarView.setBounds({ x, y, width, height: toolbarHeight })
-    instance.toolbarView.setAutoResize({ width: autoResize, height: false })
+    instance.toolbarView?.setBounds({ x, y, width, height: toolbarHeight })
+    instance.toolbarView?.setAutoResize({ width: autoResize, height: false })
   }
 
   private updateNativeOverlayState(instance: BrowserInstance): void {
@@ -2456,22 +2714,26 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     const shouldShow = agentActive || menuActive
     const { window, bounds: { x, y, width, height }, autoResize } = this.getViewGeometry(instance)
 
-    if (!shouldShow || !instance.nativeOverlayReady || window.isDestroyed()) {
-      instance.nativeOverlayView.setBounds({ x: 0, y: 0, width: 0, height: 0 })
-      if (!window.isDestroyed()) window.setTopBrowserView(instance.toolbarView)
+    if (window.isDestroyed()) return
+    const overlay = shouldShow && (!instance.dockTab || instance.toolbarView)
+      ? this.ensureOverlay(instance, window)
+      : instance.nativeOverlayView
+    if (instance.toolbarView) window.setTopBrowserView(instance.toolbarView)
+    if (!overlay) return
+    if (!shouldShow || !instance.nativeOverlayReady) {
+      overlay.setBounds({ x: 0, y: 0, width: 0, height: 0 })
       return
     }
 
     const overlayHeight = Math.max(autoResize ? 100 : 0, height - TOOLBAR_HEIGHT)
-    instance.nativeOverlayView.setBounds({ x, y: y + TOOLBAR_HEIGHT, width, height: overlayHeight })
-    instance.nativeOverlayView.setAutoResize({ width: autoResize, height: autoResize })
-    window.setTopBrowserView(instance.toolbarView)
+    overlay.setBounds({ x, y: y + TOOLBAR_HEIGHT, width, height: overlayHeight })
+    overlay.setAutoResize({ width: autoResize, height: autoResize })
 
     if (agentActive) {
       const label = this.getAgentControlLabel(control)
       const accent = this.getResolvedAccentColor()
 
-      void instance.nativeOverlayView.webContents.executeJavaScript(`(() => {
+      void overlay.webContents.executeJavaScript(`(() => {
         const overlay = document.getElementById('overlay');
         const chip = document.getElementById('chip');
         const shield = document.getElementById('shield');
@@ -2489,7 +2751,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     }
 
     // Menu mode: transparent full-page tap-catcher, no visuals
-    void instance.nativeOverlayView.webContents.executeJavaScript(`(() => {
+    void overlay.webContents.executeJavaScript(`(() => {
       const overlay = document.getElementById('overlay');
       const chip = document.getElementById('chip');
       const shield = document.getElementById('shield');
@@ -2516,7 +2778,6 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
   private applyAgentControlLock(instance: BrowserInstance, active: boolean): void {
     const wantsLock = active && !!instance.agentControl?.active
-    this.setRendersWhileHidden(instance, wantsLock)
 
     if (wantsLock && !instance.lockState.active) {
       instance.lockState.previousResizable = this.getWindowResizable(instance.window)
@@ -2534,9 +2795,10 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   }
 
   destroyAll(): void {
-    for (const id of [...this.instances.keys()]) {
-      this.destroyInstance(id)
-    }
+    if (this.dockIdleTimer) clearTimeout(this.dockIdleTimer)
+    this.dockIdleTimer = undefined
+    for (const host of this.dockedPages.keys()) this.closeDockGroup(host)
+    for (const id of [...this.instances.keys()]) this.destroyInstance(id)
   }
 
   /** Run one teardown step; a failing step is logged and never blocks the rest. */
@@ -2549,9 +2811,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   }
 
   private finalizeDestroyedInstance(instance: BrowserInstance, source: 'destroy' | 'closed'): void {
-    if (!this.instances.has(instance.id)) {
-      return
-    }
+    if (this.instances.get(instance.id) !== instance) return
 
     // Every step is guarded. The window and its popups may already be destroyed
     // here; an exception used to escape before `instances.delete`, leaving a dead
@@ -2560,9 +2820,13 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     this.destroyingIds.delete(instance.id)
     this.runCleanupStep(instance.id, 'closePopupsForParent', () => this.closePopupsForParent(instance.id, 'parent_destroy'))
     this.runCleanupStep(instance.id, 'applyAgentControlLock', () => this.applyAgentControlLock(instance, false))
-    this.runCleanupStep(instance.id, 'updateNativeOverlayState', () => this.updateNativeOverlayState(instance))
+    this.runCleanupStep(instance.id, 'dropOverlay', () => this.dropOverlay(instance, this.getViewGeometry(instance).window))
     this.runCleanupStep(instance.id, 'cdp.detach', () => instance.cdp.detach())
-    this.removeDockTab(instance)
+    this.runCleanupStep(instance.id, 'releasePage', () => {
+      const page = instance.pageView.webContents
+      if (!page.isDestroyed()) page.close()
+    })
+    if (!this.discardingDockTabs.has(instance.id)) this.removeDockTab(instance.id)
     this.instances.delete(instance.id)
     this.dockHosts.delete(instance.id)
     this.removedCallback?.(instance.id)
@@ -2580,7 +2844,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     this.layoutToolbarView(instance)
     this.layoutPageView(instance)
     const { window } = this.getViewGeometry(instance)
-    if (!window.isDestroyed()) window.setTopBrowserView(instance.toolbarView)
+    if (!window.isDestroyed() && instance.toolbarView) window.setTopBrowserView(instance.toolbarView)
   }
 
   private forceCloseToolbarMenu(instance: BrowserInstance, reason: string): void {
@@ -2593,7 +2857,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     instance.toolbarMenuOverlayActive = false
     this.layoutAllViews(instance)
 
-    if (!instance.window.isDestroyed() && !instance.toolbarView.webContents.isDestroyed()) {
+    if (!instance.window.isDestroyed() && instance.toolbarView && !instance.toolbarView.webContents.isDestroyed()) {
       instance.toolbarView.webContents.send(TOOLBAR_CHANNELS.FORCE_CLOSE_MENU, { reason })
     }
   }
@@ -2681,16 +2945,49 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     return handled
   }
 
-  private async loadToolbarPage(instance: BrowserInstance): Promise<void> {
+  private ensureToolbar(instance: BrowserInstance): void {
+    if (instance.toolbarView) return
+    const { window } = this.getViewGeometry(instance)
+    const toolbar = new BrowserView({ webPreferences: {
+      preload: join(__dirname, 'browser-toolbar-preload.cjs'),
+      session: instance.pageView.webContents.session,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    } })
+    const wc = toolbar.webContents
+    toolbar.setBackgroundColor('#00000000')
+    instance.toolbarView = toolbar
+    window.addBrowserView(toolbar)
+    wc.on('did-finish-load', () => {
+      if (instance.toolbarView !== toolbar) return
+      if (this.isToolbarUiDocumentUrl(wc.getURL())) this.markToolbarReady(instance, 'did-finish-load')
+      this.pushToolbarState(instance)
+    })
+    wc.on('did-fail-load', (_event, code, message, url, isMainFrame) => {
+      if (isMainFrame) mainLog.warn(`[browser-pane] toolbar did-fail-load id=${instance.id} code=${code} url=${url} error=${message}`)
+    })
+    wc.on('before-input-event', event => {
+      if (instance.lockState.active) event.preventDefault()
+    })
+    this.layoutToolbarView(instance)
+    window.setTopBrowserView(toolbar)
+    void this.loadToolbarPage(instance, toolbar).finally(() => {
+      if (instance.toolbarView === toolbar) this.markToolbarReady(instance, 'toolbar-load-finalized')
+    })
+  }
+
+  private async loadToolbarPage(instance: BrowserInstance, toolbar: BrowserView): Promise<void> {
     const query = `instanceId=${encodeURIComponent(instance.id)}`
     let lastError: unknown = null
 
     for (let attempt = 0; attempt <= TOOLBAR_LOAD_MAX_RETRIES; attempt++) {
+      if (instance.toolbarView !== toolbar || toolbar.webContents.isDestroyed()) return
       try {
         if (VITE_DEV_SERVER_URL) {
-          await instance.toolbarView.webContents.loadURL(`${VITE_DEV_SERVER_URL}/browser-toolbar.html?${query}`)
+          await toolbar.webContents.loadURL(`${VITE_DEV_SERVER_URL}/browser-toolbar.html?${query}`)
         } else {
-          await instance.toolbarView.webContents.loadFile(
+          await toolbar.webContents.loadFile(
             join(__dirname, 'renderer/browser-toolbar.html'),
             { query: { instanceId: instance.id } },
           )
@@ -2714,10 +3011,10 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     }
 
     const errorText = lastError instanceof Error ? lastError.message : String(lastError ?? 'unknown error')
-    await this.loadToolbarFallback(instance, errorText)
+    if (instance.toolbarView === toolbar) await this.loadToolbarFallback(instance, toolbar, errorText)
   }
 
-  private async loadToolbarFallback(instance: BrowserInstance, reason: string): Promise<void> {
+  private async loadToolbarFallback(instance: BrowserInstance, toolbar: BrowserView, reason: string): Promise<void> {
     const safeReason = reason.replace(/[<>&]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[ch] || ch))
     const html = `<!doctype html>
 <html>
@@ -2746,7 +3043,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 </html>`
 
     try {
-      await instance.toolbarView.webContents.loadURL(`data:text/html;charset=UTF-8,${encodeURIComponent(html)}`)
+      await toolbar.webContents.loadURL(`data:text/html;charset=UTF-8,${encodeURIComponent(html)}`)
       mainLog.warn(`[browser-pane] Loaded toolbar fallback id=${instance.id}`)
     } catch (error) {
       mainLog.error(`[browser-pane] Failed to load toolbar fallback id=${instance.id}: ${error instanceof Error ? error.message : String(error)}`)
@@ -2758,7 +3055,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   }
 
   private pushToolbarState(instance: BrowserInstance): void {
-    if (instance.window.isDestroyed() || instance.toolbarView.webContents.isDestroyed()) return
+    if (instance.window.isDestroyed() || !instance.toolbarView || instance.toolbarView.webContents.isDestroyed()) return
     const state = {
       url: instance.currentUrl,
       title: instance.title,
@@ -2773,37 +3070,38 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
   /** Register IPC handlers for toolbar actions. Call once at app startup. */
   registerToolbarIpc(): void {
-    const findInstance = (instanceId: string): BrowserInstance | undefined => {
-      return this.instances.get(instanceId)
+    const findInstance = (event: Electron.IpcMainInvokeEvent, instanceId: string): BrowserInstance | undefined => {
+      const instance = this.instances.get(instanceId)
+      return instance?.toolbarView?.webContents === event.sender ? instance : undefined
     }
 
     ipcMain.handle(TOOLBAR_CHANNELS.NAVIGATE, async (_event, instanceId: string, url: string) => {
-      const inst = findInstance(instanceId)
+      const inst = findInstance(_event, instanceId)
       if (inst) await this.navigate(inst.id, url)
     })
 
     ipcMain.handle(TOOLBAR_CHANNELS.GO_BACK, async (_event, instanceId: string) => {
-      const inst = findInstance(instanceId)
+      const inst = findInstance(_event, instanceId)
       if (inst) await this.goBack(inst.id)
     })
 
     ipcMain.handle(TOOLBAR_CHANNELS.GO_FORWARD, async (_event, instanceId: string) => {
-      const inst = findInstance(instanceId)
+      const inst = findInstance(_event, instanceId)
       if (inst) await this.goForward(inst.id)
     })
 
     ipcMain.handle(TOOLBAR_CHANNELS.RELOAD, async (_event, instanceId: string) => {
-      const inst = findInstance(instanceId)
+      const inst = findInstance(_event, instanceId)
       if (inst) this.reload(inst.id)
     })
 
     ipcMain.handle(TOOLBAR_CHANNELS.STOP, async (_event, instanceId: string) => {
-      const inst = findInstance(instanceId)
+      const inst = findInstance(_event, instanceId)
       if (inst) this.stop(inst.id)
     })
 
     ipcMain.handle(TOOLBAR_CHANNELS.MENU_GEOMETRY, async (_event, instanceId: string, open: boolean, height?: number) => {
-      const inst = findInstance(instanceId)
+      const inst = findInstance(_event, instanceId)
       if (!inst) return
 
       const normalizedOpen = !!open
@@ -2827,13 +3125,13 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     })
 
     ipcMain.handle(TOOLBAR_CHANNELS.HIDE, async (_event, instanceId: string) => {
-      const inst = findInstance(instanceId)
+      const inst = findInstance(_event, instanceId)
       mainLog.info(`[browser-pane] toolbar ipc hide requested instanceId=${instanceId} resolved=${inst?.id ?? 'none'}`)
       if (inst) this.hide(inst.id)
     })
 
     ipcMain.handle(TOOLBAR_CHANNELS.DESTROY, async (_event, instanceId: string) => {
-      const inst = findInstance(instanceId)
+      const inst = findInstance(_event, instanceId)
       mainLog.info(`[browser-pane] toolbar ipc destroy requested instanceId=${instanceId} resolved=${inst?.id ?? 'none'}`)
       if (inst) this.destroyInstance(inst.id)
     })
@@ -3329,7 +3627,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   private applyThemeColor(instance: BrowserInstance, color: string | null): void {
     if (instance.themeColor === color) return
     instance.themeColor = color
-    if (!instance.window.isDestroyed() && !instance.toolbarView.webContents.isDestroyed()) {
+    if (!instance.window.isDestroyed() && instance.toolbarView && !instance.toolbarView.webContents.isDestroyed()) {
       instance.toolbarView.webContents.send(TOOLBAR_CHANNELS.THEME_COLOR, color)
     }
     this.emitStateChange(instance)
@@ -3832,8 +4130,6 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
   private setupWindowListeners(instance: BrowserInstance): void {
     const pageWc = instance.pageView.webContents
-    const toolbarWc = instance.toolbarView.webContents
-    const overlayWc = instance.nativeOverlayView.webContents
 
     instance.window.on('close', (event) => {
       const explicitDestroy = this.destroyingIds.has(instance.id)
@@ -3853,23 +4149,6 @@ export class BrowserPaneManager implements IBrowserPaneManager {
 
     instance.window.on('resize', () => {
       this.layoutAllViews(instance)
-    })
-
-    toolbarWc.on('did-finish-load', () => {
-      const loadedUrl = typeof toolbarWc.getURL === 'function' ? toolbarWc.getURL() : ''
-      if (!this.isToolbarUiDocumentUrl(loadedUrl)) {
-        mainLog.info(`[browser-pane] toolbar did-finish-load ignored id=${instance.id} url=${loadedUrl || 'unknown'}`)
-        this.pushToolbarState(instance)
-        return
-      }
-
-      this.markToolbarReady(instance, 'did-finish-load')
-      this.pushToolbarState(instance)
-    })
-
-    toolbarWc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
-      if (!isMainFrame) return
-      mainLog.warn(`[browser-pane] toolbar did-fail-load id=${instance.id} code=${errorCode} url=${validatedURL} error=${errorDescription}`)
     })
 
     pageWc.on('did-start-loading', () => {
@@ -3896,25 +4175,16 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       void this.extractThemeColor(instance)
     })
 
-    pageWc.on('before-input-event', (_event, _input) => {
+    pageWc.on('before-mouse-event', (_event, input) => {
+      if (input.type === 'mouseDown') instance.preventIdleDiscard = true
+    })
+
+    pageWc.on('before-input-event', (_event, input) => {
+      if (input?.type === 'keyDown') {
+        instance.preventIdleDiscard = true
+      }
       if (instance.lockState.active) {
         _event.preventDefault()
-      }
-    })
-
-    toolbarWc.on('before-input-event', (event) => {
-      if (instance.lockState.active) {
-        event.preventDefault()
-      }
-    })
-
-    overlayWc.on('before-input-event', (event, input) => {
-      if (!instance.toolbarMenuOverlayActive) return
-
-      const inputType = input.type || ''
-      if (inputType === 'mouseDown' || inputType === 'touchStart' || inputType === 'pointerDown') {
-        event.preventDefault()
-        this.forceCloseToolbarMenu(instance, 'overlay-tap')
       }
     })
 
@@ -3988,6 +4258,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
     pageWc.on('did-navigate', (_event, urlFromEvent, httpResponseCode) => {
       const url = typeof pageWc.getURL === 'function' ? pageWc.getURL() : (urlFromEvent || instance.currentUrl)
       this.scopeLogsToCommittedPage(instance, url)
+      instance.preventIdleDiscard = false
       const previousUrl = instance.currentUrl
       if (instance.inPageThemeTimer) {
         clearTimeout(instance.inPageThemeTimer)
@@ -4235,11 +4506,9 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   }
 
   private emitStateChange(instance: BrowserInstance): void {
+    if (this.instances.get(instance.id) !== instance) return
     for (const [host, group] of this.dockedPages) {
       if (group.ids.includes(instance.id)) this.emitDockState(host)
-    }
-    if (!this.instances.has(instance.id)) {
-      return
     }
     this.stateChangeCallback?.(this.toInfo(instance))
   }

@@ -41,7 +41,6 @@ import {
 import { StyledDropdownMenuContent } from '@/components/ui/styled-dropdown'
 
 // Spring transition for smooth animations (matches sidebar)
-const springTransition = { type: 'spring' as const, stiffness: 300, damping: 30 }
 
 // Padding to compensate for macOS traffic lights (stoplight buttons)
 // Traffic lights positioned at x:18, ~52px wide = 70px + 14px gap
@@ -262,25 +261,15 @@ export function PanelHeader({
     </>
   )
 
-  // Base padding (16px = pl-4, matches pr-2 when leading action present for symmetry)
-  const basePadding = leadingAction ? 8 : 16
-
   const baseClassName = cn(
     'flex shrink-0 items-center pr-2 min-w-0 gap-1.5 relative z-panel h-[42px]',
-    // Only use static paddingLeft class when not animating
     !shouldCompensate && (paddingLeft || (leadingAction ? 'pl-2' : 'pl-4')),
     className
   )
 
-  // Use motion.div with animated paddingLeft to shift content while keeping background full-width
   return (
-    <motion.div
-      initial={false}
-      animate={{ paddingLeft: shouldCompensate ? STOPLIGHT_PADDING : basePadding }}
-      transition={springTransition}
-      className={baseClassName}
-    >
+    <div className={baseClassName} style={shouldCompensate ? { paddingLeft: STOPLIGHT_PADDING } : undefined}>
       {content}
-    </motion.div>
+    </div>
   )
 }

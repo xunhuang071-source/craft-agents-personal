@@ -17,7 +17,8 @@ export function useContainerWidth(ref: RefObject<HTMLElement | null>): number {
     if (!el) return
 
     const ro = new ResizeObserver(([entry]) => {
-      setWidth(entry.contentBoxSize[0].inlineSize)
+      const next = Math.round(entry.contentBoxSize[0]?.inlineSize ?? entry.contentRect.width)
+      setWidth(previous => previous === next ? previous : next)
     })
     ro.observe(el)
     return () => ro.disconnect()

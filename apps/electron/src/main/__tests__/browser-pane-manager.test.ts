@@ -25,6 +25,14 @@ function createMockWebContents() {
     userAgent: 'Mock Chrome Electron/99.0.0',
     session: {},
     isDestroyed: mock(() => false),
+    isCurrentlyAudible: mock(() => false),
+    close: mock(() => {}),
+    executeJavaScriptInIsolatedWorld: mock(async () => true),
+    navigationHistory: {
+      getAllEntries: mock(() => [{ url: currentUrl, title: 'Test Page' }]),
+      getActiveIndex: mock(() => 0),
+      restore: mock(async () => {}),
+    },
     on: (event: string, cb: Function) => {
       if (!listeners[event]) listeners[event] = []
       listeners[event].push(cb)
@@ -98,6 +106,7 @@ function createMockBrowserView() {
     webContents,
     setBounds: mock(() => {}),
     setAutoResize: mock(() => {}),
+    setBackgroundColor: mock(() => {}),
   }
 }
 
@@ -128,6 +137,7 @@ function createMockWindow(opts?: { width?: number; height?: number; minWidth?: n
     },
     isDestroyed: mock(() => false),
     isMinimized: mock(() => false),
+    isVisible: mock(() => false),
     restore: mock(() => {}),
     show: mock(() => {}),
     showInactive: mock(() => {}),
@@ -150,6 +160,7 @@ function createMockWindow(opts?: { width?: number; height?: number; minWidth?: n
     }),
     setBrowserView: mock((_view: any) => {}),
     addBrowserView: mock((_view: any) => {}),
+    removeBrowserView: mock((_view: any) => {}),
     setTopBrowserView: mock((_view: any) => {}),
     getContentSize: mock(() => [contentWidth, contentHeight]),
     setContentSize: mock((width: number, height: number) => {
@@ -282,6 +293,92 @@ describe('BrowserPaneManager', () => {
     manager = new BrowserPaneManager()
   })
 
+  describe('dock resource lifetime', () => {
+    const bounds = { x: 0, y: 0, width: 500, height: 700 }
+
+    it('loads a background link only when selected and releases its previous toolbar', () => {
+      const host = createMockWindow() as any
+      const url = 'https://example.org/lazy'
+      manager.openDock(host, 'workspace', bounds)
+      const first = manager.getDockState(host).activeId!
+      const previous = manager.getInstance(first)!
+      const toolbar = previous.toolbarView!.webContents as any
+      manager.openDockUrl(host, 'workspace', 'https://example.org/start')
+      const foreground = manager.getInstance(manager.getDockState(host).activeId!)!
+      const handle = (foreground.pageView.webContents.setWindowOpenHandler as any).mock.calls[0][0]
+      const before = createdWindows.length
+      handle({ url, disposition: 'background-tab', frameName: '_blank', features: '' })
+      const tab = manager.getDockState(host).tabs.find(tab => tab.url === url)!
+      expect(tab).toBeDefined()
+      expect(createdWindows).toHaveLength(before)
+      expect(manager.getInstance(tab.id)).toBeUndefined()
+      expect(previous.toolbarView).toBeNull()
+      expect(toolbar.close).toHaveBeenCalledTimes(1)
+      manager.changeDockTab(host, 'select-tab', tab.id)
+      expect(manager.getInstance(tab.id)!.pageView.webContents.loadURL).toHaveBeenCalledWith(url, undefined)
+      manager.destroyAll()
+    })
+
+    it('reclaims an idle safe tab without closing its record and restores its history', async () => {
+      const host = createMockWindow() as any
+      manager.openDock(host, 'workspace', bounds)
+      const url = 'https://example.org/idle'
+      manager.openDockUrl(host, 'workspace', url)
+      const id = manager.getDockState(host).activeId!
+      const before = manager.getInstance(id)!
+      manager.changeDockTab(host, 'new-tab')
+      before.lastDockUse -= 6 * 60_000
+      await (manager as any).checkIdleDockTabs()
+      expect(manager.getInstance(id)).toBeUndefined()
+      expect(manager.getDockState(host).tabs.some(tab => tab.id === id)).toBe(true)
+      manager.changeDockTab(host, 'select-tab', id)
+      const after = manager.getInstance(id)!
+      expect(after).not.toBe(before)
+      expect(after.pageView.webContents.navigationHistory.restore).toHaveBeenCalledWith({ entries: [{ url, title: 'Test Page' }], index: 0 })
+      manager.destroyAll()
+    })
+
+    it('keeps edited pages and pages whose check finishes after selection', async () => {
+      const host = createMockWindow() as any
+      manager.openDock(host, 'workspace', bounds)
+      manager.openDockUrl(host, 'workspace', 'https://example.org/draft')
+      const id = manager.getDockState(host).activeId!
+      const tab = manager.getInstance(id)!
+      manager.changeDockTab(host, 'new-tab')
+      tab.lastDockUse -= 6 * 60_000
+      const wc = tab.pageView.webContents as any
+      wc._emit('before-input-event', { type: 'keyDown', key: 'a' })
+      expect(await (manager as any).sleepDockTab(host, tab)).toBe(false)
+      expect(wc.executeJavaScriptInIsolatedWorld).not.toHaveBeenCalled()
+      tab.preventIdleDiscard = false
+      let finish!: (value: boolean) => void
+      wc.executeJavaScriptInIsolatedWorld = mock(() => new Promise<boolean>(resolve => { finish = resolve }))
+      const pending = (manager as any).sleepDockTab(host, tab)
+      manager.changeDockTab(host, 'select-tab', id)
+      finish(true)
+      expect(await pending).toBe(false)
+      expect(manager.getInstance(id)).toBe(tab)
+      manager.destroyAll()
+    })
+
+    it('shares the dock overlay and closes it when the dock closes', () => {
+      const host = createMockWindow() as any
+      manager.openDock(host, 'workspace', bounds)
+      const first = manager.getInstance(manager.getDockState(host).activeId!)!
+      manager.bindSession(first.id, 'agent-one')
+      manager.setAgentControl('agent-one', {})
+      const overlay = first.nativeOverlayView!
+      manager.changeDockTab(host, 'new-tab')
+      const second = manager.getInstance(manager.getDockState(host).activeId!)!
+      expect(first.nativeOverlayView).toBeNull()
+      manager.bindSession(second.id, 'agent-two')
+      manager.setAgentControl('agent-two', {})
+      expect(second.nativeOverlayView).toBe(overlay)
+      manager.closeDockGroup(host)
+      expect(overlay.webContents.close).toHaveBeenCalledTimes(1)
+    })
+  })
+
   it('creates and lists instances', () => {
     const id = manager.createInstance('test-1')
     const list = manager.listInstances()
@@ -368,7 +465,7 @@ describe('BrowserPaneManager', () => {
     if (!destroyRegistration) throw new Error('Expected browser-toolbar:destroy IPC registration')
 
     const [, destroyHandler] = destroyRegistration
-    await destroyHandler({}, 'd-ipc-destroy')
+    await destroyHandler({ sender: manager.getInstance('d-ipc-destroy')!.toolbarView!.webContents }, 'd-ipc-destroy')
 
     expect(manager.listInstances()).toHaveLength(0)
   })
@@ -611,7 +708,8 @@ describe('BrowserPaneManager', () => {
     manager.focus('f1')
 
     const instance = (manager as any).instances.get('f1')
-    instance.window._emit('ready-to-show')
+    instance.toolbarView.webContents.getURL = mock(() => 'file:///mock/renderer/browser-toolbar.html')
+    instance.toolbarView.webContents._emit('did-finish-load')
 
     expect(instance.window.show).toHaveBeenCalled()
     expect(instance.window.focus).toHaveBeenCalled()
@@ -625,7 +723,8 @@ describe('BrowserPaneManager', () => {
     manager.focus('f2')
 
     const instance = (manager as any).instances.get('f2')
-    instance.window._emit('ready-to-show')
+    instance.toolbarView.webContents.getURL = mock(() => 'file:///mock/renderer/browser-toolbar.html')
+    instance.toolbarView.webContents._emit('did-finish-load')
 
     expect(instance.window.show.mock.calls.length).toBe(1)
     expect(instance.window.focus.mock.calls.length).toBe(1)
@@ -641,7 +740,8 @@ describe('BrowserPaneManager', () => {
     const showCallsBeforeReady = instance.window.show.mock.calls.length
     const focusCallsBeforeReady = instance.window.focus.mock.calls.length
 
-    instance.window._emit('ready-to-show')
+    instance.toolbarView.webContents.getURL = mock(() => 'file:///mock/renderer/browser-toolbar.html')
+    instance.toolbarView.webContents._emit('did-finish-load')
 
     expect(instance.window.show.mock.calls.length).toBe(showCallsBeforeReady)
     expect(instance.window.focus.mock.calls.length).toBe(focusCallsBeforeReady)
@@ -702,9 +802,10 @@ describe('BrowserPaneManager', () => {
     toolbarLoadFailuresRemaining = 2
     manager.createInstance('retry-toolbar')
 
-    await Bun.sleep(1400)
-
-    const toolbarWindow = createdWindows[0]
+    const toolbarWindow = manager.getInstance('retry-toolbar')!.toolbarView as any
+    for (let retry = 0; retry < 60 && !manager.getInstance('retry-toolbar')!.toolbarReady; retry++) {
+      await Bun.sleep(50)
+    }
     const fileAttempts = toolbarWindow.webContents.loadFile.mock.calls.length
     const toolbarUrlAttempts = toolbarWindow.webContents.loadURL.mock.calls
       .filter((args: [string]) => args[0]?.includes('browser-toolbar.html')).length
@@ -720,7 +821,7 @@ describe('BrowserPaneManager', () => {
 
     await Bun.sleep(3200)
 
-    const toolbarWindow = createdWindows[0]
+    const toolbarWindow = manager.getInstance('fallback-toolbar')!.toolbarView as any
     const fileAttempts = toolbarWindow.webContents.loadFile.mock.calls.length
     const toolbarUrlAttempts = toolbarWindow.webContents.loadURL.mock.calls
       .filter((args: [string]) => args[0]?.includes('browser-toolbar.html')).length
@@ -764,10 +865,10 @@ describe('BrowserPaneManager', () => {
     instance.themeObserverToken = 'tok-2'
 
     instance.pageView.webContents._emit('console-message', 1, '__craft_theme_color__:tok-2:#445566')
-    const sendCallsAfterFirst = instance.window.webContents.send.mock.calls.length
+    const sendCallsAfterFirst = instance.toolbarView.webContents.send.mock.calls.length
 
     instance.pageView.webContents._emit('console-message', 1, '__craft_theme_color__:tok-2:#445566')
-    const sendCallsAfterSecond = instance.window.webContents.send.mock.calls.length
+    const sendCallsAfterSecond = instance.toolbarView.webContents.send.mock.calls.length
 
     expect(sendCallsAfterSecond).toBe(sendCallsAfterFirst)
   })
@@ -805,10 +906,10 @@ describe('BrowserPaneManager', () => {
     instance.canGoForward = false
     instance.themeColor = '#123456'
 
-    const sendsBeforeShow = instance.window.webContents.send.mock.calls.length
+    const sendsBeforeShow = instance.toolbarView.webContents.send.mock.calls.length
     instance.window._emit('show')
 
-    const sendCallsAfterShow = instance.window.webContents.send.mock.calls.slice(sendsBeforeShow)
+    const sendCallsAfterShow = instance.toolbarView.webContents.send.mock.calls.slice(sendsBeforeShow)
     expect(sendCallsAfterShow).toContainEqual([
       'browser-toolbar:state-update',
       {
@@ -818,6 +919,7 @@ describe('BrowserPaneManager', () => {
         canGoBack: true,
         canGoForward: false,
         themeColor: '#123456',
+        recentPages: expect.any(Array),
       },
     ])
   })
@@ -836,10 +938,10 @@ describe('BrowserPaneManager', () => {
 
     instance.toolbarView.webContents.getURL = mock(() => 'http://localhost:5173/browser-toolbar.html?instanceId=toolbar-finish-load-replay')
 
-    const sendsBeforeFinishLoad = instance.window.webContents.send.mock.calls.length
+    const sendsBeforeFinishLoad = instance.toolbarView.webContents.send.mock.calls.length
     instance.toolbarView.webContents._emit('did-finish-load')
 
-    const sendCallsAfterFinishLoad = instance.window.webContents.send.mock.calls.slice(sendsBeforeFinishLoad)
+    const sendCallsAfterFinishLoad = instance.toolbarView.webContents.send.mock.calls.slice(sendsBeforeFinishLoad)
     expect(sendCallsAfterFinishLoad).toContainEqual([
       'browser-toolbar:state-update',
       {
@@ -849,6 +951,7 @@ describe('BrowserPaneManager', () => {
         canGoBack: true,
         canGoForward: true,
         themeColor: '#654321',
+        recentPages: expect.any(Array),
       },
     ])
   })
@@ -1246,16 +1349,18 @@ describe('BrowserPaneManager', () => {
       expect(instance.rendersWhileHidden).toBe(false)
     })
 
-    it('keeps the page rendering while an agent controls the window', () => {
+    it('keeps an idle controlled page throttled and renders only during operations', async () => {
       manager.createInstance('cap-agent')
       manager.bindSession('cap-agent', 'sess-cap')
       const instance = (manager as any).instances.get('cap-agent')
+      const throttle = instance.pageView.webContents.setBackgroundThrottling
 
       manager.setAgentControl('sess-cap', { displayName: 'Browser' })
-      expect(instance.pageView.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(false)
-
+      expect(throttle).not.toHaveBeenCalled()
+      await manager.getAccessibilitySnapshot('cap-agent')
+      expect(throttle.mock.calls).toEqual([[false], [true]])
       manager.clearAgentControl('sess-cap')
-      expect(instance.pageView.webContents.setBackgroundThrottling).toHaveBeenLastCalledWith(true)
+      expect(throttle).toHaveBeenCalledTimes(2)
     })
 
     it('skips hidden captures of a page that is not painting and reveals it briefly instead', async () => {
@@ -1314,7 +1419,7 @@ describe('BrowserPaneManager', () => {
       manager.bindSession('ac-1', 'sess-1')
 
       manager.setAgentControl('sess-1', { displayName: 'Navigate Page', intent: 'Loading example.com' })
-      await Promise.resolve()
+      await Bun.sleep(0)
 
       const instance = (manager as any).instances.get('ac-1')
       expect(instance.agentControl).toEqual({
@@ -1336,7 +1441,7 @@ describe('BrowserPaneManager', () => {
         displayName: 'Browser',
         intent: 'Session controls this window',
       })
-      await Promise.resolve()
+      await Bun.sleep(0)
 
       const instance = (manager as any).instances.get('ac-idle')
       expect(instance.nativeOverlayView.setBounds).toHaveBeenCalledWith({ x: 0, y: 48, width: 1200, height: 852 })
@@ -1364,13 +1469,13 @@ describe('BrowserPaneManager', () => {
       manager.bindSession('ac-reapply', 'sess-reapply')
 
       manager.setAgentControl('sess-reapply', { displayName: 'Navigate Page', intent: 'Loading example.com' })
-      await Promise.resolve()
+      await Bun.sleep(0)
 
       const instance = (manager as any).instances.get('ac-reapply')
       const callCountAfterSet = instance.nativeOverlayView.webContents.executeJavaScript.mock.calls.length
 
       instance.pageView.webContents._emit('did-stop-loading')
-      await Promise.resolve()
+      await Bun.sleep(0)
 
       expect(instance.nativeOverlayView.webContents.executeJavaScript.mock.calls.length).toBeGreaterThan(callCountAfterSet)
     })
@@ -1380,14 +1485,14 @@ describe('BrowserPaneManager', () => {
       manager.bindSession('ac-show-reapply', 'sess-show-reapply')
 
       manager.setAgentControl('sess-show-reapply', { displayName: 'Click Button', intent: 'Clicking submit' })
-      await Promise.resolve()
+      await Bun.sleep(0)
 
       const instance = (manager as any).instances.get('ac-show-reapply')
       const callCountAfterSet = instance.nativeOverlayView.webContents.executeJavaScript.mock.calls.length
 
       instance.window._emit('hide')
       instance.window._emit('show')
-      await Promise.resolve()
+      await Bun.sleep(0)
 
       expect(instance.nativeOverlayView.webContents.executeJavaScript.mock.calls.length).toBeGreaterThan(callCountAfterSet)
     })
@@ -1397,7 +1502,7 @@ describe('BrowserPaneManager', () => {
       manager.bindSession('ac-2', 'sess-2')
 
       manager.setAgentControl('sess-2', { displayName: 'Browser Snapshot' })
-      await Promise.resolve()
+      await Bun.sleep(0)
 
       const instance = (manager as any).instances.get('ac-2')
       const calls = instance.nativeOverlayView.webContents.executeJavaScript.mock.calls
@@ -1410,7 +1515,7 @@ describe('BrowserPaneManager', () => {
       manager.bindSession('ac-3', 'sess-3')
 
       manager.setAgentControl('sess-3', {})
-      await Promise.resolve()
+      await Bun.sleep(0)
 
       const instance = (manager as any).instances.get('ac-3')
       const calls = instance.nativeOverlayView.webContents.executeJavaScript.mock.calls
@@ -1437,7 +1542,7 @@ describe('BrowserPaneManager', () => {
       manager.clearAgentControl('sess-5')
 
       const instance = (manager as any).instances.get('ac-5')
-      expect(instance.nativeOverlayView.webContents.executeJavaScript).not.toHaveBeenCalled()
+      expect(instance.nativeOverlayView).toBeNull()
     })
 
     it('clearVisualsForSession resets agent control state', async () => {
@@ -1459,7 +1564,7 @@ describe('BrowserPaneManager', () => {
 
       const instance = (manager as any).instances.get('ac-7')
       expect(instance.agentControl).toBeNull()
-      expect(instance.nativeOverlayView.webContents.executeJavaScript).not.toHaveBeenCalled()
+      expect(instance.nativeOverlayView).toBeNull()
     })
 
     it('navigate does not trigger overlay by itself', async () => {
@@ -1470,7 +1575,7 @@ describe('BrowserPaneManager', () => {
 
       const instance = (manager as any).instances.get('ac-8')
       expect(instance.agentControl).toBeNull()
-      expect(instance.nativeOverlayView.webContents.executeJavaScript).not.toHaveBeenCalled()
+      expect(instance.nativeOverlayView).toBeNull()
     })
   })
 
