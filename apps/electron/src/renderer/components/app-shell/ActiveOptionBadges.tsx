@@ -170,7 +170,7 @@ export function ActiveOptionBadges({
 
     <div className={cn("flex items-start gap-2 mb-2 px-px pt-px pb-0.5", className)}>
       {/* Left side: mode → state → browser selections → labels stack */}
-      <div className="flex items-start gap-2 min-w-0 flex-1">
+      <div className={cn("flex items-start gap-2 min-w-0 flex-1", browserSelectionActions && "flex-wrap")}>
         {/* Permission Mode Badge */}
         {permissionMode && (
           <div className="shrink-0">
