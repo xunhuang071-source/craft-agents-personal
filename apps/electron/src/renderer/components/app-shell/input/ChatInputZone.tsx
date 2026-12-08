@@ -8,6 +8,7 @@ import type { BackgroundTask } from '../ActiveTasksBar'
 import { ActiveOptionBadges } from '../ActiveOptionBadges'
 import { InputContainer } from './InputContainer'
 import { InputErrorBoundary } from './InputErrorBoundary'
+import { BrowserSelectionActions, type BrowserSelectionActionsProps } from './BrowserSelectionActions'
 
 interface ChatInputZoneProps {
   compactMode?: boolean
@@ -25,6 +26,7 @@ interface ChatInputZoneProps {
   sessionStatuses?: SessionStatus[]
   currentSessionStatus?: string
   onSessionStatusChange?: (stateId: string) => void
+  browserSelectionActions?: BrowserSelectionActionsProps
   className?: string
   inputProps: React.ComponentProps<typeof InputContainer>
 }
@@ -45,11 +47,13 @@ export function ChatInputZone({
   sessionStatuses = [],
   currentSessionStatus = 'todo',
   onSessionStatusChange,
+  browserSelectionActions,
   className,
   inputProps,
 }: ChatInputZoneProps) {
   const [autoOpenLabelId, setAutoOpenLabelId] = React.useState<string | null>(null)
   const shouldShowOptionBadges = showOptionBadges ?? !compactMode
+  const selectionActions = browserSelectionActions && <BrowserSelectionActions {...browserSelectionActions} />
   const inputResetKey = `${sessionId}::${inputProps.structuredInput?.type ?? 'freeform'}`
 
   const handleClearDraft = React.useCallback(() => {
@@ -76,7 +80,7 @@ export function ChatInputZone({
       compactMode ? 'px-2 pb-3' : 'px-3 @xs/panel:px-4 pb-4',
       className,
     )}>
-      {shouldShowOptionBadges && (
+      {shouldShowOptionBadges ? (
         <ActiveOptionBadges
           permissionMode={permissionMode}
           onPermissionModeChange={onPermissionModeChange}
@@ -97,7 +101,10 @@ export function ChatInputZone({
           sessionStatuses={sessionStatuses}
           currentSessionStatus={currentSessionStatus}
           onSessionStatusChange={onSessionStatusChange}
+          browserSelectionActions={selectionActions}
         />
+      ) : selectionActions && (
+        <div className="mb-2 flex px-px">{selectionActions}</div>
       )}
 
       <InputErrorBoundary

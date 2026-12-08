@@ -8,7 +8,7 @@ p.add_argument('--app', required=True)
 p.add_argument('--baseline-inventory', required=True)
 p.add_argument('--inventory', required=True)
 p.add_argument('--out', required=True)
-p.add_argument('--scope', choices=['diagram', 'pi-sdk', 'finder-links', 'visual-review', 'diagram-reading', 'source-sync', 'context-openai', 'pi-compaction', 'oauth-card', 'pi-images', 'session-messages', 'pi-upgrade', 'browser-dock', 'browser-performance'], default='diagram')
+p.add_argument('--scope', choices=['diagram', 'pi-sdk', 'finder-links', 'visual-review', 'diagram-reading', 'source-sync', 'context-openai', 'pi-compaction', 'oauth-card', 'pi-images', 'session-messages', 'pi-upgrade', 'browser-dock', 'browser-performance', 'browser-selection'], default='diagram')
 a = p.parse_args()
 base, app, out = Path(a.base_app), Path(a.app), Path(a.out)
 old = {e['path']: e for e in json.loads(Path(a.baseline_inventory).read_text())['entries']}
@@ -39,7 +39,7 @@ def allowed(rel):
         return (rel == 'Contents/Resources/app/dist/bootstrap-preload.cjs' or
                 rel.startswith('Contents/Resources/app/dist/renderer/') or
                 '_CodeSignature/' in rel or rel == executable)
-    if a.scope == 'diagram-reading':
+    if a.scope in {'diagram-reading', 'browser-selection'}:
         return rel.startswith('Contents/Resources/app/dist/renderer/') or '_CodeSignature/' in rel or rel == executable
     common = (rel == 'Contents/Resources/app/dist/main.cjs' or
               '_CodeSignature/' in rel or rel == executable)
@@ -124,7 +124,7 @@ for file in app.rglob('*'):
         for match in re.finditer(pattern, data):
             matched_digest = hashlib.sha256(match.group()).hexdigest()
             reason = review.get((rel, digest, kind, matched_digest))
-            if (a.scope in {'browser-dock', 'browser-performance'} and not reason and kind == 'provider-key'
+            if (a.scope in {'browser-dock', 'browser-performance', 'browser-selection'} and not reason and kind == 'provider-key'
                     and matched_digest == '943b839ecafef60eae285966eb79ba49213426741320e3866181a28b2c7b394d'
                     and rel.startswith('Contents/Resources/app/dist/renderer/assets/') and file.suffix == '.map'
                     and data[max(0, match.start() - 31):match.start()].endswith(b'https://github.com/blog/1375-ta')):

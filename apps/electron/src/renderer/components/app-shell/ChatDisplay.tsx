@@ -1,5 +1,5 @@
-import { useAtom } from "jotai"
-import { emptyNotionQuotes, notionQuoteDrafts } from "./input/notion-quote-drafts"
+import { useAtomValue, useSetAtom, useStore } from "jotai"
+import { emptyNotionQuotes, isAutomaticBrowserSelection, notionQuoteDrafts, updateNotionQuoteDrafts } from "./input/notion-quote-drafts"
 import { AnnotationIslandMenu } from "@craft-agent/ui/annotations/island-menu"
 import { buildAnnotationChipEntryTransition } from "@craft-agent/ui/annotations/island-motion"
 import type { FollowUpInputItem } from "./input/FreeFormInput"
@@ -511,9 +511,14 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   // Panel focus state (for multi-panel auto-scroll behavior)
   const appShellContext = useAppShellContext()
   const isFocusedPanel = appShellContext?.isFocusedPanel ?? true
-  const [notionDrafts, setNotionDrafts] = useAtom(notionQuoteDrafts)
+  const store = useStore()
+  const notionDrafts = useAtomValue(notionQuoteDrafts)
+  const updateNotionDrafts = useSetAtom(updateNotionQuoteDrafts)
   const quoteSessionId = enableNotionQuotes ? session?.id : undefined
-  const notionQuotes = (quoteSessionId ? notionDrafts[quoteSessionId] : undefined) ?? emptyNotionQuotes
+  const sessionQuotes = (quoteSessionId ? notionDrafts[quoteSessionId] : undefined) ?? emptyNotionQuotes
+  const notionQuotes = useMemo(() => sessionQuotes.filter(quote => !quote.cleared), [sessionQuotes])
+  const canClearBrowserSelections = notionQuotes.some(isAutomaticBrowserSelection)
+  const canUndoBrowserSelectionClear = sessionQuotes.some(quote => quote.cleared)
   const [notionEditor, setNotionEditor] = useState<{
     sessionId: string
     id: string
@@ -529,35 +534,31 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     if (!quoteSessionId || !isFocusedPanel || !window.electronAPI.browserDock) return
     return window.electronAPI.browserDock.onNotionQuote?.(quote => {
       const draft = { ...quote, id: crypto.randomUUID(), note: quote.note ?? '' }
-      setNotionDrafts(drafts => {
-        const previous = drafts[quoteSessionId] ?? emptyNotionQuotes
-        return { ...drafts, [quoteSessionId]: [...previous, draft] }
-      })
+      updateNotionDrafts(quoteSessionId, { type: 'append', quote: draft })
     })
-  }, [quoteSessionId, isFocusedPanel, setNotionDrafts])
+  }, [quoteSessionId, isFocusedPanel, updateNotionDrafts])
 
   useEffect(() => { setNotionEditor(null) }, [quoteSessionId])
 
   const closeNotionEditor = () => setNotionEditor(null)
   const saveNotionNote = (note: string) => {
     if (!quoteSessionId || !activeNotionEditor) return
-    const id = activeNotionEditor.id
-    setNotionDrafts(drafts => ({
-      ...drafts,
-      [quoteSessionId]: (drafts[quoteSessionId] ?? emptyNotionQuotes).map(quote => quote.id === id ? { ...quote, note } : quote),
-    }))
+    updateNotionDrafts(quoteSessionId, { type: 'edit', id: activeNotionEditor.id, note })
     closeNotionEditor()
   }
   const removeNotionQuotes = (ids: Set<string>) => {
     if (!quoteSessionId) return
-    setNotionDrafts(drafts => {
-      const remaining = (drafts[quoteSessionId] ?? emptyNotionQuotes).filter(quote => !ids.has(quote.id))
-      if (remaining.length) return { ...drafts, [quoteSessionId]: remaining }
-      const next = { ...drafts }
-      delete next[quoteSessionId]
-      return next
-    })
+    updateNotionDrafts(quoteSessionId, { type: 'remove', ids })
     closeNotionEditor()
+  }
+  const clearBrowserSelections = () => {
+    if (!quoteSessionId) return
+    updateNotionDrafts(quoteSessionId, { type: 'clear-selections' })
+    if (editingNotionQuote && isAutomaticBrowserSelection(editingNotionQuote)) closeNotionEditor()
+  }
+  const undoBrowserSelectionClear = () => {
+    if (!quoteSessionId) return
+    updateNotionDrafts(quoteSessionId, { type: 'undo-clear' })
   }
 
   // Input is only disabled when explicitly disabled (e.g., agent needs activation)
@@ -1286,10 +1287,15 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   // Backend handles interruption and queueing if currently processing
   const handleSubmit = (message: string, attachments?: FileAttachment[], skillSlugs?: string[]) => {
     const hasBaseMessage = message.trim().length > 0
+    // Read the current draft even when submission occurs before the next React render.
+    const quotesAtSubmit = (quoteSessionId ? store.get(notionQuoteDrafts)[quoteSessionId] : undefined) ?? emptyNotionQuotes
     const followUpSection = formatFollowUpSection([
       ...pendingFollowUpAnnotations,
-      ...notionQuotes.map(({ text, note, title, url, kind, reference }) => ({ selectedText: text, note, source: { title, url, kind, reference } })),
+      ...quotesAtSubmit.filter(quote => !quote.cleared).map(({ text, note, title, url, kind, reference }) => ({
+        selectedText: text, note, source: { title, url, kind, reference },
+      })),
     ], { includeTopSeparator: hasBaseMessage })
+    if (!hasBaseMessage && !followUpSection && !attachments?.length) return
     const messageWithFollowUps = followUpSection.length > 0
       ? (hasBaseMessage ? `${message}\n\n${followUpSection}` : followUpSection)
       : message
@@ -1298,7 +1304,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     // Force stick-to-bottom when user sends a message
     isStickToBottomRef.current = true
     onSendMessage(normalizedMessage, attachments, skillSlugs)
-    if (notionQuotes.length) removeNotionQuotes(new Set(notionQuotes.map(quote => quote.id)))
+    if (quotesAtSubmit.length) removeNotionQuotes(new Set(quotesAtSubmit.map(quote => quote.id)))
 
     // Persist sent marker on follow-up annotations so TurnCard can distinguish
     // sent vs pending follow-ups. If user edits a follow-up later, TurnCard
@@ -1993,6 +1999,12 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
             sessionStatuses={sessionStatuses}
             currentSessionStatus={session.sessionStatus || 'todo'}
             onSessionStatusChange={onSessionStatusChange}
+            browserSelectionActions={canClearBrowserSelections || canUndoBrowserSelectionClear ? {
+              canClear: canClearBrowserSelections,
+              canUndo: canUndoBrowserSelectionClear,
+              onClear: clearBrowserSelections,
+              onUndo: undoBrowserSelectionClear,
+            } : undefined}
             inputProps={{
               placeholder,
               previousPermissionMode,
