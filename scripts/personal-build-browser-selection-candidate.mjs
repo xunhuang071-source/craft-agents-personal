@@ -6,12 +6,14 @@ import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const [baseArg, outArg, version] = process.argv.slice(2)
-if (!baseArg || !outArg || !/^wallee-v\d+\.\d+\.\d+-rc\.\d+$/.test(version || '')) throw Error('Usage: node scripts/personal-build-browser-selection-candidate.mjs VERIFIED_BASE_APP NEW_OUTPUT_DIR NEW_CANDIDATE_VERSION')
+const [baseArg, outArg, version, baselineLock] = process.argv.slice(2)
+if (!baseArg || !outArg || !/^wallee-v\d+\.\d+\.\d+-rc\.\d+$/.test(version || '')) throw Error('Usage: node scripts/personal-build-browser-selection-candidate.mjs VERIFIED_BASE_APP NEW_OUTPUT_DIR NEW_CANDIDATE_VERSION [BASELINE_LOCK]')
 const base = fs.realpathSync(baseArg), out = path.resolve(outArg), app = path.join(out, 'Craft Agents.app')
 if (fs.existsSync(out) || out.startsWith('/Applications/') || app === base || app.startsWith(base + path.sep) || base.startsWith(app + path.sep)) throw Error('Choose a fresh, non-overlapping candidate directory')
-const lockPath = path.join(root, 'docs/personal/baselines/wallee-v1.7.1.json'), baseline = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
-if (baseline.version !== 'wallee-v1.7.1') throw Error('Review the stable baseline before using this build')
+const lockPath = baselineLock ? path.resolve(baselineLock) : path.join(root, 'docs/personal/baselines/wallee-v1.7.1.json')
+const baseline = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
+const supportedBaselines = ['wallee-v1.7.1', 'wallee-v1.8.0-rc.2']
+if (!supportedBaselines.includes(baseline.version) || version === baseline.version) throw Error('Verify the input baseline and use a new candidate version')
 const work = path.join(root, '.personal-build'); fs.mkdirSync(work, { recursive: true })
 const staging = fs.mkdtempSync(path.join(work, 'browser-selection-')), renderer = path.join(staging, 'renderer')
 const bun = path.join(base, 'Contents/Resources/app/vendor/bun/bun')
@@ -28,7 +30,7 @@ run(bun, ['node_modules/vite/bin/vite.js', 'build', '--config', 'apps/electron/v
 const lock = structuredClone(baseline); lock.version = version; lock.frozen.rendererTreeSha256 = tree(renderer)
 lock.previousAcceptance = baseline.acceptance
 lock.acceptance = { version, installedByUser: false, manualReview: 'pending', publicationAuthorizedByUser: false }
-lock.browserSelectionUpdate = { baselineVersion: baseline.version, scope: 'renderer' }
+lock.browserSelectionUpdate ??= { baselineVersion: baseline.version, scope: 'renderer' }
 lock.chatSpellsUpdate = { baselineVersion: baseline.version, scope: 'renderer' }
 fs.mkdirSync(out)
 const relRenderer = 'Contents/Resources/app/dist/renderer'
