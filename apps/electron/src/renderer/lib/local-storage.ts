@@ -40,6 +40,7 @@ export const KEYS = {
 
   // Chat input
   chatSpells: 'chat-spells',
+  chatSpellDraft: 'chat-spell-draft',
 
   // Working directory
   recentWorkingDirs: 'recent-working-dirs',

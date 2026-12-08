@@ -10,6 +10,7 @@ import { InputContainer } from './InputContainer'
 import { InputErrorBoundary } from './InputErrorBoundary'
 import { BrowserSelectionActions, type BrowserSelectionActionsProps } from './BrowserSelectionActions'
 import { ChatSpellActions } from './ChatSpellActions'
+import type { ChatSpellBlock } from './chat-spell-draft'
 
 interface ChatInputZoneProps {
   compactMode?: boolean
@@ -55,7 +56,20 @@ export function ChatInputZone({
   const [autoOpenLabelId, setAutoOpenLabelId] = React.useState<string | null>(null)
   const shouldShowOptionBadges = showOptionBadges ?? !compactMode
   const selectionActions = browserSelectionActions && <BrowserSelectionActions {...browserSelectionActions} />
-  const spellActions = !inputProps.structuredInput && !inputProps.disabled && <ChatSpellActions key={sessionId} sessionId={sessionId} />
+  const spellToggleRef = React.useRef<((slot: number, prompt: string) => void) | null>(null)
+  const [spellState, setSpellState] = React.useState<{ sessionId: string; slots: number[] }>()
+  const handleSpellBlocksChange = React.useCallback((blocks: readonly ChatSpellBlock[]) => {
+    const slots = blocks.map(block => block.slot)
+    setSpellState(previous => previous?.sessionId === sessionId && previous.slots.length === slots.length &&
+      previous.slots.every((slot, index) => slots[index] === slot) ? previous : { sessionId, slots })
+  }, [sessionId])
+  const spellActions = !inputProps.structuredInput && !inputProps.disabled && (
+    <ChatSpellActions
+      key={sessionId}
+      activeSlots={spellState?.sessionId === sessionId ? spellState.slots : []}
+      onToggle={(slot, prompt) => spellToggleRef.current?.(slot, prompt)}
+    />
+  )
   const inputResetKey = `${sessionId}::${inputProps.structuredInput?.type ?? 'freeform'}`
 
   const handleClearDraft = React.useCallback(() => {
@@ -117,6 +131,8 @@ export function ChatInputZone({
       >
         <InputContainer
           {...inputProps}
+          spellToggleRef={spellToggleRef}
+          onSpellBlocksChange={handleSpellBlocksChange}
           compactMode={compactMode}
           permissionMode={permissionMode}
           onPermissionModeChange={onPermissionModeChange}

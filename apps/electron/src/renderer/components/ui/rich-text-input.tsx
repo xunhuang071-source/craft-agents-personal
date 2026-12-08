@@ -12,6 +12,7 @@ import {
 } from '@/lib/icon-cache'
 import type { LoadedSkill, LoadedSource } from '../../../shared/types'
 import type { MentionItemType } from './mention-menu'
+import type { ChatSpellRange } from '../app-shell/input/chat-spell-draft'
 
 // ============================================================================
 // Types
@@ -46,7 +47,9 @@ export interface RichTextInputProps extends Omit<React.HTMLAttributes<HTMLDivEle
   /** Current text value */
   value: string
   /** Called when text changes */
-  onChange: (value: string) => void
+  onChange: (value: string, spellRanges?: ChatSpellRange[]) => void
+  /** Editable draft-only ranges. Text sent to the agent remains plain. */
+  spellRanges?: readonly ChatSpellRange[]
   /** Placeholder text(s) when empty - can be a single string or array for rotation */
   placeholder?: string | string[]
   /** Available skills for mention parsing */
@@ -172,7 +175,7 @@ function renderBadgeHTML(
 // Helper: Extract plain text from contenteditable
 // ============================================================================
 
-function getTextFromElement(element: HTMLElement): string {
+function getTextFromElement(element: HTMLElement, spellRanges?: ChatSpellRange[]): string {
   let text = ''
 
   // isTopLevel: true for direct children of the contenteditable root
@@ -226,10 +229,15 @@ function getTextFromElement(element: HTMLElement): string {
         }
       }
 
+      const spellStart = text.length
       // Process children (no longer top-level)
       Array.from(el.childNodes).forEach(child => {
         processNode(child, false)
       })
+      const slot = el.dataset.chatSpell
+      if (isTopLevel && slot !== undefined && /^[0-2]$/.test(slot)) {
+        spellRanges?.push({ slot: Number(slot), start: spellStart, end: text.length })
+      }
     }
   }
 
@@ -250,6 +258,7 @@ function getCursorPosition(element: HTMLElement, fallback: number = 0): number {
   if (!selection || selection.rangeCount === 0) return fallback
 
   const range = selection.getRangeAt(0)
+  if (!element.contains(range.startContainer)) return fallback
 
   // Create a range from start of element to cursor
   const preRange = document.createRange()
@@ -330,7 +339,11 @@ function setCursorPosition(element: HTMLElement, targetPosition: number): void {
     return null
   }
 
-  const result = findPosition(element)
+  const tail = element.lastChild
+  const tailText = tail?.nodeType === Node.TEXT_NODE ? tail.textContent : null
+  const result = tail && tailText === '\u200B' && element.querySelector('[data-chat-spell]') && targetPosition === getTextFromElement(element).length
+    ? { node: tail, offset: tailText.length }
+    : findPosition(element)
 
   if (result) {
     const range = document.createRange()
@@ -433,6 +446,42 @@ function textToHTML(
   return html
 }
 
+const noSpellRanges: readonly ChatSpellRange[] = []
+const useEditorLayoutEffect = typeof window === 'undefined' ? React.useEffect : React.useLayoutEffect
+
+function spellRangeSignature(ranges: readonly ChatSpellRange[]): string {
+  return ranges.map(({ slot, start, end }) => `${slot}:${start}:${end}`).join('|')
+}
+
+function editorHTML(
+  text: string,
+  ranges: readonly ChatSpellRange[],
+  skills: LoadedSkill[],
+  sources: LoadedSource[],
+  workspaceId?: string,
+): string {
+  const render = (value: string) => textToHTML(value, skills, sources, workspaceId)
+  if (!ranges.length) return render(text) || '<br>'
+
+  // The block already creates a visual line break. These BRs preserve the plain
+  // text separators in the editing model without adding empty lines to the UI.
+  const boundary = '<br class="hidden">'
+  let html = ''
+  let previousEnd = 0
+  for (const { slot, start, end } of ranges) {
+    const gap = text.slice(previousEnd, start)
+    const leading = previousEnd > 0 ? (/^\n{1,2}/.exec(gap)?.[0].length ?? 0) : 0
+    const trailing = /\n{1,2}$/.exec(gap.slice(leading))?.[0].length ?? 0
+    html += boundary.repeat(leading) + render(gap.slice(leading, gap.length - trailing)) + boundary.repeat(trailing)
+    const content = render(text.slice(start, end)) || '\u200B'
+    html += `<span data-chat-spell="${slot}" class="block my-1 rounded-[8px] border border-accent/20 bg-accent/5 px-3 py-2 text-foreground [overflow-wrap:anywhere]">${content}</span>`
+    previousEnd = end
+  }
+  const tail = text.slice(previousEnd)
+  const leading = /^\n{1,2}/.exec(tail)?.[0].length ?? 0
+  return html + boundary.repeat(leading) + (render(tail.slice(leading)) || '\u200B')
+}
+
 // ============================================================================
 // Check if mentions have changed (for determining if we need to re-render HTML)
 // ============================================================================
@@ -502,6 +551,7 @@ export const RichTextInput = React.forwardRef<RichTextInputHandle, RichTextInput
     {
       value,
       onChange,
+      spellRanges = noSpellRanges,
       placeholder,
       skills = [],
       sources = [],
@@ -527,6 +577,7 @@ export const RichTextInput = React.forwardRef<RichTextInputHandle, RichTextInput
     const lastValueRef = React.useRef(safeValue)
     const cursorPositionRef = React.useRef(0)
     const lastMentionSignatureRef = React.useRef('')
+    const lastSpellSignatureRef = React.useRef('')
     const isInternalUpdate = React.useRef(false)
     // Pending cursor position to restore after external value update (e.g., after @mention selection)
     const pendingCursorRef = React.useRef<number | null>(null)
@@ -595,10 +646,12 @@ export const RichTextInput = React.forwardRef<RichTextInputHandle, RichTextInput
       if (isComposing.current) return
       if (!divRef.current) return
 
-      const newText = getTextFromElement(divRef.current)
+      const ranges: ChatSpellRange[] = []
+      const newText = getTextFromElement(divRef.current, ranges)
       const cursorPos = getCursorPosition(divRef.current, cursorPositionRef.current)
 
       lastValueRef.current = newText
+      lastSpellSignatureRef.current = spellRangeSignature(ranges)
       cursorPositionRef.current = cursorPos
 
       // Check if mentions changed - if so, we need to re-render HTML
@@ -607,14 +660,13 @@ export const RichTextInput = React.forwardRef<RichTextInputHandle, RichTextInput
         lastMentionSignatureRef.current = newSignature
         // Re-render with badges
         isInternalUpdate.current = true
-        const html = textToHTML(newText, skills, sources, workspaceId)
-        divRef.current.innerHTML = html || '<br>' // Empty contenteditable needs a BR
+        divRef.current.innerHTML = editorHTML(newText, ranges, skills, sources, workspaceId)
         // Restore cursor
         setCursorPosition(divRef.current, cursorPos)
         isInternalUpdate.current = false
       }
 
-      onChange(newText)
+      onChange(newText, ranges)
       onInput?.(newText, cursorPos)
     }, [onChange, onInput, skills, sources, skillSlugs, sourceSlugs, workspaceId])
 
@@ -682,17 +734,18 @@ export const RichTextInput = React.forwardRef<RichTextInputHandle, RichTextInput
     }, [onBlur])
 
     // Sync value from props (when parent updates value externally)
-    React.useEffect(() => {
+    useEditorLayoutEffect(() => {
       if (!divRef.current) return
-      if (isInternalUpdate.current) return
-      if (lastValueRef.current === safeValue) return
+      if (isInternalUpdate.current || isComposing.current) return
+      const spellSignature = spellRangeSignature(spellRanges)
+      if (lastValueRef.current === safeValue && lastSpellSignatureRef.current === spellSignature) return
 
       // External value change - update content
       lastValueRef.current = safeValue
       lastMentionSignatureRef.current = getMentionSignature(safeValue, skillSlugs, sourceSlugs)
 
-      const html = textToHTML(safeValue, skills, sources, workspaceId)
-      divRef.current.innerHTML = html || '<br>'
+      lastSpellSignatureRef.current = spellSignature
+      divRef.current.innerHTML = editorHTML(safeValue, spellRanges, skills, sources, workspaceId)
 
       // Restore cursor position after innerHTML update.
       // Only restore if:
@@ -704,14 +757,14 @@ export const RichTextInput = React.forwardRef<RichTextInputHandle, RichTextInput
         setCursorPosition(divRef.current, cursorPos)
         pendingCursorRef.current = null // Clear after use
       }
-    }, [safeValue, skills, sources, skillSlugs, sourceSlugs, workspaceId])
+    }, [safeValue, spellRanges, skills, sources, skillSlugs, sourceSlugs, workspaceId])
 
     // Initialize content on mount
-    React.useEffect(() => {
+    useEditorLayoutEffect(() => {
       if (!divRef.current) return
       lastMentionSignatureRef.current = getMentionSignature(safeValue, skillSlugs, sourceSlugs)
-      const html = textToHTML(safeValue, skills, sources, workspaceId)
-      divRef.current.innerHTML = html || '<br>'
+      lastSpellSignatureRef.current = spellRangeSignature(spellRanges)
+      divRef.current.innerHTML = editorHTML(safeValue, spellRanges, skills, sources, workspaceId)
       lastValueRef.current = safeValue
     }, []) // eslint-disable-line react-hooks/exhaustive-deps
 

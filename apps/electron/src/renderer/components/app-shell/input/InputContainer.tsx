@@ -214,6 +214,7 @@ export function InputContainer({
     if (mode === 'freeform') {
       return (
         <FreeFormInput
+          key={freeFormProps.sessionId}
           {...freeFormProps}
           compactMode={compactMode}
           isProcessing={isProcessing}

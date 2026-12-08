@@ -83,7 +83,7 @@ import { hasOpenOverlay } from '@/lib/overlay-detection'
 import { ToolbarStatusSlot } from './ToolbarStatusSlot'
 import { buildPlanApprovalMessage } from '../plan-approval-message'
 import { shouldHandleScopedInputEvent, shouldRecallPromptOnArrowUp } from './input-event-guards'
-import { appendChatSpell } from './chat-spell-draft'
+import { remapChatSpellBlocks, restoreChatSpellBlocks, toggleChatSpell, type ChatSpellBlock, type ChatSpellDraft, type ChatSpellRange } from './chat-spell-draft'
 import { clearPendingFocusForSession, consumePendingFocusForSession } from './focus-input-events'
 import {
   getRecentWorkingDirs,
@@ -166,6 +166,8 @@ export interface FreeFormInputProps {
   inputValue?: string
   /** Callback when input value changes */
   onInputChange?: (value: string) => void
+  spellToggleRef?: React.Ref<(slot: number, prompt: string) => void>
+  onSpellBlocksChange?: (blocks: readonly ChatSpellBlock[]) => void
   /** Persisted attachment draft for this session (seeds local state on session switch) */
   attachmentsValue?: FileAttachment[]
   /** Callback when attachment list changes (add, remove, clear on send) */
@@ -277,6 +279,8 @@ export function FreeFormInput({
   enabledModes = ['safe', 'ask', 'allow-all'],
   inputValue,
   onInputChange,
+  spellToggleRef,
+  onSpellBlocksChange,
   attachmentsValue,
   onAttachmentsChange,
   unstyled = false,
@@ -468,7 +472,34 @@ export function FreeFormInput({
   // Performance optimization: Always use internal state for typing to avoid parent re-renders
   // Sync FROM parent on mount/change (for restoring drafts)
   // Sync TO parent on blur/submit (debounced persistence)
-  const [input, setInput] = React.useState(() => coerceInputText(inputValue))
+  const restoreSpellBlocks = React.useCallback((text: string) => sessionId
+    ? restoreChatSpellBlocks(storage.get<ChatSpellDraft | null>(storage.KEYS.chatSpellDraft, null, sessionId), text)
+    : [], [sessionId])
+  const [draft, setDraft] = React.useState<ChatSpellDraft>(() => {
+    const text = coerceInputText(inputValue)
+    return { text, blocks: restoreSpellBlocks(text) }
+  })
+  const { text: input, blocks: spellBlocks } = draft
+  const inputRef = React.useRef(input)
+  const spellBlocksRef = React.useRef(spellBlocks)
+  const setInput = React.useCallback((text: string, explicitBlocks?: ChatSpellBlock[]) => {
+    const previousBlocks = spellBlocksRef.current
+    const blocks = explicitBlocks ?? remapChatSpellBlocks(inputRef.current, text, previousBlocks)
+    inputRef.current = text
+    spellBlocksRef.current = blocks
+    setDraft({ text, blocks })
+    if (sessionId && (blocks.length || previousBlocks.length)) {
+      if (blocks.length) {
+        storage.set(storage.KEYS.chatSpellDraft, { text, blocks }, sessionId)
+      } else {
+        storage.remove(storage.KEYS.chatSpellDraft, sessionId)
+      }
+    }
+  }, [sessionId])
+
+  React.useLayoutEffect(() => {
+    onSpellBlocksChange?.(spellBlocks)
+  }, [onSpellBlocksChange, spellBlocks])
   const [attachments, setAttachments] = React.useState<FileAttachment[]>(attachmentsValue ?? [])
 
   // Ref to track current attachments for use in event handlers (avoids stale closure issues)
@@ -531,10 +562,13 @@ export function FreeFormInput({
     if (inputValue === undefined) return
     const nextInputValue = coerceInputText(inputValue)
     if (nextInputValue !== prevInputValueRef.current) {
-      setInput(nextInputValue)
+      const blocks = nextInputValue === inputRef.current ? spellBlocksRef.current : restoreSpellBlocks(nextInputValue)
+      inputRef.current = nextInputValue
+      spellBlocksRef.current = blocks
+      setDraft({ text: nextInputValue, blocks })
       prevInputValueRef.current = nextInputValue
     }
-  }, [inputValue])
+  }, [inputValue, restoreSpellBlocks])
 
   // Debounced sync to parent (saves draft without blocking typing)
   const syncTimeoutRef = React.useRef<NodeJS.Timeout | null>(null)
@@ -542,16 +576,13 @@ export function FreeFormInput({
     if (!onInputChange) return
     if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current)
     syncTimeoutRef.current = setTimeout(() => {
-      onInputChange(value)
       prevInputValueRef.current = value
+      onInputChange(value)
     }, 300) // Debounce 300ms
   }, [onInputChange])
 
   // Sync immediately on unmount to preserve input across mode switches
   // Also cleanup any pending debounced sync
-  const inputRef = React.useRef(input)
-  inputRef.current = input // Keep ref in sync with state
-
   React.useEffect(() => {
     return () => {
       // Cancel pending debounced sync
@@ -616,15 +647,11 @@ export function FreeFormInput({
   // Listen for craft:insert-text events (generic mechanism for inserting text into input)
   // Used by components that want to pre-fill the input with text
   React.useEffect(() => {
-    const handleInsertText = (e: CustomEvent<{ text: string; sessionId?: string; appendSpell?: boolean }>) => {
+    const handleInsertText = (e: CustomEvent<{ text: string; sessionId?: string }>) => {
       const targetSessionId = e.detail?.sessionId
       if (!shouldHandleScopedInputEvent({ sessionId, isFocusedPanel, targetSessionId })) return
-      if (e.detail?.appendSpell && disabled) return
-
-      const incoming = coerceInputText(e.detail?.text)
-      const text = e.detail?.appendSpell ? appendChatSpell(inputRef.current, incoming) : incoming
-      inputRef.current = text
-      setInput(text)
+      const text = coerceInputText(e.detail?.text)
+      setInput(text, [])
       syncToParent(text)
       // Focus the input after inserting
       setTimeout(() => {
@@ -636,22 +663,39 @@ export function FreeFormInput({
 
     window.addEventListener('craft:insert-text', handleInsertText as EventListener)
     return () => window.removeEventListener('craft:insert-text', handleInsertText as EventListener)
-  }, [sessionId, isFocusedPanel, syncToParent, richInputRef, disabled])
+  }, [sessionId, isFocusedPanel, setInput, syncToParent, richInputRef])
+
+  const toggleSpell = React.useCallback((slot: number, prompt: string) => {
+    if (disabled) return
+    const previous = { text: inputRef.current, blocks: spellBlocksRef.current }
+    const next = toggleChatSpell(previous, slot, prompt)
+    if (next === previous) return
+    setInput(next.text, next.blocks)
+    if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current)
+    prevInputValueRef.current = next.text
+    onInputChange?.(next.text)
+    onRequestExpand?.()
+    requestAnimationFrame(() => {
+      richInputRef.current?.focus()
+      richInputRef.current?.setSelectionRange(next.text.length, next.text.length)
+    })
+  }, [disabled, onInputChange, onRequestExpand, richInputRef, setInput])
+  React.useImperativeHandle(spellToggleRef, () => toggleSpell, [toggleSpell])
 
   const clearInputDraft = React.useCallback(() => {
-    setInput('')
+    setInput('', [])
     if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current)
     onInputChange?.('')
     prevInputValueRef.current = ''
-  }, [onInputChange])
+  }, [onInputChange, setInput])
 
   const handleToggleModelVision = useModelVisionToggle()
 
   const consumeInputDraftSnapshot = React.useCallback((): string => {
-    const snapshot = input.trim()
+    const snapshot = inputRef.current.trim()
     clearInputDraft()
     return snapshot
-  }, [input, clearInputDraft])
+  }, [clearInputDraft])
 
   type PlanApprovalEventDetail = {
     sessionId?: string
@@ -962,7 +1006,7 @@ export function FreeFormInput({
 
     // Open the EditPopover for label creation
     setAddLabelPopoverOpen(true)
-  }, [workspaceRootPath, inlineLabel, syncToParent, t])
+  }, [workspaceRootPath, inlineLabel, setInput, syncToParent, t])
 
   // Memoize the add-label config so the EditPopover doesn't recreate on every render
   const addLabelEditConfig = React.useMemo(() => {
@@ -1185,6 +1229,7 @@ export function FreeFormInput({
 
   // Submit message - backend handles queueing and interruption
   const submitMessage = React.useCallback(() => {
+    const input = inputRef.current
     const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0
     if (!hasContent || disabled) return false
 
@@ -1212,7 +1257,7 @@ export function FreeFormInput({
       attachmentSnapshot.length > 0 ? attachmentSnapshot : undefined,
       mentions.skills.length > 0 ? mentions.skills : undefined
     )
-    setInput('')
+    setInput('', [])
     setAttachments([])
     // Clear draft immediately (cancel any pending debounced sync)
     if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current)
@@ -1226,7 +1271,7 @@ export function FreeFormInput({
     })
 
     return true
-  }, [input, attachments, followUpItems, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, skills, sources, optimisticSourceSlugs, onSourcesChange, onWorkingDirectoryChange, homeDir])
+  }, [attachments, followUpItems, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, skills, sources, optimisticSourceSlugs, onSourcesChange, setInput])
 
   // Listen for craft:submit-input events (simulate pressing the Send button)
   React.useEffect(() => {
@@ -1355,13 +1400,16 @@ export function FreeFormInput({
   }
 
   // Handle input changes from RichTextInput
-  const handleInputChange = React.useCallback((value: string) => {
+  const handleInputChange = React.useCallback((value: string, ranges: ChatSpellRange[] = []) => {
     const nextValue = coerceInputText(value)
     // Get previous input value before updating state
     const prevValue = inputRef.current
 
-    inputRef.current = nextValue
-    setInput(nextValue)
+    const blocks = spellBlocksRef.current.flatMap(block => {
+      const range = ranges.find(item => item.slot === block.slot)
+      return range ? [{ ...range, original: block.original }] : []
+    }).sort((a, b) => a.start - b.start)
+    setInput(nextValue, blocks)
     syncToParent(nextValue) // Debounced sync to parent for draft persistence
 
     // Sync source selection when mentions are removed from input
@@ -1380,7 +1428,7 @@ export function FreeFormInput({
         onSourcesChange(newSlugs)
       }
     }
-  }, [syncToParent, sources, optimisticSourceSlugs, onSourcesChange])
+  }, [setInput, syncToParent, sources, optimisticSourceSlugs, onSourcesChange])
 
   // Handle input with cursor position (for menu detection)
   const handleRichInput = React.useCallback((value: string, cursorPosition: number) => {
@@ -1398,7 +1446,7 @@ export function FreeFormInput({
     // Auto-capitalize first letter (but not for slash commands, @mentions, or #labels)
     // Only if autoCapitalisation setting is enabled
     let newValue = nextValue
-    if (autoCapitalisation && nextValue.length > 0 && nextValue.charAt(0) !== '/' && nextValue.charAt(0) !== '@' && nextValue.charAt(0) !== '#') {
+    if (autoCapitalisation && spellBlocksRef.current[0]?.start !== 0 && nextValue.length > 0 && nextValue.charAt(0) !== '/' && nextValue.charAt(0) !== '@' && nextValue.charAt(0) !== '#') {
       const capitalizedFirst = nextValue.charAt(0).toUpperCase()
       if (capitalizedFirst !== nextValue.charAt(0)) {
         newValue = capitalizedFirst + nextValue.slice(1)
@@ -1419,7 +1467,7 @@ export function FreeFormInput({
       setInput(newValue)
       syncToParent(newValue)
     }
-  }, [inlineSlash, inlineMention, inlineLabel, syncToParent, autoCapitalisation])
+  }, [inlineSlash, inlineMention, inlineLabel, setInput, syncToParent, autoCapitalisation])
 
   // Handle inline slash command selection (removes the /command text)
   const handleInlineSlashCommandSelect = React.useCallback((commandId: SlashCommandId) => {
@@ -1427,7 +1475,7 @@ export function FreeFormInput({
     setInput(newValue)
     syncToParent(newValue)
     richInputRef.current?.focus()
-  }, [inlineSlash, syncToParent])
+  }, [inlineSlash, setInput, syncToParent])
 
   // Handle inline slash folder selection (inserts a directory badge)
   const handleInlineSlashFolderSelect = React.useCallback((path: string) => {
@@ -1435,7 +1483,7 @@ export function FreeFormInput({
     setInput(newValue)
     syncToParent(newValue)
     richInputRef.current?.focus()
-  }, [inlineSlash, syncToParent])
+  }, [inlineSlash, setInput, syncToParent])
 
   // Handle inline mention selection (inserts appropriate mention text)
   const handleInlineMentionSelect = React.useCallback((item: MentionItem) => {
@@ -1447,7 +1495,7 @@ export function FreeFormInput({
       richInputRef.current?.focus()
       richInputRef.current?.setSelectionRange(cursorPosition, cursorPosition)
     }, 0)
-  }, [inlineMention, syncToParent])
+  }, [inlineMention, setInput, syncToParent])
 
   // Handle inline label selection (removes the #label text from input)
   const handleInlineLabelSelect = React.useCallback((labelId: string) => {
@@ -1455,7 +1503,7 @@ export function FreeFormInput({
     setInput(newValue)
     syncToParent(newValue)
     richInputRef.current?.focus()
-  }, [inlineLabel, syncToParent])
+  }, [inlineLabel, setInput, syncToParent])
 
   // Handle inline state selection from # menu (removes #text, changes session state)
   const handleInlineStateSelect = React.useCallback((stateId: string) => {
@@ -1466,7 +1514,7 @@ export function FreeFormInput({
       onSessionStatusChange?.(sessionId, stateId)
     }
     richInputRef.current?.focus()
-  }, [inlineLabel, syncToParent, sessionId, onSessionStatusChange])
+  }, [inlineLabel, setInput, syncToParent, sessionId, onSessionStatusChange])
 
   const followUpLayoutKey = React.useMemo(
     () => followUpItems.map(item => [
@@ -1708,6 +1756,7 @@ export function FreeFormInput({
         <RichTextInput
           ref={richInputRef}
           value={input}
+          spellRanges={spellBlocks}
           onChange={handleInputChange}
           onInput={handleRichInput}
           onKeyDown={handleKeyDown}
