@@ -83,6 +83,7 @@ import { hasOpenOverlay } from '@/lib/overlay-detection'
 import { ToolbarStatusSlot } from './ToolbarStatusSlot'
 import { buildPlanApprovalMessage } from '../plan-approval-message'
 import { shouldHandleScopedInputEvent, shouldRecallPromptOnArrowUp } from './input-event-guards'
+import { appendChatSpell } from './chat-spell-draft'
 import { clearPendingFocusForSession, consumePendingFocusForSession } from './focus-input-events'
 import {
   getRecentWorkingDirs,
@@ -615,11 +616,14 @@ export function FreeFormInput({
   // Listen for craft:insert-text events (generic mechanism for inserting text into input)
   // Used by components that want to pre-fill the input with text
   React.useEffect(() => {
-    const handleInsertText = (e: CustomEvent<{ text: string; sessionId?: string }>) => {
+    const handleInsertText = (e: CustomEvent<{ text: string; sessionId?: string; appendSpell?: boolean }>) => {
       const targetSessionId = e.detail?.sessionId
       if (!shouldHandleScopedInputEvent({ sessionId, isFocusedPanel, targetSessionId })) return
+      if (e.detail?.appendSpell && disabled) return
 
-      const text = coerceInputText(e.detail?.text)
+      const incoming = coerceInputText(e.detail?.text)
+      const text = e.detail?.appendSpell ? appendChatSpell(inputRef.current, incoming) : incoming
+      inputRef.current = text
       setInput(text)
       syncToParent(text)
       // Focus the input after inserting
@@ -632,7 +636,7 @@ export function FreeFormInput({
 
     window.addEventListener('craft:insert-text', handleInsertText as EventListener)
     return () => window.removeEventListener('craft:insert-text', handleInsertText as EventListener)
-  }, [sessionId, isFocusedPanel, syncToParent, richInputRef])
+  }, [sessionId, isFocusedPanel, syncToParent, richInputRef, disabled])
 
   const clearInputDraft = React.useCallback(() => {
     setInput('')
@@ -1356,6 +1360,7 @@ export function FreeFormInput({
     // Get previous input value before updating state
     const prevValue = inputRef.current
 
+    inputRef.current = nextValue
     setInput(nextValue)
     syncToParent(nextValue) // Debounced sync to parent for draft persistence
 

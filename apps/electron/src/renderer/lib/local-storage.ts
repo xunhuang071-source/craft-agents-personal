@@ -38,6 +38,9 @@ export const KEYS = {
   // Tabs (workspace-scoped)
   tabs: 'tabs', // Used as: tabs-${workspaceId}
 
+  // Chat input
+  chatSpells: 'chat-spells',
+
   // Working directory
   recentWorkingDirs: 'recent-working-dirs',
 

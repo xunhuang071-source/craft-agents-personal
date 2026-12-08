@@ -9,6 +9,7 @@ import { ActiveOptionBadges } from '../ActiveOptionBadges'
 import { InputContainer } from './InputContainer'
 import { InputErrorBoundary } from './InputErrorBoundary'
 import { BrowserSelectionActions, type BrowserSelectionActionsProps } from './BrowserSelectionActions'
+import { ChatSpellActions } from './ChatSpellActions'
 
 interface ChatInputZoneProps {
   compactMode?: boolean
@@ -54,6 +55,7 @@ export function ChatInputZone({
   const [autoOpenLabelId, setAutoOpenLabelId] = React.useState<string | null>(null)
   const shouldShowOptionBadges = showOptionBadges ?? !compactMode
   const selectionActions = browserSelectionActions && <BrowserSelectionActions {...browserSelectionActions} />
+  const spellActions = !inputProps.structuredInput && !inputProps.disabled && <ChatSpellActions key={sessionId} sessionId={sessionId} />
   const inputResetKey = `${sessionId}::${inputProps.structuredInput?.type ?? 'freeform'}`
 
   const handleClearDraft = React.useCallback(() => {
@@ -102,9 +104,10 @@ export function ChatInputZone({
           currentSessionStatus={currentSessionStatus}
           onSessionStatusChange={onSessionStatusChange}
           browserSelectionActions={selectionActions}
+          spellActions={spellActions}
         />
-      ) : selectionActions && (
-        <div className="mb-2 flex px-px">{selectionActions}</div>
+      ) : (selectionActions || spellActions) && (
+        <div className="mb-2 flex gap-2 px-px">{selectionActions}{spellActions}</div>
       )}
 
       <InputErrorBoundary

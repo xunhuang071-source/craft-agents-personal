@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/** Build the browser selection controls on the accepted personal distribution; renderer only. */
+/** Build the browser selection and chat spell controls on the accepted personal distribution; renderer only. */
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
@@ -29,6 +29,7 @@ const lock = structuredClone(baseline); lock.version = version; lock.frozen.rend
 lock.previousAcceptance = baseline.acceptance
 lock.acceptance = { version, installedByUser: false, manualReview: 'pending', publicationAuthorizedByUser: false }
 lock.browserSelectionUpdate = { baselineVersion: baseline.version, scope: 'renderer' }
+lock.chatSpellsUpdate = { baselineVersion: baseline.version, scope: 'renderer' }
 fs.mkdirSync(out)
 const relRenderer = 'Contents/Resources/app/dist/renderer'
 fs.cpSync(base, app, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: source => { const rel = path.relative(base, source); return rel !== relRenderer && !rel.startsWith(relRenderer + path.sep) } })

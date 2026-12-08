@@ -80,6 +80,7 @@ export interface ActiveOptionBadgesProps {
   /** Callback when state changes */
   onSessionStatusChange?: (stateId: string) => void
   browserSelectionActions?: React.ReactNode
+  spellActions?: React.ReactNode
   /** Additional CSS classes */
   className?: string
 }
@@ -110,6 +111,7 @@ export function ActiveOptionBadges({
   currentSessionStatus,
   onSessionStatusChange,
   browserSelectionActions,
+  spellActions,
   className,
 }: ActiveOptionBadgesProps) {
   // Resolve session label entries to their config objects + parsed values.
@@ -147,7 +149,7 @@ export function ActiveOptionBadges({
   const stackRef = useDynamicStack({ gap: 8, minVisible: 20, reservedStart: 0 })
 
   // Only render if badges or tasks are active
-  if (!permissionMode && tasks.length === 0 && !hasState && !hasStackContent && !browserSelectionActions) {
+  if (!permissionMode && tasks.length === 0 && !hasState && !hasStackContent && !browserSelectionActions && !spellActions) {
     return null
   }
 
@@ -170,7 +172,7 @@ export function ActiveOptionBadges({
 
     <div className={cn("flex items-start gap-2 mb-2 px-px pt-px pb-0.5", className)}>
       {/* Left side: mode → state → browser selections → labels stack */}
-      <div className={cn("flex items-start gap-2 min-w-0 flex-1", browserSelectionActions && "flex-wrap")}>
+      <div className={cn("flex items-start gap-2 min-w-0", spellActions ? "flex-initial" : "flex-1", (browserSelectionActions || spellActions) && "flex-wrap")}>
         {/* Permission Mode Badge */}
         {permissionMode && (
           <div className="shrink-0">
@@ -243,6 +245,8 @@ export function ActiveOptionBadges({
         )}
 
       </div>
+
+      {spellActions}
 
       {/* Right side: Files popover button */}
       <div className="shrink-0">
