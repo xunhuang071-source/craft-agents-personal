@@ -103,6 +103,10 @@ bash scripts/build-native-antigravity-release.sh
 
 `wallee-v1.7.1` 使用已安装的 `wallee-v1.7.1-rc.2` 原始 ZIP。构建候选时，使用 `scripts/personal-build-browser-performance-candidate.mjs VERIFIED_1_7_0_APP NEW_OUTPUT_DIR NEW_CANDIDATE_VERSION`。组件锁为 [wallee-v1.7.1.json](baselines/wallee-v1.7.1.json)。候选仅重建主程序和界面，Pi、预加载脚本和视觉批注工作台沿用 1.7.0 的文件。用 `scripts/personal-browser-performance-bench.mjs` 在隔离配置中重跑本地性能对照。
 
+## 浏览器选区与聊天咒语（2026-12-08，正式版 1.8.0）
+
+`wallee-v1.8.0` 使用已安装的 `wallee-v1.8.0-rc.4` 原始 ZIP。候选采用 `scripts/personal-build-browser-selection-candidate.mjs VERIFIED_BASE_APP NEW_OUTPUT_DIR NEW_CANDIDATE_VERSION [BASELINE_LOCK]`，仅构建界面。历史构建使用 [rc.2 组件锁](baselines/wallee-v1.8.0-rc.2.json) 和 [rc.3 组件锁](baselines/wallee-v1.8.0-rc.3.json)。对照 1.7.1 的全文件审计确认变化范围为界面及签名。后续构建以 [1.8.0 正式组件锁](baselines/wallee-v1.8.0.json) 核对当前稳定程序。
+
 ## 每次改动与发布
 
 1. 读取 AGENTS.md、组件锁定和日志；先给用户改动计划。
