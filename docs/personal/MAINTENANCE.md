@@ -107,6 +107,10 @@ bash scripts/build-native-antigravity-release.sh
 
 `wallee-v1.8.0` 使用已安装的 `wallee-v1.8.0-rc.4` 原始 ZIP。候选采用 `scripts/personal-build-browser-selection-candidate.mjs VERIFIED_BASE_APP NEW_OUTPUT_DIR NEW_CANDIDATE_VERSION [BASELINE_LOCK]`，仅构建界面。历史构建使用 [rc.2 组件锁](baselines/wallee-v1.8.0-rc.2.json) 和 [rc.3 组件锁](baselines/wallee-v1.8.0-rc.3.json)。对照 1.7.1 的全文件审计确认变化范围为界面及签名。后续构建以 [1.8.0 正式组件锁](baselines/wallee-v1.8.0.json) 核对当前稳定程序。
 
+## 会话分组与删除确认（2026-12-09，正式版 1.9.0）
+
+`wallee-v1.9.0` 使用已安装的 `wallee-v1.9.0-rc.4` 原始 ZIP。自 1.8.0 起的程序变更范围为主程序与界面。最终候选以 [rc.2 组件锁](baselines/wallee-v1.9.0-rc.2.json) 验证输入，只重建界面来修正拖出后的定位。构建入口为 `scripts/personal-build-session-groups-candidate.mjs VERIFIED_BASE_APP NEW_OUTPUT_DIR NEW_CANDIDATE_VERSION [RENDERER_ONLY_BASE_LOCK]`。第四个参数用于历史界面修正版，省略时以 1.8.0 为完整构建基线。当前正式冻结基线见 [1.9.0 组件锁](baselines/wallee-v1.9.0.json)。
+
 ## 每次改动与发布
 
 1. 读取 AGENTS.md、组件锁定和日志；先给用户改动计划。
