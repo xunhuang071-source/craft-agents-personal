@@ -828,6 +828,7 @@ export interface DecisionToolCallbacks {
 }
 
 export interface SessionInfo {
+  childSessions?: Array<{ id: string; name: string; isProcessing: boolean }>
   id: string;
   name: string;
   labels: string[];

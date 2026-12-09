@@ -144,6 +144,7 @@ interface NavigationProviderProps {
   getDraft?: (sessionId: string) => string
   /** Auto-delete an empty session (no confirmation needed) */
   onAutoDeleteEmptySession?: (sessionId: string) => void
+  onDeleteSession?: (sessionId: string) => Promise<boolean>
   /** Whether the app is ready to navigate */
   isReady?: boolean
   /** Whether session metadata has been initialized (required for deterministic route restoration) */
@@ -161,6 +162,7 @@ export function NavigationProvider({
   onInputChange,
   getDraft,
   onAutoDeleteEmptySession,
+  onDeleteSession,
   isReady = true,
   isSessionsReady = true,
   remoteWorkspaceId,
@@ -800,7 +802,7 @@ export function NavigationProvider({
 
         case 'delete-session':
           if (parsed.id) {
-            await window.electronAPI.deleteSession(parsed.id)
+            await onDeleteSession?.(parsed.id)
           }
           break
 
@@ -859,7 +861,7 @@ export function NavigationProvider({
           console.warn('[Navigation] Unknown action:', parsed.name)
       }
     },
-    [t, workspaceId, onCreateSession, onInputChange, pushPanel, store, updateSessionMeta]
+    [t, workspaceId, onCreateSession, onInputChange, onDeleteSession, pushPanel, store, updateSessionMeta]
   )
 
   // =========================================================================

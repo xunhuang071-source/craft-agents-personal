@@ -7,7 +7,7 @@ interface UseSessionActionsOptions {
   onUnflag?: (sessionId: string) => void
   onArchive?: (sessionId: string) => void
   onUnarchive?: (sessionId: string) => void
-  onDelete: (sessionId: string, skipConfirmation?: boolean) => Promise<boolean>
+  onDelete: (sessionId: string) => Promise<boolean>
 }
 
 export function useSessionActions({

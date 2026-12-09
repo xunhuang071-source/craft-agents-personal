@@ -745,9 +745,14 @@ export function handleSessionMetadataChanged(
   event: SessionMetadataChangedEvent
 ): ProcessResult {
   const { session, streaming } = state
+  const { sessionGroupId, archivedAt, ...changes } = event.changes
   return {
     state: {
-      session: { ...session, ...event.changes },
+      session: {
+        ...session, ...changes,
+        ...(sessionGroupId !== undefined ? { sessionGroupId: sessionGroupId ?? undefined } : {}),
+        ...(archivedAt !== undefined ? { archivedAt: archivedAt ?? undefined } : {}),
+      },
       streaming,
     },
     effects: [],

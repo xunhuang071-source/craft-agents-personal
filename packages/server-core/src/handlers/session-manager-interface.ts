@@ -65,6 +65,8 @@ export interface ISessionManager {
    *  the orchestrator's cwd). */
   getSessionWorkingDirectory(sessionId: string): string | undefined
   deleteSession(sessionId: string): Promise<void>
+  applyConfirmedSessionAction(sessionId: string, action: 'archive' | 'delete', rootIds: string[], expectedIds: string[]): Promise<string[]>
+  setSessionGroup(sessionId: string, groupId: string | null): Promise<void>
 
   // ---------------------------------------------------------------------------
   // Session state

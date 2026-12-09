@@ -81,8 +81,8 @@ export interface EntityRowProps {
   suppressSelectionBar?: boolean
   /** Click handler — use onMouseDown for modifier key detection (Session), or onClick for simple cases */
   onMouseDown?: (e: React.MouseEvent) => void
-  /** Simple click handler (used when modifier key detection isn't needed) */
-  onClick?: () => void
+  /** Optional activation after mouse release. Can coexist with onMouseDown for modifier handling. */
+  onClick?: (event: React.MouseEvent) => void
   /** Show separator above this row */
   showSeparator?: boolean
 
@@ -251,9 +251,9 @@ export function EntityRow({
     [onMouseDown],
   )
 
-  const wrappedOnClick = React.useCallback(() => {
+  const wrappedOnClick = React.useCallback((event: React.MouseEvent) => {
     if (suppressNextActivationRef.current) return
-    onClick?.()
+    onClick?.(event)
   }, [onClick])
 
   // In compact mode we don't render Radix ContextMenu, so don't expose the
@@ -285,7 +285,7 @@ export function EntityRow({
           (buttonProps as Record<string, unknown>)?.className as string | undefined,
         )}
         onMouseDown={wrappedOnMouseDown}
-        onClick={!onMouseDown ? wrappedOnClick : undefined}
+        onClick={onClick ? wrappedOnClick : undefined}
         onPointerDown={useCompactMenu ? onPointerDown : undefined}
         onPointerMove={useCompactMenu ? onPointerMove : undefined}
         onPointerUp={useCompactMenu ? cancelLongPress : undefined}

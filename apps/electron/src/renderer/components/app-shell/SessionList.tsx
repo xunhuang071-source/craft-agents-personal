@@ -1,4 +1,7 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from "react"
+import { useState, useCallback, useEffect, useMemo, useRef, type DragEvent } from "react"
+import { toast } from "sonner"
+import { cn } from "@/lib/utils"
+import { canDropIntoSession, isMovableSession } from "@/utils/session-groups"
 import { useTranslation } from "react-i18next"
 import { useSetAtom } from "jotai"
 import { isToday, isYesterday, format, startOfDay } from "date-fns"
@@ -20,7 +23,7 @@ import { SessionSearchHeader } from "./SessionSearchHeader"
 import { SessionItem } from "./SessionItem"
 import { SessionListProvider, type SessionListContextValue } from "@/context/SessionListContext"
 import { useSessionSelection, useSessionSelectionStore } from "@/hooks/useSession"
-import { useSessionSearch, type FilterMode } from "@/hooks/useSessionSearch"
+import { getCollapseGroupKey, useSessionSearch, type FilterMode } from "@/hooks/useSessionSearch"
 import { useSessionActions } from "@/hooks/useSessionActions"
 import { useEntityListInteractions } from "@/hooks/useEntityListInteractions"
 import { useFocusZone } from "@/hooks/keyboard"
@@ -32,8 +35,12 @@ import type { ViewConfig } from "@craft-agent/shared/views"
 import type { SessionStatusId, SessionStatus } from "@/config/session-status-config"
 import { buildCollapsedGroupsScopeSuffix } from "@/utils/session-list-collapse"
 
+const SESSION_DRAG_TYPE = 'application/x-craft-session'
+
 export interface SessionListRow {
   item: SessionMeta
+  nested?: boolean
+  expandable?: boolean
 }
 
 /** Grouping mode for chat list */
@@ -41,7 +48,7 @@ export type ChatGroupingMode = 'date' | 'status' | 'unread' | 'project'
 
 interface SessionListProps {
   items: SessionMeta[]
-  onDelete: (sessionId: string, skipConfirmation?: boolean) => Promise<boolean>
+  onDelete: (sessionId: string, additionalIds?: string[]) => Promise<boolean>
   onFlag?: (sessionId: string) => void
   onUnflag?: (sessionId: string) => void
   onArchive?: (sessionId: string) => void
@@ -149,6 +156,52 @@ export function SessionList({
   activeChatMatchInfo,
 }: SessionListProps) {
   const { t, i18n } = useTranslation()
+  const familyScope = `workspace=${workspaceId ?? ''}`
+  const [expansion, setExpansion] = useState(() => ({
+    scope: familyScope, ids: new Set(storage.get<string[]>(KEYS.expandedSessionFamilies, [], familyScope)),
+  }))
+  if (expansion.scope !== familyScope) {
+    setExpansion({ scope: familyScope, ids: new Set(storage.get<string[]>(KEYS.expandedSessionFamilies, [], familyScope)) })
+  }
+  const toggleSessionGroup = useCallback((id: string) => {
+    setExpansion(current => {
+      const ids = new Set(current.ids)
+      if (ids.has(id)) ids.delete(id)
+      else ids.add(id)
+      return { ...current, ids }
+    })
+  }, [])
+  useEffect(() => {
+    if (expansion.scope === familyScope) storage.set(KEYS.expandedSessionFamilies, [...expansion.ids], familyScope)
+  }, [expansion, familyScope])
+
+  const dragSource = useRef<SessionMeta | null>(null)
+  const [dragged, setDragged] = useState<SessionMeta | null>(null)
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
+  const [revealStandaloneId, setRevealStandaloneId] = useState<string>()
+  const stopDragging = () => {
+    dragSource.current = null
+    setDragged(null)
+    setDropTarget(null)
+  }
+  const changeGroup = async (event: DragEvent, target?: SessionMeta) => {
+    event.preventDefault()
+    event.stopPropagation()
+    const id = event.dataTransfer.getData(SESSION_DRAG_TYPE)
+    const source = dragSource.current
+    stopDragging()
+    if (!source || (id && id !== source.id)) return
+    if (target ? !canDropIntoSession(source, target) : !source.sessionGroupId) return
+    try {
+      await window.electronAPI.sessionCommand(source.id, { type: 'setSessionGroup', groupId: target?.id ?? null })
+      if (!target) {
+        setRevealStandaloneId(source.id)
+        toast.success(t('session.movedOutOfGroup'))
+      }
+    } catch {
+      toast.error(t('session.groupMoveError'))
+    }
+  }
   const setSendToWorkspace = useSetAtom(sendToWorkspaceAtom)
 
   // --- Selection (atom-backed, shared with ChatDisplay + BatchActionPanel) ---
@@ -247,6 +300,7 @@ export function SessionList({
     otherResultItems,
     exceededSearchLimit,
     flatItems,
+    sessionGroups,
     hasMore,
     collapsedGroupsMeta,
     searchInputRef,
@@ -262,10 +316,11 @@ export function SessionList({
     labelConfigs: labels,
     collapsedGroups,
     groupingMode,
+    revealStandaloneId,
     scrollViewportRef,
   })
 
-  const rowData = useMemo(() => {
+  const topLevelRowData = useMemo(() => {
     if (isSearchMode) {
       const matchingRows: SessionListRow[] = matchingFilterItems.map(item => ({ item }))
       const otherRows: SessionListRow[] = otherResultItems.map(item => ({ item }))
@@ -500,9 +555,43 @@ export function SessionList({
       rows,
       groups: orderedGroups,
     }
-  }, [isSearchMode, matchingFilterItems, otherResultItems, flatItems, groupingMode, sessionStatuses, projects, collapsedGroupsMeta, t])
+  }, [isSearchMode, matchingFilterItems, otherResultItems, flatItems, groupingMode, sessionStatuses, projects, collapsedGroupsMeta, t, i18n.resolvedLanguage])
 
+  const rowData = useMemo(() => {
+    if (isSearchMode) return topLevelRowData
+    const groups = topLevelRowData.groups.map(group => ({
+      ...group,
+      items: group.items.flatMap(({ item }): SessionListRow[] => {
+        const children = sessionGroups.children.get(item.id)
+        const root = { item: sessionGroups.byId.get(item.id) ?? item, expandable: !!children?.length }
+        return children && expansion.ids.has(item.id)
+          ? [root, ...children.map(child => ({ item: child, nested: true }))]
+          : [root]
+      }),
+    }))
+    return { groups, rows: groups.flatMap(group => group.items) }
+  }, [expansion.ids, isSearchMode, sessionGroups, topLevelRowData])
   const flatRows = rowData.rows
+
+  useEffect(() => {
+    if (!revealStandaloneId) return
+    const item = sessionGroups.byId.get(revealStandaloneId)
+    if (!item || item.sessionGroupId) return
+    const groupKey = getCollapseGroupKey(item, groupingMode)
+    if (collapsedGroups.has(groupKey)) {
+      setCollapsedGroups(current => {
+        const next = new Set(current)
+        next.delete(groupKey)
+        return next
+      })
+      return
+    }
+    const row = scrollViewportRef.current?.querySelector(`[data-session-id="${CSS.escape(item.id)}"]`)
+    if (row) {
+      row.scrollIntoView({ block: 'nearest' })
+      setRevealStandaloneId(undefined)
+    }
+  }, [revealStandaloneId, sessionGroups.byId, flatRows, groupingMode, collapsedGroups])
 
   const collapseAllGroups = useCallback(() => {
     if (groupingMode === 'status') {
@@ -519,12 +608,12 @@ export function SessionList({
       }))
       setCollapsedGroups(allKeys)
     } else {
-      const allKeys = new Set(items.map(item =>
+      const allKeys = new Set(sessionGroups.roots.map(item =>
         startOfDay(new Date(item.lastMessageAt || 0)).toISOString()
       ))
       setCollapsedGroups(allKeys)
     }
-  }, [items, groupingMode, projects])
+  }, [items, groupingMode, projects, sessionGroups.roots])
   const expandAllGroups = useCallback(() => {
     setCollapsedGroups(new Set())
   }, [])
@@ -765,7 +854,7 @@ export function SessionList({
 
   // --- Render ---
   return (
-    <div className="flex flex-col flex-1 min-h-0">
+    <div className="relative flex flex-col flex-1 min-h-0">
       <SessionListProvider value={listContext}>
       <EntityList<SessionListRow>
         groups={rowData.groups}
@@ -773,9 +862,29 @@ export function SessionList({
         renderItem={(row, _indexInGroup, isFirstInGroup) => {
           const flatIndex = rowIndexMap.get(row.item.id) ?? 0
           const rowProps = interactions.getRowProps(row, flatIndex)
+          const validDrop = dragged && !isSearchMode && canDropIntoSession(dragged, row.item)
           return (
+            <div
+              className={cn('relative', row.nested && 'ml-[22px]', dropTarget === row.item.id && 'rounded-lg bg-accent/8 ring-1 ring-inset ring-accent/35')}
+              draggable={!isSearchMode && isMovableSession(row.item)}
+              onDragStart={(event) => {
+                dragSource.current = row.item
+                event.dataTransfer.setData(SESSION_DRAG_TYPE, row.item.id)
+                event.dataTransfer.effectAllowed = 'move'
+                setDragged(row.item)
+              }}
+              onDragEnd={stopDragging}
+              onDragOver={validDrop ? (event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDropTarget(row.item.id) } : undefined}
+              onDragLeave={validDrop ? (event) => {
+                if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(null)
+              } : undefined}
+              onDrop={validDrop ? (event) => void changeGroup(event, row.item) : undefined}
+            >
             <SessionItem
               item={row.item}
+              selectOnClick={!isSearchMode && isMovableSession(row.item)}
+              groupExpanded={expansion.ids.has(row.item.id)}
+              onToggleGroup={row.expandable ? () => toggleSessionGroup(row.item.id) : undefined}
               index={flatIndex}
               itemProps={rowProps.buttonProps as Record<string, unknown>}
               isSelected={rowProps.isSelected}
@@ -785,6 +894,7 @@ export function SessionList({
               onToggleSelect={() => handleToggleSelect(row, flatIndex)}
               onRangeSelect={() => handleRangeSelect(flatIndex)}
             />
+            </div>
           )
         }}
         header={
@@ -849,6 +959,19 @@ export function SessionList({
         onExpandAll={expandAllGroups}
       />
       </SessionListProvider>
+      {dragged?.sessionGroupId && (
+        <div
+          className={cn('absolute inset-x-4 bottom-3 z-10 rounded-xl border border-dashed border-border bg-background px-3 py-2.5 text-center text-xs text-muted-foreground shadow-minimal', dropTarget === 'independent' && 'border-accent bg-accent/10 text-foreground')}
+          onDragEnter={(event) => { event.preventDefault(); setDropTarget('independent') }}
+          onDragOver={(event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; setDropTarget('independent') }}
+          onDragLeave={(event) => {
+            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDropTarget(null)
+          }}
+          onDrop={(event) => void changeGroup(event)}
+        >
+          {t('session.makeIndependent')}
+        </div>
+      )}
 
       {/* Rename Dialog */}
       <RenameDialog

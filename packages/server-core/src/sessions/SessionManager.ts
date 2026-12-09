@@ -782,6 +782,7 @@ interface ManagedSession {
   projectId?: string
   // Parent session id — when set, this session is a subtask of the parent (undefined = top-level task)
   parentSessionId?: string
+  sessionGroupId?: string
   // Kanban board column id ('todo' | 'in-progress' | 'done'); independent of sessionStatus
   kanbanColumn?: string
   // Tasks Conductor: slug of the task spec this session belongs to (orchestrator + child nodes)
@@ -1413,6 +1414,7 @@ export class SessionManager implements ISessionManager {
    * the answer is dropped if a new turn started meanwhile.
    */
   private async applyTurnOutcome(managed: ManagedSession, finalMessageId: string): Promise<void> {
+    if (this.sessionGroupOwner(managed)) return
     try {
       await Promise.resolve()
       const index = managed.messages.findIndex(m => m.id === finalMessageId)
@@ -2066,7 +2068,8 @@ export class SessionManager implements ISessionManager {
     // Session status
     if (managed.sessionStatus !== header.sessionStatus) {
       managed.sessionStatus = header.sessionStatus
-      this.sendEvent({ type: 'session_status_changed', sessionId, sessionStatus: header.sessionStatus ?? '' }, managed.workspace.id)
+      this.broadcastSessionGroupMetadata(managed)
+      for (const child of this.sessionGroupChildren(managed)) this.broadcastSessionGroupMetadata(child)
       changed = true
     }
 
@@ -2938,7 +2941,7 @@ export class SessionManager implements ISessionManager {
     }
 
     return sessions
-      .map(m => managedToSession(m))
+      .map(m => this.sessionGroupView(m))
       .sort((a, b) => (b.lastMessageAt ?? 0) - (a.lastMessageAt ?? 0))
   }
 
@@ -2956,7 +2959,7 @@ export class SessionManager implements ISessionManager {
     }
 
     for (const session of this.sessions.values()) {
-      if (session.hidden || session.isArchived) continue
+      if (session.hidden || session.isArchived || this.sessionGroupOwner(session)?.isArchived) continue
       if (!session.hasUnread) continue
 
       const workspaceId = session.workspace.id
@@ -3010,7 +3013,7 @@ export class SessionManager implements ISessionManager {
     // Lazy-load messages from disk if not yet loaded
     await this.ensureMessagesLoaded(m)
 
-    return managedToSession(m, { messages: m.messages })
+    return this.sessionGroupView(m, { messages: m.messages })
   }
 
   /**
@@ -3111,7 +3114,7 @@ export class SessionManager implements ISessionManager {
     // announced to the renderer (see notifySessionCreated). Callers that register the session
     // themselves — the `sessions:create` RPC adds it from the return value — pass
     // `{ emitCreatedEvent: false }` to avoid a redundant hydrate.
-    internal?: { emitCreatedEvent?: boolean },
+    internal?: { emitCreatedEvent?: boolean; spawnedBy?: string },
   ): Promise<Session> {
     const workspace = getWorkspaceByNameOrId(workspaceId)
     if (!workspace) {
@@ -3578,6 +3581,15 @@ export class SessionManager implements ISessionManager {
       hydratePreviousPermissionMode(storedSession.id, managed.previousPermissionMode)
     }
 
+    if (internal?.spawnedBy) {
+      const caller = this.sessions.get(internal.spawnedBy)
+      const owner = caller && (this.sessionGroupOwner(caller) ?? caller)
+      if (owner && !this.deletingGroupMembers.has(owner.id) && owner.projectId === managed.projectId) {
+        managed.sessionGroupId = owner.id
+        this.setMetadataWriteGuard(managed)
+        this.persistSession(managed)
+      }
+    }
     this.sessions.set(storedSession.id, managed)
 
     // Initialize session metadata in AutomationSystem for diffing
@@ -3614,7 +3626,7 @@ export class SessionManager implements ISessionManager {
       this.notifySessionCreated(workspaceId, storedSession.id)
     }
 
-    return managedToSession(managed, isBranch ? { messages: managed.messages } : undefined)
+    return this.sessionGroupView(managed, isBranch ? { messages: managed.messages } : undefined)
   }
 
   /**
@@ -4818,7 +4830,7 @@ export class SessionManager implements ISessionManager {
           parentSessionId: managed.id,
           // Nobody watches a session an automation, task or CLI run spawns either.
           unattended: !isAttendedSession(managed) || undefined,
-        })
+        }, { spawnedBy: managed.id })
 
         // Build FileAttachment[] from paths (if any)
         let fileAttachments: FileAttachment[] | undefined
@@ -4980,7 +4992,10 @@ export class SessionManager implements ISessionManager {
             id: session.id,
             name: session.name ?? session.id,
             labels: session.labels ?? [],
-            status: session.sessionStatus ?? 'todo',
+            status: this.sessionGroupView(session).sessionStatus ?? 'todo',
+            ...(session.workspace.id === managed.workspace.id && { childSessions: this.sessionGroupChildren(session).map(child => ({
+              id: child.id, name: child.name ?? child.id, isProcessing: child.isProcessing,
+            })) }),
             permissionMode: session.permissionMode ?? 'ask',
             createdAt: session.createdAt ?? 0,
             workingDirectory: session.workingDirectory,
@@ -5270,6 +5285,115 @@ export class SessionManager implements ISessionManager {
     }
   }
 
+  private readonly deletingGroupMembers = new Set<string>()
+
+  private sessionGroupOwner(session: ManagedSession): ManagedSession | undefined {
+    if (!session.sessionGroupId) return undefined
+    const owner = this.sessions.get(session.sessionGroupId)
+    return owner?.workspace.id === session.workspace.id && !owner.sessionGroupId && owner.id !== session.id
+      ? owner : undefined
+  }
+
+  private sessionGroupChildren(owner: ManagedSession): ManagedSession[] {
+    if (owner.sessionGroupId) return []
+    return [...this.sessions.values()].filter(session =>
+      session.sessionGroupId === owner.id && session.workspace.id === owner.workspace.id,
+    )
+  }
+
+  private sessionGroupView(session: ManagedSession, overrides?: Partial<Session>): Session {
+    const owner = this.sessionGroupOwner(session)
+    return managedToSession(session, owner ? {
+      sessionStatus: owner.sessionStatus ?? 'todo',
+      isArchived: !!(session.isArchived || owner.isArchived),
+      archivedAt: session.archivedAt ?? (owner.isArchived ? owner.archivedAt : undefined),
+      ...overrides,
+    } : overrides)
+  }
+
+  private broadcastSessionGroupMetadata(session: ManagedSession): void {
+    const view = this.sessionGroupView(session)
+    this.sendEvent({
+      type: 'session_metadata_changed', sessionId: session.id,
+      changes: {
+        sessionGroupId: session.sessionGroupId ?? null, sessionStatus: view.sessionStatus ?? 'todo',
+        isArchived: view.isArchived ?? false, archivedAt: view.archivedAt ?? null,
+      },
+    }, session.workspace.id)
+  }
+
+  async setSessionGroup(sessionId: string, groupId: string | null): Promise<void> {
+    const session = this.sessions.get(sessionId)
+    if (!session || session.hidden || session.taskNodeId || session.taskDraft) {
+      throw new Error('This session cannot be moved between groups.')
+    }
+    const oldOwner = this.sessionGroupOwner(session)
+    const owner = groupId === null ? undefined : this.sessions.get(groupId)
+    if (groupId !== null && (!owner || owner.id === session.id || owner.sessionGroupId || owner.hidden ||
+        owner.taskNodeId || owner.taskDraft || owner.workspace.id !== session.workspace.id ||
+        owner.projectId !== session.projectId)) {
+      throw new Error('Choose a main session in the same project.')
+    }
+    const members = [session, ...this.sessionGroupChildren(session)]
+    if ([...members.map(member => member.id), oldOwner?.id, owner?.id]
+      .some(id => id !== undefined && this.deletingGroupMembers.has(id))) {
+      throw new Error('This session group is being deleted.')
+    }
+    if (oldOwner?.id === owner?.id && session.sessionGroupId === owner?.id) return
+
+    if (!owner && oldOwner) {
+      session.sessionStatus = oldOwner.sessionStatus ?? 'todo'
+      if (oldOwner.isArchived && !session.isArchived) {
+        session.isArchived = true
+        session.archivedAt = oldOwner.archivedAt
+      }
+    }
+    for (const member of members) member.sessionGroupId = owner?.id
+    for (const member of members) {
+      this.setMetadataWriteGuard(member)
+      this.persistSession(member)
+      this.broadcastSessionGroupMetadata(member)
+    }
+    await Promise.all(members.map(member => this.flushSession(member.id)))
+    this.emitUnreadSummaryChanged()
+  }
+
+  async applyConfirmedSessionAction(sessionId: string, action: 'archive' | 'delete', rootIds: string[], expectedIds: string[]): Promise<string[]> {
+    if ((action !== 'archive' && action !== 'delete') || !Array.isArray(rootIds) || !Array.isArray(expectedIds) || !rootIds.includes(sessionId)) {
+      throw new Error('Invalid deletion request.')
+    }
+    const workspaceId = this.sessions.get(sessionId)?.workspace.id
+    const roots = rootIds.map(id => this.sessions.get(id))
+    if (!workspaceId || roots.some(root => !root || root.workspace.id !== workspaceId)) {
+      throw new Error('The selection changed. Open the confirmation again.')
+    }
+    const selected = roots.filter((session): session is ManagedSession => session !== undefined)
+    const members = new Set([
+      ...selected.flatMap(root => this.sessionGroupChildren(root).map(child => child.id)),
+      ...rootIds,
+    ])
+    if (members.size !== expectedIds.length || expectedIds.some(id => !members.has(id)) ||
+        new Set(expectedIds).size !== members.size || [...members].some(id => this.deletingGroupMembers.has(id))) {
+      throw new Error('The session group changed. Open the confirmation again.')
+    }
+    if (action === 'archive') {
+      await Promise.all(selected.filter(root => !root.isArchived && (!root.sessionGroupId || !rootIds.includes(root.sessionGroupId)))
+        .map(root => this.archiveSession(root.id)))
+      return []
+    }
+    for (const id of members) this.deletingGroupMembers.add(id)
+    try {
+      // Delete the children first. If an operation fails, the remaining members still have an owner.
+      const ordered = [...members].sort((a, b) =>
+        Number(!this.sessions.get(a)?.sessionGroupId) - Number(!this.sessions.get(b)?.sessionGroupId),
+      )
+      for (const id of ordered) await this.deleteSession(id)
+      return ordered
+    } finally {
+      for (const id of members) this.deletingGroupMembers.delete(id)
+    }
+  }
+
   async archiveSession(sessionId: string): Promise<void> {
     const managed = this.sessions.get(sessionId)
     if (!managed) {
@@ -5282,7 +5406,9 @@ export class SessionManager implements ISessionManager {
       this.persistSession(managed)
       await this.flushSession(managed.id)
       // Notify all windows for this workspace
-      this.sendEvent({ type: 'session_archived', sessionId }, managed.workspace.id)
+      if (managed.sessionGroupId) this.broadcastSessionGroupMetadata(managed)
+      else this.sendEvent({ type: 'session_archived', sessionId }, managed.workspace.id)
+      for (const child of this.sessionGroupChildren(managed)) this.broadcastSessionGroupMetadata(child)
       this.emitUnreadSummaryChanged()
     }
   }
@@ -5299,7 +5425,9 @@ export class SessionManager implements ISessionManager {
       this.persistSession(managed)
       await this.flushSession(managed.id)
       // Notify all windows for this workspace
-      this.sendEvent({ type: 'session_unarchived', sessionId }, managed.workspace.id)
+      if (managed.sessionGroupId) this.broadcastSessionGroupMetadata(managed)
+      else this.sendEvent({ type: 'session_unarchived', sessionId }, managed.workspace.id)
+      for (const child of this.sessionGroupChildren(managed)) this.broadcastSessionGroupMetadata(child)
       this.emitUnreadSummaryChanged()
     }
   }
@@ -5307,13 +5435,15 @@ export class SessionManager implements ISessionManager {
   async setSessionStatus(sessionId: string, sessionStatus: SessionStatus): Promise<void> {
     const managed = this.sessions.get(sessionId)
     if (managed) {
+      if (this.sessionGroupOwner(managed)) throw new Error('Change the task status on the main session.')
       managed.sessionStatus = sessionStatus
       this.setMetadataWriteGuard(managed)
       // Persist in-memory state directly to avoid race with pending queue writes
       this.persistSession(managed)
       await this.flushSession(managed.id)
       // Notify all windows for this workspace
-      this.sendEvent({ type: 'session_status_changed', sessionId, sessionStatus }, managed.workspace.id)
+      this.sendEvent({ type: 'session_status_changed', sessionId, sessionStatus: managed.sessionStatus ?? 'todo' }, managed.workspace.id)
+      for (const child of this.sessionGroupChildren(managed)) this.broadcastSessionGroupMetadata(child)
       // Workaround: Bun's fs.watch({ recursive: true }) on Linux doesn't track
       // directories created after the watcher started.
       // https://github.com/oven-sh/bun/issues/15939
@@ -6997,6 +7127,10 @@ export class SessionManager implements ISessionManager {
       // as `turnContext`: the model sees it after the message, in <system-reminder> tags, but it
       // is not part of the stored message nor of the resend after a source activation.
       const turnContext: string[] = []
+      const childCount = this.sessionGroupChildren(managed).length
+      if (childCount) {
+        turnContext.push(`<system-reminder>This session has ${childCount} grouped child session(s). Use get_session_info only if you need their details.</system-reminder>`)
+      }
       // A /compact turn takes no turn context, so the notice waits for the next real turn.
       if (managed.wasInterrupted && !isCompactCommand) {
         turnContext.push('<system-reminder>The previous assistant response was interrupted by the user and may be incomplete. Do not repeat or continue the interrupted response unless asked. Focus on the new message above.</system-reminder>')
@@ -8291,6 +8425,14 @@ export class SessionManager implements ISessionManager {
   async setSessionProjectId(sessionId: string, projectId: string | null): Promise<void> {
     const managed = this.sessions.get(sessionId)
     if (managed) {
+      if (this.sessionGroupOwner(managed)) throw new Error('Move the main session to change projects.')
+      const children = this.sessionGroupChildren(managed)
+      for (const child of children) {
+        child.projectId = projectId ?? undefined
+        this.setMetadataWriteGuard(child)
+        this.persistSession(child)
+        this.sendEvent({ type: 'project_id_changed', sessionId: child.id, projectId }, child.workspace.id)
+      }
       managed.projectId = projectId ?? undefined
       this.setMetadataWriteGuard(managed)
 
@@ -8301,9 +8443,9 @@ export class SessionManager implements ISessionManager {
       }, managed.workspace.id)
 
       this.persistSession(managed)
-      await this.flushSession(managed.id)
+      await Promise.all([managed, ...children].map(session => this.flushSession(session.id)))
       const watcher = this.configWatchers.get(managed.workspace.rootPath)
-      watcher?.notifyFileChange(`sessions/${sessionId}/session.jsonl`)
+      for (const member of [managed, ...children]) watcher?.notifyFileChange(`sessions/${member.id}/session.jsonl`)
     }
   }
 

@@ -91,7 +91,7 @@ export interface AppShellContextType {
   /** Track which session user is viewing (for unread state machine) */
   onSetActiveViewingSession: (sessionId: string) => void
   onSessionStatusChange: (sessionId: string, state: SessionStatus) => void
-  onDeleteSession: (sessionId: string, skipConfirmation?: boolean) => Promise<boolean>
+  onDeleteSession: (sessionId: string, additionalIds?: string[]) => Promise<boolean>
 
   // Permission handling
   onRespondToPermission?: (

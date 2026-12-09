@@ -662,7 +662,7 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
       onArchive={handleArchive}
       onUnarchive={handleUnarchive}
       onMarkUnread={handleMarkUnread}
-      onSessionStatusChange={handleSessionStatusChange}
+      onSessionStatusChange={sessionMeta?.sessionGroupId ? undefined : handleSessionStatusChange}
       onOpenInNewWindow={handleOpenInNewWindow}
       onDelete={handleDelete}
     />
@@ -697,7 +697,7 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
       onArchive={handleArchive}
       onUnarchive={handleUnarchive}
       onMarkUnread={handleMarkUnread}
-      onSessionStatusChange={handleSessionStatusChange}
+      onSessionStatusChange={sessionMeta?.sessionGroupId ? undefined : handleSessionStatusChange}
       onOpenInNewWindow={handleOpenInNewWindow}
       onDelete={handleDelete}
     />
@@ -769,7 +769,7 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
                 sources={enabledSources}
                 skills={skills}
                 sessionStatuses={sessionStatuses}
-                onSessionStatusChange={handleSessionStatusChange}
+                onSessionStatusChange={sessionMeta?.sessionGroupId ? undefined : handleSessionStatusChange}
                 workspaceId={activeWorkspaceId || undefined}
                 onSourcesChange={(slugs) => onSessionSourcesChange?.(sessionId, slugs)}
                 workingDirectory={sessionMeta.workingDirectory}
@@ -850,7 +850,7 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
             labels={labels}
             onLabelsChange={(newLabels) => onSessionLabelsChange?.(sessionId, newLabels)}
             sessionStatuses={sessionStatuses}
-            onSessionStatusChange={handleSessionStatusChange}
+            onSessionStatusChange={sessionMeta?.sessionGroupId ? undefined : handleSessionStatusChange}
             workspaceId={activeWorkspaceId || undefined}
             onSourcesChange={(slugs) => onSessionSourcesChange?.(sessionId, slugs)}
             workingDirectory={workingDirectory}

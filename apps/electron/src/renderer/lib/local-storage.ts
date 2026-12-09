@@ -21,6 +21,7 @@ export const KEYS = {
   expandedFolders: 'expanded-folders',
   collapsedSidebarItems: 'collapsed-sidebar-items',
   chatGroupingMode: 'chat-grouping-mode', // How to group chats: 'date' | 'status'
+  expandedSessionFamilies: 'expanded-session-families',
   collapsedSessionGroups: 'collapsed-session-groups', // Collapsed group keys in session list
 
   // Focus mode

@@ -72,7 +72,7 @@ export interface SessionMenuProps {
   onArchive: () => void
   onUnarchive: () => void
   onMarkUnread: () => void
-  onSessionStatusChange: (state: SessionStatusId) => void
+  onSessionStatusChange?: (state: SessionStatusId) => void
   onOpenInNewWindow: () => void
   onSendToWorkspace?: () => void
   onDelete: () => void
@@ -156,8 +156,8 @@ export function SessionMenu({
 
       <Separator />
 
-      {/* Status submenu - includes all statuses plus Flag/Unflag at the bottom */}
-      <Sub>
+      {/* Group members get their task status from the main session. */}
+      {!item.sessionGroupId && onSessionStatusChange && <Sub>
         <SubTrigger className="pr-2">
           <span style={{ color: getStateColor(currentSessionStatus, sessionStatuses) ?? 'var(--foreground)' }}>
             {(() => {
@@ -177,7 +177,7 @@ export function SessionMenu({
             menu={{ MenuItem }}
           />
         </SubContent>
-      </Sub>
+      </Sub>}
 
       {/* Labels submenu - hierarchical label tree with nested sub-menus and toggle checkmarks */}
       {labels.length > 0 && (

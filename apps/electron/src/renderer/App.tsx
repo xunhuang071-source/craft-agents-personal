@@ -11,6 +11,7 @@ import { generateMessageId } from '../shared/types'
 import { useEventProcessor } from './event-processor'
 import type { AgentEvent, Effect } from './event-processor'
 import { AppShell } from '@/components/app-shell/AppShell'
+import { SessionDeleteCard, type SessionDeleteRequest, type SessionDeleteChoice } from '@/components/app-shell/SessionDeleteCard'
 import type { AppShellContextType } from '@/context/AppShellContext'
 import { OnboardingWizard, ReauthScreen } from '@/components/onboarding'
 import { WorkspacePicker } from '@/components/workspace'
@@ -1179,34 +1180,52 @@ export default function App() {
 
   // Deep link navigation is initialized later after handleInputChange is defined
 
-  const handleDeleteSession = useCallback(async (sessionId: string, skipConfirmation = false): Promise<boolean> => {
-    // Show confirmation dialog before deleting (unless skipped or session is empty)
-    if (!skipConfirmation) {
-      // Check if session has any messages using session metadata from Jotai store
-      // We use store.get() instead of closing over sessions to prevent memory leaks
-      // (closures would retain the full sessions array with all messages)
-      const metaMap = store.get(sessionMetaMapAtom)
-      const meta = metaMap.get(sessionId)
-      // Session is empty if it has no lastFinalMessageId (no assistant responses) and no name (set on first user message)
-      const isEmpty = !meta || (!meta.lastFinalMessageId && !meta.name)
-
-      if (!isEmpty) {
-        const confirmed = await window.electronAPI.showDeleteSessionConfirmation(meta?.name || 'Untitled')
-        if (!confirmed) return false
+  const [deleteRequest, setDeleteRequest] = useState<SessionDeleteRequest | null>(null)
+  const deleteInProgress = useRef(false)
+  const handleDeleteSession = useCallback(async (sessionId: string, additionalIds: string[] = []): Promise<boolean> => {
+    if (deleteInProgress.current) return false
+    const metaMap = store.get(sessionMetaMapAtom)
+    const root = metaMap.get(sessionId)
+    if (!root) return false
+    const rootIds = [...new Set([sessionId, ...additionalIds])].filter(id => metaMap.get(id)?.workspaceId === root.workspaceId)
+    const explicitlySelected = new Set(rootIds)
+    const affected = [...metaMap.values()].filter(meta => meta.workspaceId === root.workspaceId &&
+      (explicitlySelected.has(meta.id) || (meta.sessionGroupId && explicitlySelected.has(meta.sessionGroupId))))
+    const anchor = document.querySelector(`[data-session-id="${CSS.escape(sessionId)}"]`)?.getBoundingClientRect()
+    deleteInProgress.current = true
+    try {
+      const choice = await new Promise<SessionDeleteChoice>(resolve => {
+        setDeleteRequest({
+          name: getSessionTitle(root), count: affected.length, singleGroup: rootIds.length === 1,
+          anchor, canArchive: affected.some(meta => !meta.isArchived),
+          resolve: (result) => { setDeleteRequest(null); resolve(result) },
+        })
+      })
+      if (choice === 'cancel') return false
+      await window.electronAPI.sessionCommand(sessionId, {
+        type: 'applyConfirmedSessionAction', action: choice, rootIds, expectedIds: affected.map(meta => meta.id),
+      })
+      if (choice === 'archive') {
+        toast.success(t('session.deleteCardArchived'))
+        return false
       }
+      for (const meta of affected) removeSession(meta.id)
+      return true
+    } catch {
+      toast.error(t('session.deleteCardActionError'))
+      return false
+    } finally {
+      deleteInProgress.current = false
     }
-
-    await window.electronAPI.deleteSession(sessionId)
-    // Remove from per-session atom and metadata map (no sessionsAtom)
-    removeSession(sessionId)
-    return true
-  }, [store, removeSession])
+  }, [store, removeSession, t])
 
   // Auto-delete handler for empty sessions (fire-and-forget, no confirmation)
   const handleAutoDeleteEmptySession = useCallback((sessionId: string) => {
+    const meta = store.get(sessionMetaMapAtom)
+    if (meta.get(sessionId)?.sessionGroupId || [...meta.values()].some(item => item.sessionGroupId === sessionId)) return
     window.electronAPI.deleteSession(sessionId)
     removeSession(sessionId)
-  }, [removeSession])
+  }, [removeSession, store])
 
   const handleFlagSession = useCallback((sessionId: string) => {
     updateSessionById(sessionId, { isFlagged: true })
@@ -1262,9 +1281,12 @@ export default function App() {
   }, [updateSessionById])
 
   const handleSessionStatusChange = useCallback((sessionId: string, state: SessionStatus) => {
+    if (store.get(sessionMetaMapAtom).get(sessionId)?.sessionGroupId) return
     updateSessionById(sessionId, { sessionStatus: state })
-    window.electronAPI.sessionCommand(sessionId, { type: 'setSessionStatus', state })
-  }, [updateSessionById])
+    void window.electronAPI.sessionCommand(sessionId, { type: 'setSessionStatus', state }).catch(() => {
+      toast.error(t('session.groupMoveError'))
+    })
+  }, [store, t, updateSessionById])
 
   const handleRenameSession = useCallback((sessionId: string, name: string) => {
     updateSessionById(sessionId, { name })
@@ -2072,6 +2094,7 @@ export default function App() {
           onInputChange={handleInputChange}
           getDraft={getDraft}
           onAutoDeleteEmptySession={handleAutoDeleteEmptySession}
+          onDeleteSession={handleDeleteSession}
           isReady={appState === 'ready'}
           isSessionsReady={sessionsLoaded}
           remoteWorkspaceId={windowRemoteWorkspaceId}
@@ -2113,6 +2136,7 @@ export default function App() {
                 />
               )}
             </div>
+            {deleteRequest && <SessionDeleteCard request={deleteRequest} />}
             <ResetConfirmationDialog
               open={showResetDialog}
               onConfirm={executeReset}

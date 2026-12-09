@@ -308,6 +308,10 @@ export function registerSessionsHandlers(server: RpcServer, deps: HandlerDeps): 
         return sessionManager.flagSession(sessionId)
       case 'unflag':
         return sessionManager.unflagSession(sessionId)
+      case 'setSessionGroup':
+        return sessionManager.setSessionGroup(sessionId, command.groupId)
+      case 'applyConfirmedSessionAction':
+        return sessionManager.applyConfirmedSessionAction(sessionId, command.action, command.rootIds, command.expectedIds)
       case 'archive':
         return sessionManager.archiveSession(sessionId)
       case 'unarchive':

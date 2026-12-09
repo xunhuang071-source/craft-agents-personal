@@ -102,7 +102,7 @@ export interface CompactSessionMenuProps {
   onArchive: () => void
   onUnarchive: () => void
   onMarkUnread: () => void
-  onSessionStatusChange: (state: SessionStatusId) => void
+  onSessionStatusChange?: (state: SessionStatusId) => void
   onOpenInNewWindow: () => void
   onSendToWorkspace?: () => void
   onDelete: () => void
@@ -303,7 +303,7 @@ export function CompactSessionMenu({
               onOpenShareSub={() => setView('share')}
               onSendToWorkspace={closeAfter(onSendToWorkspace)}
               onOpenMessagingSub={() => setView('messaging')}
-              onOpenStatusSub={() => setView('status')}
+              onOpenStatusSub={!item.sessionGroupId && onSessionStatusChange ? () => setView('status') : undefined}
               onOpenLabelsSub={() => setView('labels')}
               onFlag={closeAfter(onFlag)}
               onUnflag={closeAfter(onUnflag)}
@@ -320,7 +320,7 @@ export function CompactSessionMenu({
             />
           )}
 
-          {view === 'status' && (
+          {view === 'status' && !item.sessionGroupId && onSessionStatusChange && (
             <StatusPane
               sessionStatuses={sessionStatuses}
               activeStateId={currentSessionStatus}
@@ -376,7 +376,7 @@ interface RootPaneProps {
   onOpenShareSub: () => void
   onSendToWorkspace?: () => void
   onOpenMessagingSub: () => void
-  onOpenStatusSub: () => void
+  onOpenStatusSub?: () => void
   onOpenLabelsSub: () => void
   onFlag?: () => void
   onUnflag?: () => void
@@ -459,12 +459,12 @@ function RootPane({
 
       <Separator />
 
-      <Row
+      {onOpenStatusSub && <Row
         icon={<span style={statusColor ? { color: statusColor } : undefined}>{statusIconNode}</span>}
         label={t('sessionMenu.status')}
         chevron
         onTap={onOpenStatusSub}
-      />
+      />}
 
       {hasLabels && (
         <Row

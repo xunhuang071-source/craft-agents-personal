@@ -6,6 +6,7 @@ import { parseLabelEntry, matchesLabelFilter } from "@craft-agent/shared/labels"
 import type { LabelConfig } from "@craft-agent/shared/labels"
 import { fuzzyScore } from "@craft-agent/shared/search"
 import { getSessionTitle, getSessionStatus } from "@/utils/session"
+import { groupSessionList } from "@/utils/session-groups"
 import type { SessionMeta } from "@/atoms/sessions"
 import type { ViewConfig } from "@craft-agent/shared/views"
 import type { SessionFilter } from "@/contexts/NavigationContext"
@@ -57,6 +58,7 @@ export interface UseSessionSearchOptions {
   collapsedGroups?: Set<string>
   /** Grouping mode — needed to compute group keys for collapse-aware pagination */
   groupingMode?: 'date' | 'status' | 'unread' | 'project'
+  revealStandaloneId?: string
   /** Ref to the ScrollArea viewport element — used for scroll-based pagination */
   scrollViewportRef?: React.RefObject<HTMLDivElement>
 }
@@ -78,6 +80,7 @@ export interface UseSessionSearchResult {
 
   // Render-ready outputs
   flatItems: SessionMeta[]
+  sessionGroups: ReturnType<typeof groupSessionList>
   dateGroups: DateGroup[]
   sessionIndexMap: Map<string, number>
 
@@ -122,7 +125,7 @@ function groupSessionsByDate(sessions: SessionMeta[]): DateGroup[] {
     }))
 }
 
-function getCollapseGroupKey(item: SessionMeta, groupingMode?: 'date' | 'status' | 'unread' | 'project'): string {
+export function getCollapseGroupKey(item: SessionMeta, groupingMode?: 'date' | 'status' | 'unread' | 'project'): string {
   if (groupingMode === 'status') return `status-${getSessionStatus(item)}`
   if (groupingMode === 'unread') return item.hasUnread ? 'unread-yes' : 'unread-no'
   if (groupingMode === 'project') return `project-${(item as { projectId?: string }).projectId ?? '__none__'}`
@@ -297,6 +300,7 @@ export function useSessionSearch({
   labelConfigs,
   collapsedGroups,
   groupingMode,
+  revealStandaloneId,
   scrollViewportRef,
 }: UseSessionSearchOptions): UseSessionSearchResult {
 
@@ -481,9 +485,19 @@ export function useSessionSearch({
   // Collapse-aware pagination: collapsed items are excluded entirely from
   // paginatedItems (and therefore flatItems / keyboard nav). Their counts are
   // returned as collapsedGroupsMeta so the renderer can show header-only groups.
+  const sessionGroups = useMemo(() => groupSessionList(isSearchMode ? [] : searchFilteredItems), [isSearchMode, searchFilteredItems])
+  const paginationItems = isSearchMode ? searchFilteredItems : sessionGroups.roots
+  const revealIndex = useMemo(() => revealStandaloneId && !isSearchMode
+    ? paginationItems.findIndex(item => item.id === revealStandaloneId && !item.sessionGroupId)
+    : -1, [paginationItems, revealStandaloneId, isSearchMode])
+  const effectiveLimit = Math.max(displayLimit, revealIndex + 1)
   const { paginatedItems, hasMore, collapsedGroupsMeta } = useMemo(() => {
-    return computeCollapsedPagination(searchFilteredItems, displayLimit, collapsedGroups, groupingMode)
-  }, [searchFilteredItems, displayLimit, collapsedGroups, groupingMode])
+    return computeCollapsedPagination(paginationItems, effectiveLimit, collapsedGroups, groupingMode)
+  }, [paginationItems, effectiveLimit, collapsedGroups, groupingMode])
+
+  useEffect(() => {
+    if (effectiveLimit > displayLimit) setDisplayLimit(effectiveLimit)
+  }, [effectiveLimit, displayLimit])
 
   const loadMore = useCallback(() => {
     setDisplayLimit(prev => Math.min(prev + BATCH_SIZE, searchFilteredItems.length))
@@ -535,6 +549,7 @@ export function useSessionSearch({
     otherResultItems,
     exceededSearchLimit,
     flatItems,
+    sessionGroups,
     dateGroups,
     sessionIndexMap,
     hasMore,

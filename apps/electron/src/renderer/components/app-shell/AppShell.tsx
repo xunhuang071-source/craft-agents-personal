@@ -1735,15 +1735,14 @@ function AppShellContent({
     }
   }, [session.selected, ensureMessagesLoaded])
 
-  // Wrap delete handler to clear selection when deleting the currently selected session
-  // This prevents stale state during re-renders that could cause crashes
-  const handleDeleteSession = useCallback(async (sessionId: string, skipConfirmation?: boolean): Promise<boolean> => {
-    // Clear selection first if this is the selected session
-    if (session.selected === sessionId) {
+  // Keep the row selected while the confirmation is open. Only a successful delete clears it.
+  const handleDeleteSession = useCallback(async (sessionId: string, additionalIds?: string[]): Promise<boolean> => {
+    const deleted = await onDeleteSession(sessionId, additionalIds)
+    if (deleted && session.selected && !store.get(sessionMetaMapAtom).has(session.selected)) {
       setSession({ selected: null })
     }
-    return onDeleteSession(sessionId, skipConfirmation)
-  }, [session.selected, setSession, onDeleteSession])
+    return deleted
+  }, [session.selected, setSession, onDeleteSession, store])
 
   // Extend context value with local overrides (wrapped onDeleteSession, sources, skills, labels, enabledModes, rightSidebarOpenButton, effectiveSessionStatuses)
   const appShellContextValue = React.useMemo<AppShellContextType>(() => ({

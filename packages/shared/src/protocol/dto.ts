@@ -114,6 +114,7 @@ export interface Session {
   projectId?: string
   /** Parent session id — when set, this session is a subtask of the parent (undefined = top-level task) */
   parentSessionId?: string
+  sessionGroupId?: string
   /** Kanban board column id ('todo' | 'in-progress' | 'done'); independent of sessionStatus */
   kanbanColumn?: string
   /** Tasks Conductor: slug of the task spec this session belongs to. */
@@ -436,7 +437,7 @@ export type SessionEvent =
   | { type: 'name_changed'; sessionId: string; name?: string }
   | { type: 'session_model_changed'; sessionId: string; model: string | null }
   | { type: 'session_status_changed'; sessionId: string; sessionStatus: SessionStatus }
-  | { type: 'session_metadata_changed'; sessionId: string; changes: Partial<Pick<Session, 'taskNodeCount' | 'kanbanColumn' | 'taskDraft' | 'taskSlug' | 'projectId'>> }
+  | { type: 'session_metadata_changed'; sessionId: string; changes: Partial<Pick<Session, 'taskNodeCount' | 'kanbanColumn' | 'taskDraft' | 'taskSlug' | 'projectId' | 'sessionStatus' | 'isArchived'>> & { sessionGroupId?: string | null; archivedAt?: number | null } }
   | { type: 'session_deleted'; sessionId: string }
   | { type: 'session_created'; sessionId: string }
   | { type: 'session_shared'; sessionId: string; sharedUrl: string }
@@ -475,6 +476,8 @@ export type SessionCommand =
   | { type: 'flag' }
   | { type: 'unflag' }
   | { type: 'archive' }
+  | { type: 'setSessionGroup'; groupId: string | null }
+  | { type: 'applyConfirmedSessionAction'; action: 'archive' | 'delete'; rootIds: string[]; expectedIds: string[] }
   | { type: 'unarchive' }
   | { type: 'rename'; name: string }
   | { type: 'setSessionStatus'; state: SessionStatus }

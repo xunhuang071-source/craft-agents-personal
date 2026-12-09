@@ -23,6 +23,19 @@ export function SessionStatusIcon({ item }: SessionStatusIconProps) {
     ctx.onSessionStatusChange(item.id, state)
   }
 
+  if (item.sessionGroupId) {
+    const label = ctx.sessionStatuses.find(state => state.id === status)?.label ?? status
+    return (
+      <span
+        className="!h-5 !w-5 flex items-center justify-center [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full [&>span]:text-base"
+        style={getStateIconStyle(status, ctx.sessionStatuses)}
+        title={t('session.inheritedStatus', { status: label })}
+      >
+        {getStateIcon(status, ctx.sessionStatuses)}
+      </span>
+    )
+  }
+
   return (
     <Popover modal={true} open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>

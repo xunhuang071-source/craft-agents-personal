@@ -366,26 +366,29 @@ function StateBadge({
   const DEFAULT_STATUS_IDS = new Set(['backlog', 'todo', 'needs-review', 'done', 'cancelled'])
   const stateLabel = DEFAULT_STATUS_IDS.has(state.id) ? t(`status.${state.id}`, state.label) : state.label
 
+  const badge = (
+    <MetadataBadge
+      label={stateLabel}
+      badgeColor={badgeColor}
+      interactive={!!onSessionStatusChange}
+      isActive={open}
+      showChevron={!!onSessionStatusChange}
+      icon={(
+        <span
+          className="shrink-0 flex items-center w-3.5 h-3.5 [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full [&>span]:text-xs"
+          style={applyColor ? { color: state.resolvedColor } : undefined}
+        >
+          {state.icon}
+        </span>
+      )}
+      className="pl-2.5"
+    />
+  )
+  if (!onSessionStatusChange) return badge
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <MetadataBadge
-          label={stateLabel}
-          badgeColor={badgeColor}
-          interactive
-          isActive={open}
-          showChevron
-          icon={(
-            <span
-              className="shrink-0 flex items-center w-3.5 h-3.5 [&>svg]:w-full [&>svg]:h-full [&>img]:w-full [&>img]:h-full [&>span]:text-xs"
-              style={applyColor ? { color: state.resolvedColor } : undefined}
-            >
-              {state.icon}
-            </span>
-          )}
-          className="pl-2.5"
-        />
-      </PopoverTrigger>
+      <PopoverTrigger asChild>{badge}</PopoverTrigger>
       <PopoverContent
         className="w-auto p-0 border-0 shadow-none bg-transparent"
         side="top"

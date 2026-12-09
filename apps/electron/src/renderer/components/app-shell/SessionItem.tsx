@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next"
 import { formatDistanceToNowStrict } from "date-fns"
 import type { Locale } from "date-fns"
 import { Flag, ShieldAlert } from "lucide-react"
@@ -45,6 +46,9 @@ export interface SessionItemProps {
   onSelect: () => void
   onToggleSelect?: () => void
   onRangeSelect?: () => void
+  selectOnClick?: boolean
+  groupExpanded?: boolean
+  onToggleGroup?: () => void
 }
 
 export function SessionItem({
@@ -56,7 +60,11 @@ export function SessionItem({
   onSelect,
   onToggleSelect,
   onRangeSelect,
+  selectOnClick,
+  groupExpanded,
+  onToggleGroup,
 }: SessionItemProps) {
+  const { t } = useTranslation()
   const ctx = useSessionListContext()
   const { workspaces, isCompactMode } = useAppShellContext()
   const canSendToWorkspace = hasTransferTargets(workspaces)
@@ -129,7 +137,18 @@ export function SessionItem({
       // own blue selection bar so they don't stack. The row's background tint
       // continues to convey "selected".
       suppressSelectionBar={!!projectColor}
-      onMouseDown={handleClick}
+      onMouseDown={(event) => {
+        // Selection can rerender the list. For draggable rows, wait until the
+        // mouse is released before selecting a plain click.
+        if (!selectOnClick || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey) handleClick(event)
+      }}
+      onClick={selectOnClick ? (event) => {
+        const control = event.target instanceof Element
+          ? event.target.closest('button, a, [role="button"], [aria-haspopup]')
+          : null
+        if (control && control !== event.currentTarget) return
+        if (!event.metaKey && !event.ctrlKey && !event.shiftKey) handleClick(event)
+      } : undefined}
       buttonProps={{
         ...itemProps,
         onKeyDown: (e: React.KeyboardEvent) => {
@@ -155,7 +174,7 @@ export function SessionItem({
           hasTransferTargets={canSendToWorkspace}
           onDelete={() => ctx.onDelete(item.id)}
           projects={ctx.projects}
-          onSetProjectId={ctx.onSetProjectId ? (pid) => ctx.onSetProjectId!(item.id, pid) : undefined}
+          onSetProjectId={!item.sessionGroupId && ctx.onSetProjectId ? (pid) => ctx.onSetProjectId!(item.id, pid) : undefined}
         />
       }
       contextMenuContent={ctx.isMultiSelectActive && isInMultiSelect ? <BatchSessionMenu /> : undefined}
@@ -214,8 +233,28 @@ export function SessionItem({
       titleClassName={cn("text-[13px]", item.isAsyncOperationOngoing && "animate-shimmer-text")}
       subtitle={previewText}
       titleSuffix={
-        (projectName || hasMessagingBinding) ? (
+        (onToggleGroup || projectName || hasMessagingBinding) ? (
           <div className="flex items-center gap-1">
+            {onToggleGroup && (
+              <span
+                role="button"
+                tabIndex={0}
+                aria-expanded={!!groupExpanded}
+                aria-label={groupExpanded ? t('session.collapseChildren') : t('session.expandChildren')}
+                title={groupExpanded ? t('session.collapseChildren') : t('session.expandChildren')}
+                className="-mx-1 grid size-6 shrink-0 cursor-pointer place-items-center rounded-md text-foreground/40 hover:bg-foreground/7 hover:text-foreground/70 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                onMouseDown={(event) => event.stopPropagation()}
+                onClick={(event) => { event.stopPropagation(); onToggleGroup() }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter' && event.key !== ' ') return
+                  event.preventDefault(); event.stopPropagation(); onToggleGroup()
+                }}
+              >
+                <svg viewBox="0 0 12 12" className="size-3" fill="currentColor" aria-hidden="true">
+                  <path d={groupExpanded ? 'M2 4.5a.5.5 0 0 1 .5-.5h7a.5.5 0 0 1 .38.82l-3.5 4a.5.5 0 0 1-.76 0l-3.5-4A.5.5 0 0 1 2 4.5Z' : 'M7.5 2a.5.5 0 0 1 .5.5v7a.5.5 0 0 1-.82.38l-4-3.5a.5.5 0 0 1 0-.76l4-3.5A.5.5 0 0 1 7.5 2Z'} />
+                </svg>
+              </span>
+            )}
             {projectName && (
               <span
                 className="text-[11px] text-foreground/40 whitespace-nowrap truncate max-w-[120px] opacity-0 group-hover:opacity-100 transition-opacity duration-150"
