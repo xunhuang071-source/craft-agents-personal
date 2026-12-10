@@ -65,6 +65,8 @@ import { registerBunOAuthFlows } from '@earendil-works/pi-ai/bun-oauth';
 registerBunOAuthFlows();
 
 // Model resolution (extracted for testability + custom-endpoint precedence)
+import type { McpToolResult, ProxyToolDef } from '../../shared/src/mcp/mcp-pool.ts';
+import { createToolDiscovery, resolveToolDiscoveryMode, type ToolDiscoveryMode } from './tool-discovery.ts';
 import { resolvePiModel, isDeniedMiniModelId } from './model-resolution.ts';
 import { pickProviderAppropriateMiniModel } from './pick-mini-model.ts';
 import { queryMiniModel } from './mini-model-query.ts';
@@ -161,7 +163,7 @@ type InboundMessage =
   | InitMessage
   | { type: 'prompt'; id: string; message: string; systemPrompt: string; images?: Array<{ type: 'image'; data: string; mimeType: string }> }
   | { type: 'register_tools'; tools: ProxyToolDef[] }
-  | { type: 'tool_execute_response'; requestId: string; result: { content: string; isError: boolean } }
+  | { type: 'tool_execute_response'; requestId: string; result: McpToolResult }
   | { type: 'pre_tool_use_response'; requestId: string; action: 'allow' | 'block' | 'modify'; input?: Record<string, unknown>; reason?: string }
   | PiLargeResultGateResponse
   | { type: 'abort' }
@@ -177,13 +179,6 @@ type InboundMessage =
   | { type: 'steer'; message: string }
   | { type: 'token_update'; piAuth: { provider: string; credential: PiCredential } }
   | { type: 'shutdown' };
-
-/** Proxy tool definition from main process */
-interface ProxyToolDef {
-  name: string;
-  description: string;
-  inputSchema: Record<string, unknown>;
-}
 
 /** Canonical tool metadata propagated on Pi tool start events */
 interface ToolExecutionMetadata {
@@ -208,7 +203,7 @@ interface OutboundPreToolUseReq {
   toolCallId?: string;
   input: Record<string, unknown>;
 }
-interface OutboundToolExecReq { type: 'tool_execute_request'; requestId: string; toolName: string; toolCallId?: string; args: Record<string, unknown> }
+interface OutboundToolExecReq { type: 'tool_execute_request'; requestId: string; toolName: string; toolCallId?: string; includeStructured?: boolean; args: Record<string, unknown> }
 interface OutboundSessionToolCompleted { type: 'session_tool_completed'; toolName: string; args: Record<string, unknown>; isError: boolean }
 interface OutboundMiniResult { type: 'mini_completion_result'; id: string; text: string | null }
 interface OutboundLlmQueryResult {
@@ -300,7 +295,7 @@ let currentUserMessage = '';
 
 // Pending promises for async handshakes
 const pendingPreToolUse = new Map<string, { resolve: (response: { action: string; input?: Record<string, unknown>; reason?: string }) => void }>();
-const pendingToolExecutions = new Map<string, { resolve: (result: { content: string; isError: boolean }) => void }>();
+const pendingToolExecutions = new Map<string, { resolve: (result: McpToolResult) => void }>();
 
 // Pending session MCP tool calls for completion detection
 const pendingSessionToolCalls = new Map<string, { toolName: string; arguments: Record<string, unknown> }>();
@@ -308,13 +303,20 @@ const pendingSessionToolCalls = new Map<string, { toolName: string; arguments: R
 // Proxy tool definitions from main process
 let proxyToolDefs: ProxyToolDef[] = [];
 let registeredProxyToolDefs: ProxyToolDef[] = [];
+const discoveryMode = resolveToolDiscoveryMode();
+let toolDiscovery: ReturnType<typeof createToolDiscovery> | undefined;
+
+function isEnabledSourceRead(name: string): boolean {
+  return name.startsWith('mcp__') && !name.startsWith('mcp__session__') &&
+    proxyToolDefs.some(tool => tool.name === name && tool.readOnly === true);
+}
 
 // Speculative prefetch for read-only tools (enables parallel execution despite Pi SDK's sequential loop).
 // When the LLM emits multiple call_llm tool calls in a single message, we fire all requests
 // to the main process in parallel on message_end (before executeToolCalls iterates sequentially).
 // Each proxy tool's execute() then hits the cache instead of sending a new request.
 const PREFETCHABLE_TOOLS = new Set(['call_llm']);
-const prefetchCache = new Map<string, Promise<{ content: string; isError: boolean }>>();
+const prefetchCache = new Map<string, Promise<McpToolResult>>();
 
 function isPrefetchableTool(toolName: string): boolean {
   const stripped = toolName.replace(/^(mcp__session__|session__)/, '');
@@ -666,9 +668,14 @@ async function ensureSession(): Promise<AgentSession> {
     createLsToolDefinition(cwd),
   ];
   const sessionProxyDefs = proxyToolDefs;
-  const proxyTools = buildProxyTools();
-  const wrappedAll = wrapToolsWithHooks([...builtinDefs, ...webTools, ...proxyTools]);
+  const proxyTools = buildProxyTools(discoveryMode);
+  toolDiscovery = discoveryMode === 'direct' ? undefined : createToolDiscovery(discoveryMode, isEnabledSourceRead);
+  const localTools = [...builtinDefs, ...webTools];
+  const wrappedAll = wrapToolsWithHooks(toolDiscovery
+    ? localTools.map(tool => ({ ...tool, exposure: 'model-only' }))
+    : [...localTools, ...proxyTools]);
   const toolAllowlist = wrappedAll.map(t => t.name);
+  if (toolDiscovery) toolAllowlist.push(toolDiscovery.toolName, 'mcp__*');
   debugLog(`Session tools: ${builtinDefs.length} builtin + ${webTools.length} web + ${proxyTools.length} proxy = ${wrappedAll.length} total`);
 
   // Build session options.
@@ -774,10 +781,12 @@ async function ensureSession(): Promise<AgentSession> {
     workspaceRootPath: initConfig.workspaceRootPath,
     settingsManager,
     systemPromptOverride,
+    extensions: toolDiscovery ? [toolDiscovery.extension] : undefined,
   });
 
   // Create the session — tools flow through customTools + allowlist (see comment above).
   const { session } = await createAgentSession(sessionOptions);
+  toolDiscovery?.sync(wrapToolsWithHooks(proxyTools));
   piSession = session;
   piSessionPromptOverride = systemPromptOverride;
 
@@ -870,7 +879,9 @@ function wrapSingleTool(tool: ToolDefinition<any, any>): ToolDefinition<any, any
     inputObj = stripCraftMetadata(inputObj);
 
     // Execute original tool with (potentially modified) input
+    signal?.throwIfAborted();
     const result = await originalExecute(toolCallId, inputObj, signal, onUpdate, ctx);
+    if (result.structuredContent !== undefined) return result;
 
     // --- Post-execute: large response summarization ---
 
@@ -937,74 +948,83 @@ function wrapSingleTool(tool: ToolDefinition<any, any>): ToolDefinition<any, any
  * `tool_execution_end.isError` marks the call failed in Craft, as a thrown error
  * would; before, they reached both as successes.
  */
-function proxyToolResult(result: { content: string; isError: boolean }): AgentToolResult<undefined> {
+function proxyToolResult(result: McpToolResult): AgentToolResult<undefined> {
   return {
     content: [{ type: 'text', text: result.content }],
     details: undefined,
+    ...(result.structuredContent ? { structuredContent: result.structuredContent as AgentToolResult<undefined>['structuredContent'] } : {}),
     ...(result.isError ? { isError: true } : {}),
   };
 }
 
-function buildProxyTools(): ToolDefinition<any, any>[] {
+function buildProxyTools(mode: ToolDiscoveryMode): ToolDefinition<any, any>[] {
   debugLog(`Building proxy tools from ${proxyToolDefs.length} definitions: ${proxyToolDefs.map(t => t.name).join(', ')}`);
 
-  return proxyToolDefs.map<ToolDefinition<any, any>>(def => ({
-    name: def.name,
-    label: def.name
-      .replace(/^mcp__.*?__/, '')
-      .replace(/_/g, ' ')
-      .replace(/([a-z])([A-Z])/g, '$1 $2'),
-    description: def.description,
-    // Pi SDK omits tools without promptSnippet from the system prompt's
-    // "Available tools" section, making them invisible to the LLM.
-    // Derive a snippet from the description so proxy tools are listed.
-    promptSnippet: def.description.length > 200
-      ? def.description.slice(0, 197) + '...'
-      : def.description,
-    parameters: def.inputSchema,
-    execute: async (
-      toolCallId: string,
-      params: any,
-    ): Promise<AgentToolResult<any>> => {
-      if (!proxyToolDefs.some(tool => tool.name === def.name)) {
-        return proxyToolResult({ content: 'This tool is no longer enabled in this session.', isError: true });
-      }
-      // Check speculative prefetch cache first (parallel call_llm optimization).
-      // If this tool was prefetched on message_end, the request is already in-flight —
-      // just await the result instead of sending a duplicate request.
-      const prefetched = prefetchCache.get(toolCallId);
-      if (prefetched) {
-        prefetchCache.delete(toolCallId);
-        debugLog(`Prefetch cache hit for ${def.name} (toolCallId: ${toolCallId})`);
-        const result = await prefetched;
+  return proxyToolDefs.map<ToolDefinition<any, any>>(def => {
+    const source = def.name.split('__')[1]!;
+    const deferred = mode !== 'direct' && isEnabledSourceRead(def.name);
+    return {
+      name: def.name,
+      label: def.name
+        .replace(/^mcp__.*?__/, '')
+        .replace(/_/g, ' ')
+        .replace(/([a-z])([A-Z])/g, '$1 $2'),
+      description: def.description,
+      // Pi SDK omits tools without promptSnippet from the system prompt's
+      // "Available tools" section, making them invisible to the LLM.
+      // Derive a snippet from the description so proxy tools are listed.
+      promptSnippet: def.description.length > 200
+        ? def.description.slice(0, 197) + '...'
+        : def.description,
+      parameters: def.inputSchema,
+      ...(mode === 'direct' ? {} : { exposure: deferred ? 'deferred' : 'model-only' }),
+      ...(deferred ? { namespace: { name: source }, outputSchema: def.outputSchema } : {}),
+      execute: async (
+        toolCallId: string,
+        params: any,
+        signal?: AbortSignal,
+      ): Promise<AgentToolResult<any>> => {
+        if (!proxyToolDefs.some(tool => tool.name === def.name)) {
+          return proxyToolResult({ content: 'This tool is no longer enabled in this session.', isError: true });
+        }
+        // Check speculative prefetch cache first (parallel call_llm optimization).
+        // If this tool was prefetched on message_end, the request is already in-flight —
+        // just await the result instead of sending a duplicate request.
+        const prefetched = prefetchCache.get(toolCallId);
+        if (prefetched) {
+          prefetchCache.delete(toolCallId);
+          debugLog(`Prefetch cache hit for ${def.name} (toolCallId: ${toolCallId})`);
+          const result = await prefetched;
+          return proxyToolResult(result);
+        }
+
+        // The outer wrapper validates and obtains Craft's approval before executing this tool.
+        signal?.throwIfAborted();
+        const nested = mode === 'codemode' && toolCallId.includes('/');
+        if (nested && !isEnabledSourceRead(def.name)) {
+          return proxyToolResult({ content: 'This read-only tool is no longer enabled in this session.', isError: true });
+        }
+        const includeStructured = nested && def.outputSchema !== undefined;
+        // Execute via main process
+        const requestId = `proxy-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+
+        send({
+          type: 'tool_execute_request',
+          requestId,
+          toolName: def.name,
+          toolCallId,
+          args: params,
+          ...(includeStructured ? { includeStructured } : {}),
+        });
+
+        const result = await new Promise<McpToolResult>((resolve) => {
+          pendingToolExecutions.set(requestId, { resolve });
+        });
+
         return proxyToolResult(result);
-      }
-
-      const inputObj = params as Record<string, unknown>;
-
-      // Permission checking via main process
-      const approvedInput = await requestPreToolUseApproval(def.name, inputObj, toolCallId);
-
-      if (!proxyToolDefs.some(tool => tool.name === def.name)) return proxyToolResult({ content: 'This tool is no longer enabled in this session.', isError: true });
-
-      // Execute via main process
-      const requestId = `proxy-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-
-      send({
-        type: 'tool_execute_request',
-        requestId,
-        toolName: def.name,
-        toolCallId,
-        args: approvedInput,
-      });
-
-      const result = await new Promise<{ content: string; isError: boolean }>((resolve) => {
-        pendingToolExecutions.set(requestId, { resolve });
-      });
-
-      return proxyToolResult(result);
-    },
-  }));
+      },
+    };
+  });
 }
 
 // ============================================================
@@ -1309,7 +1329,7 @@ function handleSessionEvent(event: AgentSessionEvent): void {
           debugLog(`Prefetching ${prefetchableToolCalls.length} parallel ${prefetchableToolCalls[0].name} calls`);
           for (const tc of prefetchableToolCalls) {
             const requestId = `prefetch-${tc.id}`;
-            const promise = new Promise<{ content: string; isError: boolean }>((resolve) => {
+            const promise = new Promise<McpToolResult>((resolve) => {
               pendingToolExecutions.set(requestId, { resolve });
             });
             send({
@@ -1440,7 +1460,11 @@ async function handlePrompt(msg: Extract<InboundMessage, { type: 'prompt' }>): P
     if (toolsChanged && piSession) {
       await waitForCompaction(piSession, { timeoutMs: PROMPT_COMPACT_WAIT_MS, log: debugLog });
       if (piSession.isStreaming || piSession.isCompacting) throw new Error('Tool refresh is waiting for the current session to become idle; retry after it finishes.');
-      if (activateProxySubset(piSession, registeredProxyToolDefs, proxyToolDefs)) {
+      if (toolDiscovery) {
+        toolDiscovery.sync(wrapToolsWithHooks(buildProxyTools(discoveryMode)));
+        registeredProxyToolDefs = proxyToolDefs;
+        toolsChanged = false;
+      } else if (activateProxySubset(piSession, registeredProxyToolDefs, proxyToolDefs)) {
         toolsChanged = false;
         debugLog('Updated active proxy tools without rebuilding the session');
       } else {

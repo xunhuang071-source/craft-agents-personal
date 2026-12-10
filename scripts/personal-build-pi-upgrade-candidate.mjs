@@ -17,9 +17,9 @@ const app = path.join(out, 'Craft Agents.app')
 if (fs.existsSync(out) || out === '/Applications' || out.startsWith('/Applications/')) {
   throw new Error('Choose a new candidate output directory outside /Applications')
 }
-const baselinePath = path.join(root, 'docs/personal/baselines/wallee-v1.5.4.json')
+const baselinePath = path.join(root, 'docs/personal/baselines/wallee-v1.10.0.json')
 const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'))
-const sdkVersion = '1.7.0'
+const sdkVersion = '1.9.0'
 for (const name of ['pi-ai', 'pi-agent-core', 'pi-coding-agent']) {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/@earendil-works', name, 'package.json'), 'utf8'))
   if (manifest.version !== sdkVersion) throw new Error(`Expected ${name} ${sdkVersion}`)
@@ -65,9 +65,10 @@ try {
   lock.acceptance = { version, installedByUser: false, manualReview: 'pending', publicationAuthorizedByUser: false }
   lock.expectedBuild.mainSha256 = sha(main)
   lock.expectedBuild.standardPiSha256 = sha(path.join(piOutput, 'index.js'))
-  for (const file of ['index.js', 'image-resize-worker.js', 'photon_rs_bg.wasm']) {
+  for (const file of ['index.js', 'image-resize-worker.js', 'photon_rs_bg.wasm', 'codemode-worker.js', 'quickjs.wasm', 'docs/codemode.md']) {
     const relative = `${piPath}/${file}`
     const source = path.join(piOutput, file)
+    fs.mkdirSync(path.dirname(path.join(app, relative)), { recursive: true })
     fs.copyFileSync(source, path.join(app, relative))
     if (file !== 'index.js') lock.frozen.files[relative] = sha(source)
   }

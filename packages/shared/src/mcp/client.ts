@@ -82,6 +82,8 @@ export interface PoolRequestOptions {
 
 /** Per-call options for PoolClient.callTool. */
 export interface PoolCallToolOptions extends PoolRequestOptions {
+  /** Return bounded MCP structuredContent for programmatic consumers. */
+  includeStructured?: boolean;
   /** The agent's stated intent: steers large-result handling; API tools also receive it as `_intent`. */
   intent?: string;
 }

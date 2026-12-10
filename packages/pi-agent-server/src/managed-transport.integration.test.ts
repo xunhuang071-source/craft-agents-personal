@@ -40,7 +40,8 @@ function sse(content: { text?: string; stopReason?: string; tool?: { id: string;
   return new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'Content-Type': 'text/event-stream' } })
 }
 async function startFixture(handler: (request: Request, body: Row) => Response | Promise<Response>, options: {
-  managed?: boolean; bundlePath?: string; root?: string; sessionSlug?: string; initExtras?: Row; beforeApproval?: (message: Row, send: (message: Row) => void) => boolean;
+  managed?: boolean; bundlePath?: string; root?: string; sessionSlug?: string; initExtras?: Row;
+  discovery?: 'search' | 'codemode'; proxyResult?: (message: Row) => Row; beforeApproval?: (message: Row, send: (message: Row) => void) => boolean;
 } = {}) {
   const root = options.root ?? await mkdtemp(join(tmpdir(), 'craft-managed-pi-'))
   const session = join(root, 'workspace', 'sessions', options.sessionSlug ?? 'test-session')
@@ -56,7 +57,7 @@ async function startFixture(handler: (request: Request, body: Row) => Response |
     '--preload', join(import.meta.dir, 'test-fixtures', 'loopback-network.ts'), options.bundlePath ?? bundle!,
   ], {
     cwd: root,
-    env: { ...createOfflineEnvironment(root), CRAFT_PI_TEST_ORIGIN: `http://127.0.0.1:${server.port}` },
+    env: { ...createOfflineEnvironment(root), CRAFT_PI_TEST_ORIGIN: `http://127.0.0.1:${server.port}`, CRAFT_PI_TOOL_DISCOVERY: options.discovery },
     stdio: 'pipe',
   }) as ChildProcessWithoutNullStreams
   const messages: Row[] = []; let stderr = ''; let exited = false
@@ -69,7 +70,7 @@ async function startFixture(handler: (request: Request, body: Row) => Response |
     messages.push(message)
     if (message.type === 'pre_tool_use_request' && options.beforeApproval?.(message, send)) return;
     if (message.type === 'pre_tool_use_request') send({ type: 'pre_tool_use_response', requestId: message.requestId, action: 'allow' })
-    if (message.type === 'tool_execute_request') send({ type: 'tool_execute_response', requestId: message.requestId, result: {
+    if (message.type === 'tool_execute_request') send({ type: 'tool_execute_response', requestId: message.requestId, result: options.proxyResult?.(message) ?? {
       content: message.toolName === 'mcp__session__mermaid_validate' ? 'fixture Pele host validation' : 'fixture MCP result',
       isError: false,
     } })
@@ -121,8 +122,7 @@ integration('real Pi subprocess: streaming file write/read, proxy tool, and imag
   expect(await readFile(join(root, 'proof.txt'), 'utf8')).toBe('managed tool roundtrip')
   expect(JSON.stringify(fixture.requests[3]?.messages)).toContain('managed tool roundtrip')
   expect(JSON.stringify(fixture.requests[5]?.messages)).toContain('fixture MCP result')
-  // A proxied tool has an additional host check; execution events, not hook counts,
-  // prove that the file and MCP side effects are each executed exactly once.
+  // Execution events prove each tool ran exactly once.
   expect(fixture.messages.filter(m => m.type === 'pre_tool_use_request').length).toBeGreaterThanOrEqual(3)
   const executions = fixture.messages.filter(m => m.type === 'event' && m.event?.type === 'tool_execution_end')
   expect(executions).toHaveLength(3)
@@ -228,7 +228,7 @@ for (const managed of [false, true]) {
 
 const legacyBundle = process.env.CRAFT_PI_TEST_LEGACY_BUNDLE
 const historyIntegration = bundle && legacyBundle ? test : test.skip
-historyIntegration('real Pi subprocess: synthetic 1.1 history resumes in 1.4 and can reopen in 1.1', async () => {
+historyIntegration('real Pi subprocess: previous history resumes in the candidate and reopens in the previous version', async () => {
   const legacy = await startFixture(() => sse({ text: 'legacy-history-marker' }), { bundlePath: legacyBundle })
   legacy.send({ type: 'prompt', id: 'old', message: 'legacy-user-marker', systemPrompt: 'Synthetic history.' })
   await until(() => legacy.messages.some(m => m.type === 'event' && m.event?.type === 'agent_end'), 'legacy history')
@@ -250,7 +250,7 @@ historyIntegration('real Pi subprocess: synthetic 1.1 history resumes in 1.4 and
   expect(reopened.messages.filter(m => m.type === 'error')).toHaveLength(0)
 }, 30000)
 
-historyIntegration('real Pi subprocess: synthetic compaction and branch summaries survive 1.1 → 1.4 → 1.1', async () => {
+historyIntegration('real Pi subprocess: compaction and branch summaries survive upgrade and rollback', async () => {
   const old = await startFixture(() => sse({ text: 'history-before-compaction' }), { bundlePath: legacyBundle })
   old.send({ type: 'prompt', id: 'seed', message: 'history-kept-user', systemPrompt: 'Synthetic complex history.' })
   await until(() => old.messages.some(m => m.type === 'event' && m.event?.type === 'agent_end'), 'history seed')
@@ -371,3 +371,81 @@ integration('a stale tool emitted after source removal never enters host approva
   expect(fixture.messages.filter(m => m.type === 'tool_execute_request')).toHaveLength(0);
   expect(JSON.stringify(fixture.requests[1]?.messages)).toContain('no longer enabled');
 }, 20000);
+
+const discoveryRead = {
+  name: 'mcp__fixture__lookup', description: 'Lookup a disposable project record by ID.', readOnly: true,
+  inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+  outputSchema: { type: 'object', properties: { title: { type: 'string' }, notes: { type: 'string' } }, required: ['title', 'notes'] },
+};
+const discoveryWrite = { ...discoveryRead, name: 'mcp__fixture__write', description: 'Write a disposable project record.', readOnly: false };
+
+integration('packaged Codemode discovers and filters structured reads, enforces Craft approvals and drops disabled sources', async () => {
+  const runScript = (code: string, id: string) => sse({ tool: { name: 'codemode', id, input: { code } } });
+  const readScript = `
+    const directory = String(await api("fixture"));
+    const rows = await Promise.allSettled(["one", "two", "denied"].map(id => tools.${discoveryRead.name}({id})));
+    return { found: directory.includes('lookup'), writeListed: directory.includes('write'),
+      titles: rows.map(row => row.status === 'fulfilled' ? row.value.title : String(row.reason)) };
+  `;
+  const scripts = [readScript, `return ["${discoveryRead.name}" in tools, "${discoveryWrite.name}" in tools, "bash" in tools]`, readScript];
+  let requestIndex = 0;
+  const fixture = await startFixture((_request, body) => {
+    const n = requestIndex++;
+    if (n % 2 !== 0) return sse({ text: 'done' });
+    expect(body.tools.map((entry: Row) => entry.name)).toContain('codemode');
+    expect(body.tools.map((entry: Row) => entry.name)).toContain(discoveryWrite.name);
+    expect(body.tools.map((entry: Row) => entry.name)).not.toContain(discoveryRead.name);
+    if (n === 0) expect(JSON.stringify(body.system)).toContain('<codemode>');
+    return runScript(scripts[n / 2]!, `script-${n}`);
+  }, {
+    managed: false, discovery: 'codemode',
+    proxyResult: row => ({ content: 'unfiltered-text', isError: false, structuredContent: { title: `record-${row.args.id}`, notes: 'unneeded-notes' } }),
+    beforeApproval: (row, send) => {
+      if (row.input.id !== 'denied') return false;
+      send({ type: 'pre_tool_use_response', requestId: row.requestId, action: 'block', reason: 'Fixture approval denied' });
+      return true;
+    },
+  });
+  for (const [i, tools] of [[discoveryRead, discoveryWrite], [discoveryWrite], [discoveryRead, discoveryWrite]].entries()) {
+    fixture.send({ type: 'register_tools', tools });
+    fixture.send({ type: 'prompt', id: `codemode-${i}`, message: `tool request ${i}`, systemPrompt: 'Use approved project tools.' });
+    await until(() => fixture.messages.filter(row => row.type === 'event' && row.event?.type === 'agent_end').length > i,
+      `Codemode turn ${i}: ${fixture.stderr()}`);
+  }
+  const calls = fixture.messages.filter(row => row.type === 'tool_execute_request');
+  expect(calls.map(row => row.args.id).sort()).toEqual(['one', 'one', 'two', 'two']);
+  expect(calls.every(row => row.toolName === discoveryRead.name && row.includeStructured === true)).toBe(true);
+  expect(fixture.messages.filter(row => row.type === 'session_id_update')).toHaveLength(1);
+  expect(fixture.messages.filter(row => row.type === 'event' && row.event?.type === 'tool_execution_end' && row.event?.toolName === discoveryRead.name)).toHaveLength(6);
+  const toolResults = fixture.requests.map(row => JSON.stringify(row.messages));
+  expect(toolResults[1]).toContain('record-one');
+  expect(toolResults[1]).toContain('Fixture approval denied');
+  expect(toolResults[1]).not.toContain('unneeded-notes');
+  const scriptResults = fixture.messages.filter(row => row.type === 'event' && row.event?.type === 'tool_execution_end' && row.event?.toolName === 'codemode');
+  expect(scriptResults).toHaveLength(3);
+  expect(scriptResults.every(row => !row.event.isError)).toBe(true);
+  expect(JSON.stringify(scriptResults[1]?.event.result)).toContain('[false,false,false]');
+}, 50000);
+
+integration('packaged tool search loads a read for direct execution', async () => {
+  let requestIndex = 0;
+  const fixture = await startFixture((_request, body) => {
+    const names = body.tools.map((tool: Row) => tool.name);
+    if (requestIndex++ === 0) {
+      expect(names).toContain('tool_search');
+      expect(names).not.toContain(discoveryRead.name);
+      return sse({ tool: { name: 'tool_search', id: 'search-one', input: { query: 'lookup project record' } } });
+    }
+    if (requestIndex === 2) {
+      expect(names).toContain(discoveryRead.name);
+      return sse({ tool: { name: discoveryRead.name, id: 'lookup-one', input: { id: 'one' } } });
+    }
+    return sse({ text: 'done' });
+  }, { managed: false, discovery: 'search' });
+  fixture.send({ type: 'register_tools', tools: [discoveryRead, discoveryWrite] });
+  fixture.send({ type: 'prompt', id: 'native-search', message: 'Lookup a project record', systemPrompt: 'Use approved project tools.' });
+  await until(() => fixture.messages.some(row => row.type === 'event' && row.event?.type === 'agent_end'), `native tool search: ${fixture.stderr()}`);
+  expect(fixture.requests).toHaveLength(3);
+  expect(fixture.messages.filter(row => row.type === 'tool_execute_request').map(row => row.toolName)).toEqual([discoveryRead.name]);
+  expect(fixture.messages.filter(row => row.type === 'error')).toHaveLength(0);
+}, 25000);

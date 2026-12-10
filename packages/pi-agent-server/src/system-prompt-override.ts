@@ -37,12 +37,14 @@ export function createSystemPromptOverride(): SystemPromptOverride {
     pi.on('before_agent_start', (event) => {
       if (current === undefined) return undefined;
       const files = event.systemPromptOptions.contextFiles;
-      if (!files.length) return { systemPrompt: current };
+      const discovery = event.systemPromptOptions.sections.codemode;
+      const prompt = discovery ? `${current}\n\n<codemode>\n${discovery}\n</codemode>` : current;
+      if (!files.length) return { systemPrompt: prompt };
       const context = [
         'Project-specific instructions and guidelines:',
         ...files.map(({ path, content }) => `<project_instructions path="${path}">\n${content}\n</project_instructions>`),
       ].join('\n\n');
-      return { systemPrompt: `${current}\n\n<project_context>\n${context}\n</project_context>` };
+      return { systemPrompt: `${prompt}\n\n<project_context>\n${context}\n</project_context>` };
     });
   };
   return {
@@ -82,6 +84,7 @@ export async function createCraftResourceLoader(options: {
   workspaceRootPath?: string;
   settingsManager: SettingsManager;
   systemPromptOverride: SystemPromptOverride;
+  extensions?: InlineExtension[];
 }): Promise<DefaultResourceLoader> {
   const loader = new DefaultResourceLoader({
     cwd: options.cwd,
@@ -89,7 +92,7 @@ export async function createCraftResourceLoader(options: {
     settingsManager: options.settingsManager,
     noContextFiles: true,
     agentsFilesOverride: () => loadCraftWorkspaceInstructions(options.workspaceRootPath),
-    extensionFactories: [options.systemPromptOverride.extension],
+    extensionFactories: [...(options.extensions ?? []), options.systemPromptOverride.extension],
   });
   await loader.reload();
   return loader;

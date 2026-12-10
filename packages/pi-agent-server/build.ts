@@ -1,12 +1,15 @@
 // Adapted from Craft Agents OSS v0.16.0 for the personal Pi 1.4.0 bundle.
 // Runtime assets ship flat next to index.js: electron-builder strips node_modules from packaged files.
 import type { BunPlugin } from 'bun';
-import { copyFileSync, existsSync, readFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 export const PHOTON_WASM = 'photon_rs_bg.wasm';
 export const RESIZE_WORKER = 'image-resize-worker.js';
-export const BUNDLE_FILES = ['index.js', RESIZE_WORKER, PHOTON_WASM] as const;
+export const CODEMODE_WORKER = 'codemode-worker.js';
+export const QUICKJS_WASM = 'quickjs.wasm';
+export const CODEMODE_DOCS = 'docs/codemode.md';
+export const BUNDLE_FILES = ['index.js', RESIZE_WORKER, PHOTON_WASM, CODEMODE_WORKER, QUICKJS_WASM, CODEMODE_DOCS] as const;
 
 export interface SourceRewrite {
   name: string;
@@ -29,6 +32,24 @@ export const SOURCE_REWRITES: readonly SourceRewrite[] = [
     filter: /[\\/]@earendil-works[\\/]pi-coding-agent[\\/]dist[\\/]utils[\\/]image-resize\.js$/,
     from: 'resizeImageInWorker("./src/utils/image-resize-worker.ts"',
     to: `resizeImageInWorker(new URL("./${RESIZE_WORKER}", import.meta.url).href`,
+  },
+  {
+    name: 'QuickJS wasm resolved next to the bundle',
+    filter: /[\\/]@earendil-works[\\/]pi-coding-agent[\\/]dist[\\/]config\.js$/,
+    from: 'createRequire(import.meta.url).resolve("quickjs-wasi/quickjs.wasm")',
+    to: `join(import.meta.dirname, '${QUICKJS_WASM}')`,
+  },
+  {
+    name: 'codemode worker pinned to the bundle',
+    filter: /[\\/]@earendil-works[\\/]pi-coding-agent[\\/]dist[\\/]config\.js$/,
+    from: 'const specifier = resolveCodemodeWorkerSpecifier(runtime, import.meta.url);',
+    to: `const specifier = new URL('./${CODEMODE_WORKER}', import.meta.url);`,
+  },
+  {
+    name: 'codemode documentation resolved next to the bundle',
+    filter: /[\\/]@earendil-works[\\/]pi-coding-agent[\\/]dist[\\/]config\.js$/,
+    from: 'return resolve(join(getPackageDir(), "docs"));',
+    to: `return join(import.meta.dirname, 'docs');`,
   },
 ];
 
@@ -54,13 +75,15 @@ function sourceRewritePlugin(rewrites: readonly SourceRewrite[], applied: Set<st
   return {
     name: 'pi-agent-server-source-rewrites',
     setup(build) {
-      for (const rewrite of rewrites) {
-        build.onLoad({ filter: rewrite.filter }, ({ path }) => {
-          const contents = applyRewrite(readFileSync(path, 'utf8'), rewrite, path);
+      const filter = new RegExp(rewrites.map(rewrite => `(?:${rewrite.filter.source})`).join('|'));
+      build.onLoad({ filter }, ({ path }) => {
+        let contents = readFileSync(path, 'utf8');
+        for (const rewrite of rewrites.filter(entry => entry.filter.test(path))) {
+          contents = applyRewrite(contents, rewrite, path);
           applied.add(rewrite.name);
-          return { contents, loader: 'js' };
-        });
-      }
+        }
+        return { contents, loader: 'js' };
+      });
     },
   };
 }
@@ -122,7 +145,12 @@ export async function buildPiAgentServer(packageDir: string = import.meta.dir, d
     );
   }
 
+  const sdkDist = dirname(sdkEntry);
   copyFileSync(join(photonDir, PHOTON_WASM), join(distDir, PHOTON_WASM));
+  copyFileSync(join(sdkDist, 'bundle', 'chunks', CODEMODE_WORKER), join(distDir, CODEMODE_WORKER));
+  copyFileSync(Bun.resolveSync(`quickjs-wasi/${QUICKJS_WASM}`, sdkDist), join(distDir, QUICKJS_WASM));
+  mkdirSync(join(distDir, 'docs'), { recursive: true });
+  copyFileSync(join(sdkDist, '..', CODEMODE_DOCS), join(distDir, CODEMODE_DOCS));
   verifyBundle(distDir, repoRoot);
   return distDir;
 }

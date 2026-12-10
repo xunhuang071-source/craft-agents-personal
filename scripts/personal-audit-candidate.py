@@ -55,6 +55,11 @@ def allowed(rel):
         return common or rel == 'Contents/Resources/app/dist/interceptor.cjs'
     if a.scope == 'session-messages':
         return common
+    if a.scope == 'pi-upgrade' and rel in {
+        'Contents/Resources/app/resources/pi-agent-server/' + file
+        for file in ('codemode-worker.js', 'quickjs.wasm', 'docs/codemode.md')
+    }:
+        return True
     if a.scope in {'pi-images', 'pi-upgrade'}:
         return ((a.scope == 'pi-upgrade' and common) or '_CodeSignature/' in rel or rel == executable or rel in {
             'Contents/Resources/app/resources/pi-agent-server/index.js',
@@ -124,7 +129,7 @@ for file in app.rglob('*'):
         for match in re.finditer(pattern, data):
             matched_digest = hashlib.sha256(match.group()).hexdigest()
             reason = review.get((rel, digest, kind, matched_digest))
-            if (a.scope in {'browser-dock', 'browser-performance', 'browser-selection', 'session-groups', 'session-groups-renderer'} and not reason and kind == 'provider-key'
+            if (a.scope in {'pi-upgrade', 'browser-dock', 'browser-performance', 'browser-selection', 'session-groups', 'session-groups-renderer'} and not reason and kind == 'provider-key'
                     and matched_digest == '943b839ecafef60eae285966eb79ba49213426741320e3866181a28b2c7b394d'
                     and rel.startswith('Contents/Resources/app/dist/renderer/assets/') and file.suffix == '.map'
                     and data[max(0, match.start() - 31):match.start()].endswith(b'https://github.com/blog/1375-ta')):

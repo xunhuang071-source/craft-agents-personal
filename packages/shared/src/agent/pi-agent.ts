@@ -994,6 +994,7 @@ export class PiAgent extends BaseAgent {
         this.handleToolExecuteRequest(msg as {
           requestId: string;
           toolName: string;
+          includeStructured?: boolean;
           args: Record<string, unknown>;
         });
         break;
@@ -1469,12 +1470,13 @@ export class PiAgent extends BaseAgent {
    * Routes proxy tool calls (MCP, API, session) to the appropriate handler.
    *
    * The subprocess expects responses in the format:
-   *   { content: string; isError: boolean }
+   *   MCP result with text and optional structured data.
    */
   private async handleToolExecuteRequest(request: {
     requestId: string;
     toolName: string;
     toolCallId?: string;
+    includeStructured?: boolean;
     args: Record<string, unknown>;
   }): Promise<void> {
     // Prerequisite check: block source tools until guide.md is read
@@ -1491,7 +1493,7 @@ export class PiAgent extends BaseAgent {
     try {
       // The approved args no longer carry `_intent`; the pre-tool-use bridge kept it by call id.
       const intent = request.toolCallId ? this.preToolMetadataByCallId.get(request.toolCallId)?.intent : undefined;
-      const result = await this.routeToolCall(request.toolName, request.args, intent);
+      const result = await this.routeToolCall(request.toolName, request.args, intent, request.includeStructured);
       this.send({
         type: 'tool_execute_response',
         requestId: request.requestId,
@@ -1523,7 +1525,8 @@ export class PiAgent extends BaseAgent {
     toolName: string,
     args: Record<string, unknown>,
     intent?: string,
-  ): Promise<{ content: string; isError: boolean }> {
+    includeStructured?: boolean,
+  ): Promise<{ content: string; isError: boolean; structuredContent?: Record<string, unknown> }> {
     // Session-scoped tools — strip mcp__session__ prefix added by the Pi SDK
     // registration (tools are registered as mcp__session__SubmitPlan, etc.)
     const strippedName = toolName.startsWith('mcp__session__')
@@ -1536,7 +1539,7 @@ export class PiAgent extends BaseAgent {
 
     // MCP source tools — route through centralized pool
     if (this.mcpPool?.isProxyTool(toolName)) {
-      return this.mcpPool.callTool(toolName, args, { intent });
+      return this.mcpPool.callTool(toolName, args, { intent, includeStructured });
     }
 
     // Unknown tool

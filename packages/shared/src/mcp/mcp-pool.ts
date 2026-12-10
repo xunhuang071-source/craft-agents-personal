@@ -51,6 +51,8 @@ export interface ProxyToolDef {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  readOnly?: boolean;
 }
 
 /**
@@ -59,6 +61,7 @@ export interface ProxyToolDef {
 export interface McpToolResult {
   content: string;
   isError: boolean;
+  structuredContent?: Record<string, unknown>;
   /** Source slug for error attribution (set on failure) */
   sourceSlug?: string;
 }
@@ -558,7 +561,11 @@ export class McpClientPool {
         // Strip $schema — AJV (Pi agent) fails on unregistered meta-schema URIs.
         // Same pattern as getToolDefsAsJsonSchema() in tool-defs.ts.
         const { $schema, ...cleanSchema } = (tool.inputSchema as Record<string, unknown>) || {};
+        const outputSchema = tool.outputSchema;
+        const readOnly = tool.annotations?.readOnlyHint === true && tool.annotations.destructiveHint !== true;
         defs.push({
+          ...(outputSchema ? { outputSchema } : {}),
+          ...(readOnly ? { readOnly } : {}),
           name,
           description: tool.description || `Tool from ${slug}`,
           inputSchema: Object.keys(cleanSchema).length > 0 ? cleanSchema : { type: 'object', properties: {} },
@@ -601,6 +608,7 @@ export class McpClientPool {
       const result = await client.callTool(originalName, args, options) as {
         content?: Array<{ type: string; text?: unknown; data?: string; mimeType?: string }>;
         isError?: boolean;
+        structuredContent?: Record<string, unknown>;
       };
 
       const contentBlocks = result.content || [];
@@ -623,11 +631,17 @@ export class McpClientPool {
       }
 
       // 2. Combine parts (fallback to JSON.stringify if no content extracted)
-      const text = parts.join('\n') || JSON.stringify(result);
+      const text = parts.join('\n') || JSON.stringify(result.structuredContent ?? result);
+
+      // Structured results are useful to scripts, but must also fit the subprocess transport.
+      const structured = options?.includeStructured && !result.isError ? result.structuredContent : undefined;
+      const structuredContent = structured && typeof structured === 'object' && !Array.isArray(structured) &&
+        Buffer.byteLength(JSON.stringify(structured)) <= 1024 * 1024 ? structured : undefined;
 
       // 3. Centralized binary + large response handling (error results pass through as-is)
       return {
-        content: result.isError ? text : await this.guardText(text, proxyName, args, options?.intent),
+        ...(structuredContent ? { structuredContent } : {}),
+        content: result.isError ? text : await this.guardText(text, proxyName, args, options?.intent, structuredContent === undefined),
         isError: !!result.isError,
       };
     } catch (err) {
@@ -789,14 +803,14 @@ export class McpClientPool {
   }
 
   /** Large results are saved to long_responses/ and replaced by a summary or preview. */
-  private async guardText(text: string, toolName: string, input: Record<string, unknown>, intent?: string): Promise<string> {
+  private async guardText(text: string, toolName: string, input: Record<string, unknown>, intent?: string, summarize = true): Promise<string> {
     if (!this.sessionPath) return text;
     const guarded = await guardLargeResult(text, {
       sessionPath: this.sessionPath,
       toolName,
       input,
       intent,
-      summarize: this.summarizeCallback,
+      summarize: summarize ? this.summarizeCallback : undefined,
     });
     return guarded ?? text;
   }

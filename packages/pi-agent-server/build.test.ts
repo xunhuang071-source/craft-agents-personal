@@ -33,6 +33,9 @@ describe('SOURCE_REWRITES', () => {
       'photon_rs.js',
     ),
     'resize worker pinned to the bundle': join(sdkDir, 'utils', 'image-resize.js'),
+    'QuickJS wasm resolved next to the bundle': join(sdkDir, 'config.js'),
+    'codemode worker pinned to the bundle': join(sdkDir, 'config.js'),
+    'codemode documentation resolved next to the bundle': join(sdkDir, 'config.js'),
   };
 
   for (const entry of SOURCE_REWRITES) {

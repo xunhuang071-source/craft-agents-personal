@@ -347,3 +347,24 @@ describe('CraftMcpClient resources & prompts over stdio', () => {
     15_000,
   );
 });
+
+test('MCP pool preserves declared read-only and schema metadata and forwards bounded structured results on demand', async () => {
+  const pool = new TestPool();
+  const outputSchema = { type: 'object' as const, properties: { title: { type: 'string' } } };
+  const inputSchema = { type: 'object' as const, properties: {} };
+  let record = { title: 'North Grid' };
+  await pool.add('work', fakeClient({
+    tools: [
+      { name: 'lookup', inputSchema, outputSchema, annotations: { readOnlyHint: true } },
+      { name: 'archive', inputSchema, annotations: { readOnlyHint: true, destructiveHint: true } },
+    ],
+    callTool: () => ({ content: [{ type: 'text', text: 'Project record' }], structuredContent: record }),
+  }));
+  const [read, archive] = pool.getProxyToolDefs();
+  expect(read).toMatchObject({ name: 'mcp__work__lookup', readOnly: true, outputSchema });
+  expect(archive?.readOnly).toBeUndefined();
+  expect(await pool.callTool('mcp__work__lookup', {})).toEqual({ content: 'Project record', isError: false });
+  expect(await pool.callTool('mcp__work__lookup', {}, { includeStructured: true })).toEqual({ content: 'Project record', isError: false, structuredContent: record });
+  record = { title: 'x'.repeat(1024 * 1024) };
+  expect((await pool.callTool('mcp__work__lookup', {}, { includeStructured: true })).structuredContent).toBeUndefined();
+});
