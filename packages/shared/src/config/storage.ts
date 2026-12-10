@@ -2822,6 +2822,8 @@ export function updateLlmConnection(slug: string, updates: Partial<Omit<LlmConne
     // Custom endpoint protocol (Anthropic/OpenAI compatible)
     customEndpoint: updates.customEndpoint !== undefined ? updates.customEndpoint : existing.customEndpoint,
     managedProvider: updates.managedProvider !== undefined ? updates.managedProvider : existing.managedProvider,
+    hiddenFromNewSessions: updates.hiddenFromNewSessions ?? existing.hiddenFromNewSessions,
+    localCliVersion: updates.localCliVersion ?? existing.localCliVersion,
     managedCredentialVersion: updates.managedCredentialVersion !== undefined ? updates.managedCredentialVersion : existing.managedCredentialVersion,
     // Mid-stream send behavior (steer vs queue) — read via resolveMidStreamBehavior()
     midStreamBehavior: updates.midStreamBehavior !== undefined ? updates.midStreamBehavior : existing.midStreamBehavior,
@@ -2942,7 +2944,7 @@ export function getDefaultLlmConnection(): string | null {
     return null;
   }
 
-  const available = config.llmConnections.filter(connection => connection.managedProvider !== 'antigravity');
+  const available = config.llmConnections.filter(connection => connection.managedProvider !== 'antigravity' && !connection.hiddenFromNewSessions);
   return available.find(connection => connection.slug === config.defaultLlmConnection)?.slug ?? available[0]?.slug ?? null;
 }
 

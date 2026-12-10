@@ -10,6 +10,7 @@ import type { LlmConnection } from '@craft-agent/shared/config/llm-connections'
 import {
   formatTokenCount,
   groupConnectionsByProvider,
+  getVisiblePickerConnections,
   stripPiPrefixForDisplay,
 } from '../model-picker-helpers'
 
@@ -130,6 +131,20 @@ describe('groupConnectionsByProvider', () => {
     const remote = conn('openrouter', 'pi_compat', { baseUrl: 'https://openrouter.ai/api/v1' })
     const result = groupConnectionsByProvider([remote])
     expect(result).toEqual([['Craft Agents Backend', [remote]]])
+  })
+
+  test('groups Antigravity alongside other local connections', () => {
+    const antigravity = conn('antigravity-local', 'antigravity_acp', { authType: 'none' })
+    const magpie = conn('magpie', 'pi_compat', { baseUrl: 'http://127.0.0.1:3425/v1' })
+    expect(groupConnectionsByProvider([magpie, antigravity])).toEqual([['Local', [magpie, antigravity]]])
+  })
+
+  test('keeps a hidden Antigravity connection only in its own existing conversation', () => {
+    const antigravity = conn('antigravity-local', 'antigravity_acp', { authType: 'none', hiddenFromNewSessions: true })
+    const pi = conn('pi', 'pi')
+    expect(getVisiblePickerConnections([antigravity, pi], true, antigravity.slug)).toEqual([pi])
+    expect(getVisiblePickerConnections([antigravity, pi], false, pi.slug)).toEqual([pi])
+    expect(getVisiblePickerConnections([antigravity, pi], false, antigravity.slug)).toEqual([antigravity, pi])
   })
 
   test('drops empty groups from the output', () => {

@@ -23,6 +23,8 @@ import type {
   BackendHostRuntimeContext,
 } from './types.ts';
 import { PiAgent } from '../pi-agent.ts';
+import { AntigravityAgent } from './antigravity/agent.ts';
+import { inspectAntigravity } from './antigravity/cli-profile.ts';
 import {
   getLlmConnection,
   getDefaultLlmConnection,
@@ -120,6 +122,7 @@ export function detectProvider(authType: string): AgentProvider {
  * ```
  */
 export function createBackend(config: BackendConfig): AgentBackend {
+  if (config.providerType === 'antigravity_acp') return new AntigravityAgent(config);
   if (config.provider !== 'pi' && config.provider !== 'anthropic') {
     throw new Error(`Unknown provider: ${config.provider}`);
   }
@@ -143,6 +146,10 @@ export function createBackendFromResolvedContext(args: {
   providerOptions?: BackendProviderOptions;
 }): AgentBackend {
   const { context, coreConfig, hostRuntime, providerOptions } = args;
+  if (context.connection?.providerType === 'antigravity_acp') {
+    return new AntigravityAgent({ ...coreConfig, provider: 'pi', providerType: 'antigravity_acp',
+      authType: 'none', model: context.resolvedModel, connectionSlug: context.connection.slug });
+  }
   const { driver, resolvedPaths } = resolveDriverRuntime('pi', hostRuntime);
 
   const buildArgs = {
@@ -290,7 +297,7 @@ export function resolveSessionConnection(
   // 2. Workspace default
   if (workspaceDefaultConnection) {
     const connection = getLlmConnection(workspaceDefaultConnection);
-    if (connection) return connection;
+    if (connection && !connection.hiddenFromNewSessions) return connection;
   }
 
   // 3. Global default
@@ -411,6 +418,11 @@ export async function validateStoredBackendConnection(args: {
     const connection = getLlmConnection(args.slug);
     if (!connection) {
       return { success: false, error: 'Connection not found' };
+    }
+
+    if (connection.providerType === 'antigravity_acp') {
+      await inspectAntigravity('0.14.1');
+      return { success: true };
     }
 
     const credentialManager = getCredentialManager();

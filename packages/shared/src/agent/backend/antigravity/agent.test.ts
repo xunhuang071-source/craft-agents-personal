@@ -1,0 +1,75 @@
+import { expect, test } from 'bun:test';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { McpClientPool } from '../../../mcp/mcp-pool.ts';
+import { EventQueue } from '../event-queue.ts';
+import { AntigravityAgent } from './agent.ts';
+
+const sourceTool = 'mcp__fixture__fetch';
+const callTool = 'mcp__call_tool';
+
+async function testSource(run: (context: {
+  agent: AntigravityAgent;
+  guide: string;
+  callSource: () => Promise<{ content: string; isError: boolean }>;
+}) => Promise<void>) {
+  const workspace = await mkdtemp(join(tmpdir(), 'craft-acp-source-guide-'));
+  const guide = join(workspace, 'sources', 'fixture', 'guide.md');
+  const server = { type: 'http', url: 'http://localhost:1' } as const;
+  const pool = {
+    sync: async () => [],
+    disconnectAll: async () => {},
+    getProxyToolDefs: (slugs: string[]) => slugs.includes('fixture')
+      ? [{ name: sourceTool, description: 'Read fixture', inputSchema: { type: 'object' } }]
+      : [],
+    callTool: async () => ({ content: 'Fixture data', isError: false }),
+  } as unknown as McpClientPool;
+  const agent = new AntigravityAgent({
+    provider: 'pi',
+    providerType: 'antigravity_acp',
+    workspace: { id: workspace, name: 'Fixture', slug: 'fixture', rootPath: workspace, createdAt: 0 },
+    mcpPool: pool,
+  });
+  try {
+    await mkdir(join(workspace, 'sources', 'fixture'), { recursive: true });
+    await writeFile(guide, 'Read fixture data using the fetch tool.');
+    await agent.setSourceServers({ fixture: server }, {}, ['fixture']);
+    agent.setPermissionMode('allow-all');
+    agent['queue'] = new EventQueue();
+    await run({ agent, guide, callSource: () => agent['executeCraftTool'](callTool, { name: sourceTool, arguments: {} }) });
+  } finally {
+    agent.destroy();
+    await rm(workspace, { recursive: true, force: true });
+  }
+}
+
+test('agy read_file with Path unlocks the first Craft MCP call and respects a disabled source', async () => {
+  await testSource(async ({ agent, callSource }) => {
+    agent['receiveUpdate']({ sessionUpdate: 'tool_call', toolCallId: 'read', title: 'read_file',
+      kind: 'read', rawInput: { Path: 'sources/fixture/guide.md' } });
+    agent['receiveUpdate']({ sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'completed' });
+    expect(await callSource()).toEqual({ content: 'Fixture data', isError: false });
+    await agent.setSourceServers({}, {}, []);
+    expect((await callSource()).isError).toBe(true);
+  });
+});
+
+test('agy can report a successful read location in a later update', async () => {
+  await testSource(async ({ agent, guide, callSource }) => {
+    agent['receiveUpdate']({ sessionUpdate: 'tool_call', toolCallId: 'read', kind: 'read' });
+    agent['receiveUpdate']({ sessionUpdate: 'tool_call_update', toolCallId: 'read', locations: [{ path: guide }] });
+    agent['receiveUpdate']({ sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'completed' });
+    expect(await callSource()).toEqual({ content: 'Fixture data', isError: false });
+  });
+});
+
+test('a failed read does not satisfy the data source guide requirement', async () => {
+  await testSource(async ({ agent, guide, callSource }) => {
+    agent['receiveUpdate']({ sessionUpdate: 'tool_call', toolCallId: 'read', kind: 'read', rawInput: { Path: guide } });
+    agent['receiveUpdate']({ sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'failed' });
+    const result = await callSource();
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain('You must read the source guide');
+  });
+});

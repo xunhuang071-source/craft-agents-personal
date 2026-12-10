@@ -40,6 +40,7 @@ import { ConnectionIcon } from '@/components/icons/ConnectionIcon'
 import { derivePickerMode } from './picker-mode'
 import {
   groupConnectionsByProvider,
+  getVisiblePickerConnections,
   stripPiPrefixForDisplay,
 } from './model-picker-helpers'
 import { getContextDisplay, getContextDisplayLabels, type ContextStatus } from './context-display'
@@ -73,7 +74,11 @@ export function CompactModelSelector({
   const [expandedConnection, setExpandedConnection] = React.useState<string | null>(null)
 
   const appShellCtx = useOptionalAppShellContext()
-  const llmConnections = appShellCtx?.llmConnections ?? []
+  const allConnections = appShellCtx?.llmConnections
+  const llmConnections = React.useMemo(
+    () => getVisiblePickerConnections(allConnections, isEmptySession, currentConnection),
+    [allConnections, isEmptySession, currentConnection],
+  )
   const workspaceDefaultConnection = appShellCtx?.workspaceDefaultLlmConnection
 
   const toggleVision = useModelVisionToggle()

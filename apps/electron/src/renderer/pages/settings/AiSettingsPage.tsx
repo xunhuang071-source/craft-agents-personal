@@ -55,6 +55,7 @@ import { RtkUpdateDialog, type RtkStatusInfo } from '@/components/RtkUpdateDialo
 import { useWorkspaceIcon } from '@/hooks/useWorkspaceIcon'
 import { OnboardingWizard, type ApiSetupMethod } from '@/components/onboarding'
 import { RenameDialog } from '@/components/ui/rename-dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useAppShellContext } from '@/context/AppShellContext'
 import { getModelShortName, type ModelDefinition } from '@config/models'
 import { getModelsForProviderType, resolveMidStreamBehavior, type CustomEndpointApi, type MidStreamBehavior } from '@config/llm-connections'
@@ -103,6 +104,91 @@ function getModelOptionsForConnection(
     description: m.description,
     descriptionKey: m.descriptionKey,
   }))
+}
+
+function AntigravityConnectionRow({ connection, onChange }: {
+  connection?: LlmConnectionWithStatus
+  onChange: () => void
+}) {
+  const { t } = useTranslation()
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const modelList = getModelOptionsForConnection(connection)
+  const update = async (hiddenFromNewSessions?: boolean) => {
+    setBusy(true)
+    setError(undefined)
+    try {
+      const result = await window.electronAPI.saveLlmConnection({
+        slug: 'antigravity-local', name: 'Antigravity', providerType: 'antigravity_acp', authType: 'none',
+        createdAt: connection?.createdAt ?? Date.now(),
+        hiddenFromNewSessions,
+      })
+      if (!result.success) setError(result.error ?? t('settings.ai.antigravity.operationFailed'))
+      else onChange()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const description = connection
+    ? t('settings.ai.antigravity.localStatus', { version: connection.localCliVersion, count: modelList.length })
+    : t('settings.ai.antigravity.localDescription')
+  return <>
+    <SettingsRow label="Antigravity" description={description}>
+      {connection ? (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="icon" aria-label={t('settings.ai.antigravity.details')}>
+              <MoreHorizontal className="size-4" />
+            </Button>
+          </DropdownMenuTrigger>
+          <StyledDropdownMenuContent align="end">
+            <StyledDropdownMenuItem onClick={() => { setError(undefined); setOpen(true) }}>
+              {t('settings.ai.antigravity.details')}
+            </StyledDropdownMenuItem>
+          </StyledDropdownMenuContent>
+        </DropdownMenu>
+      ) : (
+        <Button size="sm" variant="secondary" onClick={() => { setError(undefined); setOpen(true) }}>
+          {t('settings.ai.antigravity.setUpLocal')}
+        </Button>
+      )}
+    </SettingsRow>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Antigravity</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
+        {connection ? (
+          <SettingsCard>
+            <SettingsToggle
+              label={t('settings.ai.antigravity.hiddenFromNewSessions')}
+              checked={!!connection.hiddenFromNewSessions}
+              disabled={busy}
+              onCheckedChange={hidden => { void update(hidden) }}
+            />
+            <div className="max-h-48 overflow-y-auto px-4 py-2 text-sm">
+              {modelList.map(model => <div className="py-1" key={model.value}>{model.label}</div>)}
+            </div>
+          </SettingsCard>
+        ) : (
+          <p className="text-sm text-muted-foreground">{t('settings.ai.antigravity.terminalLogin')}</p>
+        )}
+        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => window.electronAPI.openUrl('https://antigravity.google/docs/ide/extensions/acp/#authentication')}>
+            {t('settings.ai.antigravity.installAndSignIn')}
+          </Button>
+          <Button disabled={busy} onClick={() => { void update() }}>
+            {busy ? t('settings.ai.antigravity.checking') : connection ? t('settings.ai.antigravity.refresh') : t('settings.ai.antigravity.detectLocal')}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </>
 }
 
 export const meta: DetailsPageMeta = {
@@ -577,7 +663,7 @@ function WorkspaceOverrideCard({ workspace, llmConnections, onSettingsChange }: 
                 onValueChange={handleConnectionChange}
                 options={[
                   { value: 'global', label: t("settings.ai.useDefault"), description: t("settings.ai.inheritFromApp") },
-                  ...llmConnections.map((conn) => ({
+                  ...llmConnections.filter(conn => !conn.hiddenFromNewSessions).map((conn) => ({
                     value: conn.slug,
                     label: conn.name,
                     description: conn.providerType === 'anthropic' ? 'Anthropic' :
@@ -1299,10 +1385,11 @@ export default function AiSettingsPage() {
                     description={t("settings.ai.connectionDesc")}
                     value={defaultConnection?.slug || ''}
                     onValueChange={handleSetDefaultConnection}
-                    options={llmConnections.map((conn) => ({
+                    options={llmConnections.filter(conn => !conn.hiddenFromNewSessions).map((conn) => ({
                       value: conn.slug,
                       label: conn.name,
-                      description: conn.providerType === 'anthropic' ? 'Anthropic API' :
+                      description: conn.providerType === 'antigravity_acp' ? t('settings.ai.antigravity.localDescription') :
+                                   conn.providerType === 'anthropic' ? 'Anthropic API' :
                                    conn.providerType === 'pi' ? 'Craft Agents Backend' :
                                    conn.providerType === 'pi_compat' ? (conn.baseUrl?.toLowerCase().includes('manifest.build') ? 'Manifest' : 'Craft Agents Backend Compatible') :
                                    conn.providerType || 'Unknown',
@@ -1356,7 +1443,7 @@ export default function AiSettingsPage() {
                       {t("settings.ai.noConnections")}
                     </div>
                   ) : (
-                    [...llmConnections]
+                    llmConnections.filter(conn => conn.providerType !== 'antigravity_acp')
                       .sort((a, b) => {
                         if (a.isDefault && !b.isDefault) return -1
                         if (!a.isDefault && b.isDefault) return 1
@@ -1380,6 +1467,10 @@ export default function AiSettingsPage() {
                       />
                     ))
                   )}
+                  <AntigravityConnectionRow
+                    connection={llmConnections.find(conn => conn.providerType === 'antigravity_acp')}
+                    onChange={handleWorkspaceSettingsChange}
+                  />
                 </SettingsCard>
                 <div className="pt-0">
                   <button

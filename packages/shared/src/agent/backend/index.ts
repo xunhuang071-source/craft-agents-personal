@@ -89,3 +89,5 @@ export { PiEventAdapter } from './pi/event-adapter.ts';
 
 // Agent implementations are imported directly by factory.ts
 // Consumers should use createAgent() / createBackend() instead of concrete classes
+
+export { inspectAntigravity } from './antigravity/cli-profile.ts';

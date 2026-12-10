@@ -3,6 +3,7 @@ import { getLlmConnections, getLlmConnection, addLlmConnection, updateLlmConnect
 import { getCredentialManager } from '@craft-agent/shared/credentials'
 import { setSetupDeferred } from '@craft-agent/shared/config/storage'
 import {
+  inspectAntigravity,
   resolveSetupTestConnectionHint,
   testBackendConnection,
   validateStoredBackendConnection,
@@ -463,6 +464,23 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
     return maskApiKey(key)
   })
 
+  const refreshAntigravity = async (existing?: LlmConnection | null) => {
+    const { version, models } = await inspectAntigravity('0.14.1')
+    if (!models.length) throw new Error('Antigravity CLI returned no available models.')
+    const connection: LlmConnection = {
+      slug: 'antigravity-local', name: 'Antigravity', providerType: 'antigravity_acp', authType: 'none',
+      createdAt: existing?.createdAt ?? Date.now(),
+      localCliVersion: version,
+      hiddenFromNewSessions: existing?.hiddenFromNewSessions,
+      midStreamBehavior: 'queue',
+      models: models.map(model => ({ ...model, shortName: model.name, description: '', provider: 'pi',
+        contextWindow: 0, supportsImages: true })),
+      defaultModel: models.find(model => model.id === existing?.defaultModel)?.id ?? models[0]!.id,
+    }
+    const saved = existing ? updateLlmConnection(existing.slug, connection) : addLlmConnection(connection)
+    if (!saved) throw new Error('Could not save the Antigravity connection.')
+  }
+
   // Save (create or update) an LLM connection
   // If connection.slug exists and is found, updates it; otherwise creates new
   server.handle(RPC_CHANNELS.llmConnections.SAVE, async (_ctx, connection: LlmConnection): Promise<{ success: boolean; error?: string }> => {
@@ -471,6 +489,17 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
       const existing = getLlmConnection(connection.slug)
       if (connection.managedProvider) {
         return { success: false, error: 'The built-in Antigravity connection has been retired.' }
+      }
+      if (connection.slug === 'antigravity-local' || connection.providerType === 'antigravity_acp') {
+        if (connection.slug !== 'antigravity-local' || connection.providerType !== 'antigravity_acp' ||
+            (existing && existing.providerType !== 'antigravity_acp')) {
+          return { success: false, error: 'Invalid Antigravity connection.' }
+        }
+        if (!existing || connection.hiddenFromNewSessions === undefined) await refreshAntigravity(existing)
+        else if (!updateLlmConnection(existing.slug, { hiddenFromNewSessions: connection.hiddenFromNewSessions })) {
+          return { success: false, error: 'Could not update the Antigravity connection.' }
+        }
+        return { success: true }
       }
       if (existing) {
         // Update existing connection (can't change slug)
@@ -624,7 +653,8 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
         return { success: false, error: 'Connection not found' }
       }
 
-      await getModelRefreshService().refreshNow(slug)
+      if (connection.providerType === 'antigravity_acp') await refreshAntigravity(connection)
+      else await getModelRefreshService().refreshNow(slug)
       return { success: true }
     } catch (error) {
       const msg = error instanceof Error ? error.message : 'Unknown error'

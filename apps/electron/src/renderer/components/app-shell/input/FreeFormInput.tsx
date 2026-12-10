@@ -94,6 +94,7 @@ import { CompactPermissionModeSelector } from './CompactPermissionModeSelector'
 import { CompactModelSelector } from './CompactModelSelector'
 import {
   groupConnectionsByProvider,
+  getVisiblePickerConnections,
   stripPiPrefixForDisplay,
 } from './model-picker-helpers'
 import { useModelVisionToggle } from './useModelVisionToggle'
@@ -332,7 +333,11 @@ export function FreeFormInput({
   // Read connection default model, connections, and workspace info from context.
   // Uses optional variant so playground (no provider) doesn't crash.
   const appShellCtx = useOptionalAppShellContext()
-  const llmConnections = appShellCtx?.llmConnections ?? []
+  const allConnections = appShellCtx?.llmConnections
+  const llmConnections = React.useMemo(
+    () => getVisiblePickerConnections(allConnections, isEmptySession, currentConnection),
+    [allConnections, isEmptySession, currentConnection],
+  )
   const workspaceDefaultConnection = appShellCtx?.workspaceDefaultLlmConnection
 
   // Derive connectionDefaultModel per-session from the effective connection.

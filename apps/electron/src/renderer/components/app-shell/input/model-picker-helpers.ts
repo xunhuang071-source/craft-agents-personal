@@ -45,11 +45,22 @@ export function groupConnectionsByProvider<T extends LlmConnection>(
     const provider = conn.providerType || 'anthropic'
     if (provider === 'anthropic') {
       groups['Anthropic'].push(conn)
-    } else if (provider === 'pi_compat' && isLocalConnection(conn)) {
+    } else if (provider === 'antigravity_acp' || (provider === 'pi_compat' && isLocalConnection(conn))) {
       groups['Local'].push(conn)
     } else if (provider === 'pi' || provider === 'pi_compat') {
       groups['Craft Agents Backend'].push(conn)
     }
   }
   return Object.entries(groups).filter(([, conns]) => conns.length > 0)
+}
+
+/** Hidden connections remain selectable within their own existing sessions. */
+export function getVisiblePickerConnections<T extends LlmConnection>(
+  connections: readonly T[] | undefined,
+  isEmptySession: boolean,
+  currentConnection?: string | null,
+): T[] {
+  return (connections ?? []).filter(connection =>
+    !connection.hiddenFromNewSessions || (!isEmptySession && connection.slug === currentConnection),
+  )
 }

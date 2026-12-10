@@ -36,10 +36,24 @@ export class McpPoolServer {
   private transport: StreamableHTTPServerTransport | null = null;
   private debugFn: ((msg: string) => void) | undefined;
   private _port = 0;
+  readonly accessToken?: string;
+  private readonly authorizeTool?: (name: string, args: Record<string, unknown>) => Promise<boolean>;
+  private readonly listTools?: McpClientPool['getProxyToolDefs'];
+  private readonly executeTool?: McpClientPool['callTool'];
 
-  constructor(pool: McpClientPool, options?: { debug?: (msg: string) => void }) {
+  constructor(pool: McpClientPool, options?: {
+    debug?: (msg: string) => void;
+    token?: string;
+    authorizeTool?: (name: string, args: Record<string, unknown>) => Promise<boolean>;
+    listTools?: McpClientPool['getProxyToolDefs'];
+    executeTool?: McpClientPool['callTool'];
+  }) {
     this.pool = pool;
     this.debugFn = options?.debug;
+    this.accessToken = options?.token;
+    this.authorizeTool = options?.authorizeTool;
+    this.listTools = options?.listTools;
+    this.executeTool = options?.executeTool;
   }
 
   private debug(msg: string): void {
@@ -63,12 +77,13 @@ export class McpPoolServer {
       return this.url;
     }
 
-    // Create a single MCP Server + Streamable HTTP transport pair (stateless mode)
-    this.transport = new StreamableHTTPServerTransport({
-      sessionIdGenerator: undefined, // Stateless — no session tracking
-    });
-    this.mcpServer = this.createMcpServer();
-    await this.mcpServer.connect(this.transport);
+    // A protected stateless endpoint creates one transport per HTTP request.
+    // The SDK permits only one handleRequest on each stateless transport.
+    if (!this.accessToken) {
+      this.transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+      this.mcpServer = this.createMcpServer();
+      await this.mcpServer.connect(this.transport);
+    }
 
     this.httpServer = createServer(async (req, res) => {
       const url = new URL(req.url || '/', `http://127.0.0.1`);
@@ -78,8 +93,31 @@ export class McpPoolServer {
         return;
       }
 
-      // Route all methods (POST, GET, DELETE) through the Streamable HTTP transport
-      await this.transport!.handleRequest(req, res);
+      if (this.accessToken && req.headers.authorization !== `Bearer ${this.accessToken}`) {
+        res.writeHead(401);
+        res.end('Unauthorized');
+        return;
+      }
+
+      if (!this.accessToken) {
+        await this.transport!.handleRequest(req, res);
+        return;
+      }
+      // A stateless endpoint does not offer a stand-alone server event stream.
+      if (req.method !== 'POST') {
+        res.writeHead(405).end();
+        return;
+      }
+      const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+      const server = this.createMcpServer();
+      res.once('close', () => { void server.close(); });
+      try {
+        await server.connect(transport);
+        await transport.handleRequest(req, res);
+      } catch {
+        if (!res.headersSent) res.writeHead(500);
+        res.end();
+      }
     });
 
     await new Promise<void>((resolve, reject) => {
@@ -112,7 +150,7 @@ export class McpPoolServer {
 
     // List tools — proxy from pool, strip `mcp__` prefix
     server.setRequestHandler(ListToolsRequestSchema, async () => {
-      const proxyDefs = this.pool.getProxyToolDefs();
+      const proxyDefs = this.listTools?.() ?? this.pool.getProxyToolDefs();
       return {
         tools: proxyDefs.map(def => ({
           name: def.name.replace(/^mcp__/, ''),
@@ -131,7 +169,10 @@ export class McpPoolServer {
       const internalName = `mcp__${name}`;
       this.debug(`Tool call: ${name} → ${internalName}`);
 
-      const result = await this.pool.callTool(internalName, args || {});
+      if (this.authorizeTool && !await this.authorizeTool(internalName, args ?? {})) {
+        return { content: [{ type: 'text' as const, text: 'Tool disabled or denied in this Craft session.' }], isError: true };
+      }
+      const result = await (this.executeTool?.(internalName, args ?? {}) ?? this.pool.callTool(internalName, args ?? {}));
 
       return {
         content: [{ type: 'text' as const, text: result.content }],

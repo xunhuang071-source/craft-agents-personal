@@ -52,7 +52,8 @@ export function registerPiModelResolver(resolver: PiModelResolver): void {
 export type LlmProviderType =
   | 'anthropic'
   | 'pi'
-  | 'pi_compat';
+  | 'pi_compat'
+  | 'antigravity_acp';
 
 /**
  * @deprecated Use LlmProviderType instead. Kept for migration compatibility.
@@ -183,6 +184,8 @@ export interface LlmConnection {
 
   /** App-managed transport; does not change the existing Pi backend identity. */
   managedProvider?: 'antigravity';
+  hiddenFromNewSessions?: boolean;
+  localCliVersion?: string;
   /** Non-secret generation; forces a clean credential reload after managed account changes. */
   managedCredentialVersion?: string;
 
@@ -758,6 +761,7 @@ export function isValidProviderAuthCombination(
     anthropic: ['api_key', 'oauth'],
     pi: ['api_key', 'oauth', 'iam_credentials', 'environment', 'none'],
     pi_compat: ['api_key_with_endpoint', 'none'],
+    antigravity_acp: ['none'],
   };
 
   return validCombinations[providerType]?.includes(authType) ?? false;
