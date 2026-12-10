@@ -55,6 +55,7 @@ try {
     throw new Error('Retired runtime entered the main bundle')
   }
 
+  fs.mkdirSync(path.dirname(out), { recursive: true })
   fs.mkdirSync(out)
   run('/usr/bin/ditto', ['--norsrc', '--noextattr', '--noacl', base, app])
   fs.copyFileSync(main, path.join(app, prefix, 'dist/main.cjs'))
