@@ -6,10 +6,10 @@
 
 ## 下载与安装
 
-**当前正式版：[wallee-v1.9.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.9.0)**
+**当前正式版 [wallee-v1.10.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.10.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.9.0/Craft-Agents-wallee-v1.9.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.9.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.10.0/Craft-Agents-wallee-v1.10.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.10.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。
@@ -17,6 +17,12 @@
 首次使用需配置自己的模型连接、订阅或 API 凭据。发行包不包含维护者的账户、密钥、对话、图片、工作区或技能集合。
 
 ## 主要功能
+
+### Antigravity 本机连接
+
+安装 Antigravity CLI 1.5.15 或更高版本，在终端运行 `agy` 并登录。回到 Craft Agents 的「设置 → AI」，打开本机 Antigravity 设置并检测连接。新对话的模型选择器在「本地」分组显示可用模型。
+
+Antigravity 按需获取当前会话已启用的 MCP 工具说明。新增来源在同一对话的下一条消息可用。Notion 只读对照中，等待时间中位数缩短 25.4%，模型输入量中位数减少 44.1%。[版本日志](docs/personal/CHANGELOG.md)
 
 ### 单层子对话
 
@@ -68,7 +74,7 @@ HTML 当前支持自包含静态文件：内联样式和 data 图片可用，业
 
 ### 个人发行版维护
 
-- 标准 Pi 1.4.0 提供模型运行路径，保留已验证的数据源、MCP、任务和工作流能力。
+- 标准 Pi 1.7.0 提供模型运行路径，保留已验证的数据源、MCP、任务和工作流能力。
 - 文件链接兼容中文、空格、iCloud 路径和行号；普通文件可在 Finder 定位。
 - Pele 图表渲染及展开批注修复。
 - 官方自动更新关闭；采用明确版本、组件锁和手工升级，避免覆盖社区改动。
@@ -78,7 +84,7 @@ HTML 当前支持自包含静态文件：内联样式和 data 图片可用，业
 ## 构建与版本管理
 
 - `main`：当前社区版主程序、工作台、构建和维护记录。
-- `engine`：历史版本使用的独立 Antigravity 引擎来源；当前 1.5.4 应用不包含该引擎。
+- `engine` 保存历史版本的独立 Antigravity 引擎。1.10.0 通过本机 Antigravity CLI 连接。
 - `extensions/visual-review/`：版本化工作台源码及独立依赖锁。
 - `personal-release.json`：正式版组件锁、验收记录及模块版本。
 - Release：代码安装包、完整应用文件清单、SHA256 和验证摘要。大文件不存入 Git/LFS。

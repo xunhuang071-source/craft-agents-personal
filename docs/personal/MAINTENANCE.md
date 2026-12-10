@@ -111,6 +111,14 @@ bash scripts/build-native-antigravity-release.sh
 
 `wallee-v1.9.0` 使用已安装的 `wallee-v1.9.0-rc.4` 原始 ZIP。自 1.8.0 起的程序变更范围为主程序与界面。最终候选以 [rc.2 组件锁](baselines/wallee-v1.9.0-rc.2.json) 验证输入，只重建界面来修正拖出后的定位。构建入口为 `scripts/personal-build-session-groups-candidate.mjs VERIFIED_BASE_APP NEW_OUTPUT_DIR NEW_CANDIDATE_VERSION [RENDERER_ONLY_BASE_LOCK]`。第四个参数用于历史界面修正版，省略时以 1.8.0 为完整构建基线。当前正式冻结基线见 [1.9.0 组件锁](baselines/wallee-v1.9.0.json)。
 
+## Antigravity 本机连接与 MCP 工具发现（2026-12-10，正式版 1.10.0）
+
+`wallee-v1.10.0` 使用已安装验收的 `wallee-v1.10.0-rc.5` 原始 ZIP。正式组件锁见 [wallee-v1.10.0.json](baselines/wallee-v1.10.0.json)。安装文件、签名和应用内部版本沿用候选。候选的源码提交由正式 Release 清单记录。
+
+接入开发以 `wallee-v1.9.0` 为基线。`rc.4` 恢复了本机 Antigravity 在模型选择器中的入口，主程序可从其归档提交逐字节重建。`rc.5` 以 [rc.4 组件锁](baselines/wallee-v1.10.0-rc.4.json) 验证输入，只重建主程序。候选构建命令为 `node scripts/personal-build-antigravity-candidate.mjs VERIFIED_RC4_APP NEW_OUTPUT_DIR wallee-v1.10.0-rc.5 docs/personal/baselines/wallee-v1.10.0-rc.4.json main`。历史候选锁为 [wallee-v1.10.0-rc.5.json](baselines/wallee-v1.10.0-rc.5.json)。
+
+本机 Antigravity 依赖用户自行安装的 `agy` 1.5.15 或更高版本。Craft Agents 提供已启用的 MCP 工具，工具发现和权限检查在会话中运行。等待时间、模型输入量和复测步骤见 [Antigravity 验收记录](ANTIGRAVITY-ACP-REVIEW.md)。
+
 ## 每次改动与发布
 
 1. 读取 AGENTS.md、组件锁定和日志；先给用户改动计划。
