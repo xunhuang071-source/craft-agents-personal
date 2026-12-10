@@ -19,6 +19,7 @@ import { AbortReason, type BackendConfig, type ChatOptions } from '../types.ts';
 import { AntigravitySession, type AntigravityContent } from './acp-session.ts';
 import type { AcpParams } from './acp-transport.ts';
 import { antigravityEnvironment, antigravityProfileDirectory } from './cli-profile.ts';
+import { antigravityTurnToolHints, listAntigravityTools, searchAntigravityTools } from './tool-directory.ts';
 
 export class AntigravityAgent extends BaseAgent {
   protected backendName = 'Antigravity ACP';
@@ -114,7 +115,10 @@ export class AntigravityAgent extends BaseAgent {
     const sourceContext = this.sourceManager.formatSourceState();
     const plansFolderPath = getSessionPlansPath(this.config.workspace.rootPath, this._sessionId);
     const volatileParts = this.promptBuilder.buildVolatileContextParts({ plansFolderPath }, sourceContext);
-    const content: AntigravityContent[] = [{ type: 'text', text: [message, ...volatileParts].join('\n\n') }];
+    const toolHints = antigravityTurnToolHints(this.getCurrentTurnUserMessage() ?? message, this.listLiveTools(), this.getAllSources());
+    const content: AntigravityContent[] = [{
+      type: 'text', text: [message, ...volatileParts, toolHints].filter(Boolean).join('\n\n'),
+    }];
     for (const attachment of attachments ?? []) {
       const path = attachment.storedPath || attachment.path;
       if (attachment.mimeType.startsWith('image/')) {
@@ -134,7 +138,7 @@ export class AntigravityAgent extends BaseAgent {
     if (pool) {
       if (!this.poolServer) this.poolServer = new McpPoolServer(pool, {
         token: this.mcpToken,
-        listTools: () => this.listExposedTools(),
+        listTools: () => listAntigravityTools(this.listLiveTools()),
         executeTool: (name, args) => this.executeCraftTool(name, args),
       });
       const url = await this.poolServer.start();
@@ -143,7 +147,8 @@ export class AntigravityAgent extends BaseAgent {
     const session = await AntigravitySession.open({
       appVersion: '0.14.1', cwd: this.workingDirectory, environment, profileDirectory: antigravityProfileDirectory,
       previousSessionId: this.providerSessionId ?? undefined, mcpServers,
-      systemPrompt: [...this.promptBuilder.buildStableContextParts(), 'Use the Craft MCP tools for enabled workspace data sources. Read the source guide before using its tools. If needed, find tools with search_tools and call them by their listed name.'].join('\n\n'),
+      systemPrompt: [...this.promptBuilder.buildStableContextParts(),
+        'Read and follow the Craft source guide before calling its tools. Complete any once-per-session calls required by the guide. After reading it, issue independent calls together. Prefer a directly listed tool. Otherwise, craft call_tool takes {"name":"mcp__source__tool","arguments":{}}. Use names and arguments from <craft_tool_hints> (? means optional) or the guide. Use search_tools({"query":"..."}) only to discover a tool or get its complete schema. These two signatures are complete.'].join('\n\n'),
       onUpdate: update => this.receiveUpdate(update),
       onPermission: (tool, options, signal) => this.authorizeNative(tool, options, signal),
     });
@@ -167,30 +172,13 @@ export class AntigravityAgent extends BaseAgent {
     return browser ? [...tools, browser] : tools;
   }
 
-  private listExposedTools(): ProxyToolDef[] {
-    const tools = this.listLiveTools();
-    if (Buffer.byteLength(JSON.stringify(tools)) <= 12_000) return tools;
-    return [
-      { name: 'mcp__search_tools', description: 'Find enabled Craft tools and their arguments by name or description.',
-        inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } },
-      { name: 'mcp__call_tool', description: 'Run an enabled Craft tool by its exact name found via search_tools.',
-        inputSchema: { type: 'object', properties: { name: { type: 'string' }, arguments: { type: 'object' } }, required: ['name', 'arguments'] } },
-    ];
-  }
-
   private async executeCraftTool(name: string, input: Record<string, unknown>): Promise<{ content: string; isError: boolean }> {
     const denied = { content: 'Tool disabled or denied in this Craft session.', isError: true };
     const isActive = () => Boolean(this.queue && !this.turnCancelled);
     if (!isActive()) return denied;
     if (name === 'mcp__search_tools') {
       if (typeof input.query !== 'string') return denied;
-      const words = input.query.toLowerCase().split(/\s+/).filter(Boolean);
-      const tools = this.listLiveTools().map(tool => {
-        const text = `${tool.name} ${tool.description}`.toLowerCase();
-        return { tool, score: words.filter(word => text.includes(word)).length };
-      }).filter(entry => entry.score > 0).sort((left, right) => right.score - left.score);
-      const matches = tools.slice(0, 5).map(({ tool }) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema }));
-      return { content: JSON.stringify(matches), isError: false };
+      return { content: searchAntigravityTools(this.listLiveTools(), input.query), isError: false };
     }
     if (name === 'mcp__call_tool') {
       if (typeof input.name !== 'string' || typeof input.arguments !== 'object' || !input.arguments || Array.isArray(input.arguments)) return denied;

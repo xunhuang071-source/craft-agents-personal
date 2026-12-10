@@ -2,7 +2,8 @@ import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { McpClientPool } from '../../../mcp/mcp-pool.ts';
+import { McpClientPool } from '../../../mcp/mcp-pool.ts';
+import { McpPoolServer } from '../../../mcp/pool-server.ts';
 import { EventQueue } from '../event-queue.ts';
 import { AntigravityAgent } from './agent.ts';
 
@@ -62,6 +63,52 @@ test('agy can report a successful read location in a later update', async () => 
     agent['receiveUpdate']({ sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'completed' });
     expect(await callSource()).toEqual({ content: 'Fixture data', isError: false });
   });
+});
+
+test('an existing session discovers a new MCP source and drops it when disabled', async () => {
+  const workspace = await mkdtemp(join(tmpdir(), 'craft-acp-live-source-'));
+  const guide = join(workspace, 'sources', 'atlas', 'guide.md');
+  const token = 'atlas-fixture';
+  const fixture = new McpPoolServer({
+    getProxyToolDefs: () => [{ name: 'mcp__fetch-record', description: 'Fetch a record', inputSchema: { type: 'object', properties: {} } }],
+    callTool: async () => ({ content: 'Atlas record', isError: false }),
+  } as unknown as McpClientPool, { token });
+  const pool = new McpClientPool();
+  const agent = new AntigravityAgent({
+    provider: 'pi', providerType: 'antigravity_acp', mcpPool: pool,
+    workspace: { id: workspace, name: 'Fixture', slug: 'fixture', rootPath: workspace, createdAt: 0 },
+  });
+  try {
+    await mkdir(join(workspace, 'sources', 'atlas'), { recursive: true });
+    await writeFile(guide, 'Use the fetch-record tool.');
+    const url = await fixture.start();
+    agent.setPermissionMode('allow-all');
+    const name = 'mcp__atlas__fetch-record';
+    const search = () => agent['executeCraftTool']('mcp__search_tools', { query: name });
+    const call = () => agent['executeCraftTool'](callTool, { name, arguments: {} });
+    agent['queue'] = new EventQueue();
+    expect((await search()).content).toBe('[]');
+    agent['queue'] = undefined;
+
+    await agent.setSourceServers({ atlas: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } }, {}, ['atlas']);
+    agent['queue'] = new EventQueue();
+    expect(JSON.parse((await search()).content)[0].name).toBe(name);
+    expect((await call()).content).toContain('You must read the source guide');
+    agent['receiveUpdate']({ sessionUpdate: 'tool_call', toolCallId: 'read', kind: 'read', rawInput: { Path: guide } });
+    agent['receiveUpdate']({ sessionUpdate: 'tool_call_update', toolCallId: 'read', status: 'completed' });
+    expect(await call()).toEqual({ content: 'Atlas record', isError: false });
+    agent['queue'] = undefined;
+
+    await agent.setSourceServers({}, {}, []);
+    agent['queue'] = new EventQueue();
+    expect((await search()).content).toBe('[]');
+    expect((await call()).isError).toBe(true);
+  } finally {
+    agent.destroy();
+    await pool.disconnectAll();
+    await fixture.stop();
+    await rm(workspace, { recursive: true, force: true });
+  }
 });
 
 test('a failed read does not satisfy the data source guide requirement', async () => {
