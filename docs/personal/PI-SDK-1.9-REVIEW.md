@@ -25,6 +25,16 @@
 
 两版直调均收到缓存命中数据。测试中两种直调在两个用例的整轮缓存读取中位数均为 19,456。当前默认模型连接未发现可复现的缓存兼容缺口。其他供应商的真实账号和现场 Notion 数据不在这组测量内。附带原始 `benchmark-results.json` 供复核。
 
+## 复测
+
+使用基线和候选应用里的 Pi 运行文件，以及基线应用里的 `interceptor.cjs`。参数使用绝对路径。
+
+```sh
+bun --no-env-file scripts/personal-benchmark-pi-discovery.ts BASELINE_PI CANDIDATE_PI INTERCEPTOR > benchmark-results.jsonl
+```
+
+脚本使用合成资料，经本机 `127.0.0.1:3425` 的 OpenAI 兼容网关调用 `codex/gpt-6.2-sol`。可用 `CRAFT_PI_BENCHMARK_PORT` 和 `CRAFT_PI_BENCHMARK_MODEL` 更换本机网关端口和模型。输出首条为连通性探测，其余为正式用例。复测应记下资料规模与运行条件。
+
 ## 回退
 
 退出候选后，用正式版 `wallee-v1.10.0` 安装包替换应用即可。沿用当前数据目录。1.7 到 1.9 再回到 1.7 的测试使用合成会话，覆盖续写、压缩和分支检查点。
