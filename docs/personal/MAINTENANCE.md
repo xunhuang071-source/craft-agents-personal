@@ -8,6 +8,14 @@
 - Release：正式程序 ZIP、SHA256SUMS、release-manifest.json、文件清单与安全审查报告。
 - 版本规则：wallee-v1.0.0；修复升补丁位，兼容新功能升次版本，不兼容变化单独说明。标签发布后不覆盖或移动。
 
+## 上游升级和新特性评估
+
+1. 核对当前内置版本至目标版本的累计更新，并查 Craft 的实际调用路径。记录随依赖生效的改进、需要接入的能力和 Craft 已提供的功能。判断是否能改善日常任务。
+2. 依赖升级继续做普通回归。新特性在候选中单独对照，事先约定任务、指标和门槛。使用同一模型和资料，比较现版、新版沿用现有方式和启用特性的结果。覆盖任务正确性、实际耗时和用量，以及特性涉及的权限、来源启停和会话兼容性。
+3. 达到约定门槛后再改变默认行为。否则沿用现有默认方式，记录用例、数据、限制以及复测入口。各项门槛按本次任务确定。
+
+Pi 1.9.0 候选沿用直调默认。Codemode 和原生工具搜索可单独试用，实测数据和复测入口见 [Pi 1.9.0 候选验收](PI-SDK-1.9-REVIEW.md)。
+
 ## 现有本机工作区
 
 本次主程序在 ~/.craft-agent/development/craft-antigravity-native，引擎在相邻 craft-antigravity-native-engine。二者是 ~/WorkBuddy/craft-agents-oss 的 linked worktree，不是独立克隆。不要改共享 remote 或重置旧 worktree；当前发布只通过明确的本仓库 URL 推送指定 refs。
