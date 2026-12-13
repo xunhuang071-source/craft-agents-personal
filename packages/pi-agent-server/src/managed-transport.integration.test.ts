@@ -134,6 +134,56 @@ integration('real Pi subprocess: streaming file write/read, proxy tool, and imag
   expect(fixture.messages.filter(m => m.type === 'error')).toHaveLength(0)
 }, 30000)
 
+integration('real Pi subprocess: a changed source waits for the active turn before loading new tools', async () => {
+  const original = Promise.withResolvers<Response>()
+  const fixture = await startFixture(async (_request, body) => {
+    if (fixture.requests.length === 1) return original.promise
+    expect(JSON.stringify(body.messages)).toContain('original reply')
+    expect((body.tools as Row[]).some(tool => tool.name === 'mcp__fixture__new_tool')).toBe(true)
+    return sse({ text: 'reply after refresh' })
+  }, { managed: false })
+  fixture.send({ type: 'prompt', id: 'original', message: 'Original task', systemPrompt: 'Reply once.' })
+  await until(() => fixture.requests.length === 1, 'first model call in flight')
+  fixture.send({ type: 'register_tools', tools: [{ name: 'mcp__fixture__new_tool', description: 'Newly authorized tool', inputSchema: { type: 'object' } }] })
+  fixture.send({ type: 'prompt', id: 'resumed', message: 'Continue after approval', systemPrompt: 'Reply once.' })
+
+  try {
+    await wait(200)
+    expect(fixture.messages.filter(row => row.type === 'error')).toHaveLength(0)
+    expect(fixture.requests).toHaveLength(1)
+  } finally {
+    original.resolve(sse({ text: 'original reply' }))
+  }
+
+  await until(() => fixture.messages.filter(row => row.type === 'event' && row.event?.type === 'agent_end').length === 2, 'both turns completed')
+  const replies = fixture.messages.filter(row => row.event?.type === 'message_end').map(row => JSON.stringify(row.event.message))
+  expect(replies.some(reply => reply.includes('original reply'))).toBe(true)
+  expect(replies.some(reply => reply.includes('reply after refresh'))).toBe(true)
+  expect(fixture.requests).toHaveLength(2)
+  expect(fixture.messages.filter(row => row.type === 'error')).toHaveLength(0)
+}, 20000)
+
+integration('real Pi subprocess: OAuth preflight acknowledges tool availability after the active run', async () => {
+  const original = Promise.withResolvers<Response>()
+  const fixture = await startFixture(async () => original.promise, { managed: false })
+  fixture.send({ type: 'prompt', id: 'original', message: 'Original task', systemPrompt: 'Reply once.' })
+  await until(() => fixture.requests.length === 1, 'model call in flight')
+  fixture.send({ type: 'register_tools', tools: [{ name: 'mcp__fixture__oauth_tool', description: 'Newly authorized tool', inputSchema: { type: 'object' } }] })
+  fixture.send({ type: 'ensure_session_ready', id: 'oauth-refresh', refreshTools: true })
+  const refreshResult = () => fixture.messages.find(row => row.type === 'ensure_session_ready_result' && row.id === 'oauth-refresh')
+  try {
+    await wait(200)
+    expect(refreshResult()).toBeUndefined()
+  } finally {
+    original.resolve(sse({ text: 'original result' }))
+  }
+  await until(() => Boolean(refreshResult()), 'OAuth tool refresh acknowledgment')
+  const previousSession = fixture.messages.find(row => row.type === 'session_id_update')
+  expect(refreshResult()?.sessionId).toBe(previousSession?.sessionId)
+  expect(refreshResult()?.errorMessage).toBeUndefined()
+  expect(fixture.requests).toHaveLength(1)
+}, 20000)
+
 managedIntegration('real Pi subprocess: 429 ends the turn without request replay', async () => {
   const fixture = await startFixture(() => new Response(JSON.stringify({ type: 'error', error: { type: 'rate_limit_error', message: 'fixture rate limit' } }), { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '0' } }))
   fixture.send({ type: 'prompt', id: 'limited', message: 'Reply once', systemPrompt: 'Reply once.' })

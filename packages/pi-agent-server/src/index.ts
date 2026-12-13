@@ -170,7 +170,7 @@ type InboundMessage =
   | { type: 'mini_completion'; id: string; prompt: string }
   | { type: 'llm_query'; id: string; request: LLMQueryRequest }
   | { type: 'cancel_ephemeral_query'; id: string }
-  | { type: 'ensure_session_ready'; id: string }
+  | { type: 'ensure_session_ready'; id: string; refreshTools?: boolean }
   | { type: 'set_model'; model: string }
   | { type: 'set_thinking_level'; level: string }
   | { type: 'compact'; id: string; customInstructions?: string }
@@ -217,7 +217,7 @@ interface OutboundLlmQueryResult {
    */
   errorCode?: string;
 }
-interface OutboundEnsureSessionReadyResult { type: 'ensure_session_ready_result'; id: string; sessionId: string | null }
+interface OutboundEnsureSessionReadyResult { type: 'ensure_session_ready_result'; id: string; sessionId: string | null; errorMessage?: string }
 interface OutboundCompactResult {
   type: 'compact_result';
   id: string;
@@ -263,6 +263,7 @@ type OutboundMessage =
 // ============================================================
 
 let piSession: AgentSession | null = null;
+let toolRefreshSessionFile: string | undefined;
 // Forces Craft's system prompt onto piSession (see system-prompt-override.ts);
 // recreated together with the session.
 let piSessionPromptOverride: SystemPromptOverride | null = null;
@@ -704,7 +705,9 @@ async function ensureSession(): Promise<AgentSession> {
     const sessionDir = join(initConfig.sessionPath, '.pi-sessions');
     mkdirSync(sessionDir, { recursive: true });
 
-    if (initConfig.branchFromSessionPath) {
+    if (toolRefreshSessionFile) {
+      sessionOptions.sessionManager = PiSessionManager.open(toolRefreshSessionFile, sessionDir, cwd);
+    } else if (initConfig.branchFromSessionPath) {
       // Branching: fork from the parent session's Pi session file.
       // Branches must not silently degrade to fresh sessions.
       const parentPiSessionDir = join(initConfig.branchFromSessionPath, '.pi-sessions');
@@ -788,6 +791,7 @@ async function ensureSession(): Promise<AgentSession> {
   const { session } = await createAgentSession(sessionOptions);
   toolDiscovery?.sync(wrapToolsWithHooks(proxyTools));
   piSession = session;
+  toolRefreshSessionFile = undefined;
   piSessionPromptOverride = systemPromptOverride;
 
   registeredProxyToolDefs = sessionProxyDefs;
@@ -1417,6 +1421,7 @@ function toPiAuth(piAuth: NonNullable<InitMessage['piAuth']>): NonNullable<InitM
 async function handleInit(msg: Extract<InboundMessage, { type: 'init' }>): Promise<void> {
   // A re-init invalidates every utility query created under the old credentials.
   ephemeralQueries.cancelAll(new EphemeralQueryCancelledError('Pi server reinitialized'));
+  toolRefreshSessionFile = undefined;
 
   // Clean up any existing session from a previous init
   if (piSession) {
@@ -1451,30 +1456,59 @@ async function handleInit(msg: Extract<InboundMessage, { type: 'init' }>): Promi
   });
 }
 
-async function handlePrompt(msg: Extract<InboundMessage, { type: 'prompt' }>): Promise<void> {
-  currentUserMessage = msg.message;
+let toolRefreshInFlight: Promise<AgentSession> | undefined;
 
-  try {
-    // Removed tools use the public Pi 1.4 API, so disabling a source never
-    // rebuilds the session or re-enters the existing branch/fork path.
-    if (toolsChanged && piSession) {
-      await waitForCompaction(piSession, { timeoutMs: PROMPT_COMPACT_WAIT_MS, log: debugLog });
-      if (piSession.isStreaming || piSession.isCompacting) throw new Error('Tool refresh is waiting for the current session to become idle; retry after it finishes.');
-      if (toolDiscovery) {
-        toolDiscovery.sync(wrapToolsWithHooks(buildProxyTools(discoveryMode)));
-        registeredProxyToolDefs = proxyToolDefs;
-        toolsChanged = false;
-      } else if (activateProxySubset(piSession, registeredProxyToolDefs, proxyToolDefs)) {
-        toolsChanged = false;
-        debugLog('Updated active proxy tools without rebuilding the session');
-      } else {
-        if (unsubscribeEvents) { unsubscribeEvents(); unsubscribeEvents = null; }
-        piSession.dispose();
-        piSession = null;
+async function refreshProxyTools(timeoutMs: number): Promise<AgentSession> {
+  if (toolRefreshInFlight) return toolRefreshInFlight;
+  if (!toolsChanged || !piSession) return ensureSession();
+
+  const activeSession = piSession;
+  const refresh = async () => {
+    if (!activeSession.isIdle) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          activeSession.waitForIdle(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Timed out waiting to refresh MCP tools')), timeoutMs);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
       }
     }
+    if (piSession !== activeSession) throw new Error('Pi session changed during tool refresh');
+    if (toolDiscovery) {
+      toolDiscovery.sync(wrapToolsWithHooks(buildProxyTools(discoveryMode)));
+      registeredProxyToolDefs = proxyToolDefs;
+      toolsChanged = false;
+    } else if (activateProxySubset(activeSession, registeredProxyToolDefs, proxyToolDefs)) {
+      toolsChanged = false;
+      debugLog('Updated active proxy tools without rebuilding the session');
+    } else {
+      unsubscribeEvents?.();
+      unsubscribeEvents = null;
+      toolRefreshSessionFile = activeSession.sessionManager.getSessionFile();
+      activeSession.dispose();
+      piSession = null;
+    }
+    return ensureSession();
+  };
 
-    const session = await ensureSession();
+  toolRefreshInFlight = refresh();
+  try {
+    return await toolRefreshInFlight;
+  } finally {
+    toolRefreshInFlight = undefined;
+  }
+}
+
+async function handlePrompt(msg: Extract<InboundMessage, { type: 'prompt' }>): Promise<void> {
+  const epoch = compactionEpoch;
+  try {
+    const session = await refreshProxyTools(PROMPT_COMPACT_WAIT_MS);
+    if (epoch !== compactionEpoch) return;
+    currentUserMessage = msg.message;
 
     // Force the Craft-built system prompt onto the Pi session through the
     // before_agent_start override created with it (see system-prompt-override.ts).
@@ -1616,12 +1650,17 @@ async function handleLlmQuery(msg: Extract<InboundMessage, { type: 'llm_query' }
 }
 
 async function handleEnsureSessionReady(msg: Extract<InboundMessage, { type: 'ensure_session_ready' }>): Promise<void> {
-  const session = await ensureSession();
-  send({
-    type: 'ensure_session_ready_result',
-    id: msg.id,
-    sessionId: session.sessionId || null,
-  });
+  try {
+    const session = msg.refreshTools ? await refreshProxyTools(10_000) : await ensureSession();
+    send({ type: 'ensure_session_ready_result', id: msg.id, sessionId: session.sessionId || null });
+  } catch (error) {
+    send({
+      type: 'ensure_session_ready_result',
+      id: msg.id,
+      sessionId: null,
+      errorMessage: error instanceof Error ? error.message : String(error),
+    });
+  }
 }
 
 async function handleCompact(msg: Extract<InboundMessage, { type: 'compact' }>): Promise<void> {

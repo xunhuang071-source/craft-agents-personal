@@ -384,6 +384,9 @@ export interface AgentBackend {
    */
   interruptForHandoff(reason: AbortReason): void;
 
+  /** Backends with this hook drain the current turn before starting an OAuth continuation. */
+  prepareSourceOAuthResume?(): Promise<void>;
+
   /**
    * Redirect the agent mid-stream with a new user message.
    * Called when the user sends a message while the agent is still processing.

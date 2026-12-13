@@ -87,7 +87,7 @@ import { toolMetadataStore, getLastApiError } from '@craft-agent/shared/intercep
 import { isParentTaskTool } from '@craft-agent/shared/utils/toolNames'
 import { restoreFiles } from '@craft-agent/shared/utils/bundle-files'
 import { getCredentialManager } from '@craft-agent/shared/credentials'
-import { CraftMcpClient, McpClientPool, McpPoolServer } from '@craft-agent/shared/mcp'
+import { CraftMcpClient, McpClientPool, McpPoolServer, proxyToolName } from '@craft-agent/shared/mcp'
 import { type Session, type SessionEvent, type FileAttachment, type SendMessageOptions, type UnreadSummary, type RemoteSessionTransferPayload, type ImportRemoteSessionTransferResult, RPC_CHANNELS, generateMessageId } from '@craft-agent/shared/protocol'
 import { messageToStored, storedToMessage, type Message, type StoredAttachment, type ToolDisplayMeta, type TokenUsage } from '@craft-agent/core/types'
 import { formatPathsToRelative, formatToolInputPaths, perf, encodeIconToDataUrlAsync, getEmojiIcon, resetSummarizationClient, resolveToolIcon, readFileAttachment, selectSpreadMessages, normalizePath } from '@craft-agent/shared/utils'
@@ -662,6 +662,16 @@ async function resolveToolDisplayMeta(
 /** Agent type - unified backend interface for all providers */
 type AgentInstance = AgentBackend
 
+type SourceOAuthTurn = {
+  request: AuthRequest
+  generation: number
+  stopEpoch: number
+  settled: Promise<'complete' | 'incomplete' | 'stopped'>
+  settle: (outcome: 'complete' | 'incomplete' | 'stopped') => void
+  sourceVerified: boolean
+  toolsReady: boolean
+}
+
 /**
  * Status of a background task in the main-process registry.
  * - `running`   — backgrounded and no terminal notification seen yet.
@@ -877,6 +887,7 @@ interface ManagedSession {
   // Pending auth request tracking (for unified auth flow)
   pendingAuthRequestId?: string
   pendingAuthRequest?: AuthRequest
+  sourceOAuthTurn?: SourceOAuthTurn
   // Auth retry tracking (for mid-session token expiry)
   // Store last sent message/attachments to enable retry after token refresh
   lastSentMessage?: string
@@ -2705,9 +2716,82 @@ export class SessionManager implements ISessionManager {
   }
 
 
+  private onAgentAuthRequest(managed: ManagedSession, request: AuthRequest): void {
+    sessionLog.info(`Auth request for session ${managed.id}:`, request.type, request.sourceSlug)
+
+    // Create auth-request message
+    const authMessage: Message = {
+      id: generateMessageId(),
+      role: 'auth-request',
+      content: this.getAuthRequestDescription(request),
+      timestamp: this.monotonic(),
+      authRequestId: request.requestId,
+      authRequestType: request.type,
+      authSourceSlug: request.sourceSlug,
+      authSourceName: request.sourceName,
+      authStatus: 'pending',
+      // Copy type-specific fields for credentials
+      ...(request.type === 'credential' && {
+        authCredentialMode: request.mode,
+        authLabels: request.labels,
+        authDescription: request.description,
+        authHint: request.hint,
+        authHeaderName: request.headerName,
+        authHeaderNames: request.headerNames,
+        authSourceUrl: request.sourceUrl,
+        authPasswordRequired: request.passwordRequired,
+      }),
+    }
+
+    // Add to session messages
+    managed.messages.push(authMessage)
+
+    // Store pending auth request for later resolution
+    managed.pendingAuthRequestId = request.requestId
+    managed.pendingAuthRequest = request
+
+    if (request.type === 'oauth' && managed.isProcessing && managed.agent?.prepareSourceOAuthResume) {
+      // Pi's authorization tool returns before its SDK run ends. Keep the
+      // original event stream attached until its final reply has been consumed.
+      const { promise, resolve } = Promise.withResolvers<'complete' | 'incomplete' | 'stopped'>()
+      managed.sourceOAuthTurn = {
+        request, generation: managed.processingGeneration, stopEpoch: managed.stopEpoch ?? 0,
+        settled: promise, settle: resolve, sourceVerified: false, toolsReady: false,
+      }
+    } else if (managed.isProcessing && managed.agent) {
+      sessionLog.info(`Interrupting for auth request in session ${managed.id}`)
+      managed.agent.interruptForHandoff(AbortReason.AuthRequest)
+      this.recoverPendingSteers(managed)
+      this.setProcessing(managed, false)
+
+      // Release browser overlay + session binding because the agent is paused awaiting user auth.
+      void releaseBrowserOwnershipOnForcedStop(
+        (sid) => this.getBrowserPaneManagerForSession(sid),
+        managed.id,
+      )
+
+      // Send complete event so renderer knows processing stopped (include tokenUsage for real-time updates)
+      this.sendEvent({ type: 'complete', sessionId: managed.id, tokenUsage: managed.tokenUsage, backgroundTasksAlive: this.keepBackgroundTasksAlive }, managed.workspace.id)
+    }
+
+    // Emit auth_request event to renderer
+    this.sendEvent({
+      type: 'auth_request',
+      sessionId: managed.id,
+      message: authMessage,
+      request: request,
+    }, managed.workspace.id)
+
+    // Persist session state
+    this.persistSession(managed)
+
+    // OAuth flow is client-driven via performOAuth() (preload).
+    // The UI calls window.electronAPI.performOAuth() when user clicks "Sign in".
+  }
+
   /**
    * Complete an auth request and send result back to agent
-   * This updates the auth message status and sends a faked user message
+   * Updates the auth card and schedules continuation in the same conversation.
    */
   async completeAuthRequest(sessionId: string, result: AuthResult): Promise<void> {
     const managed = this.sessions.get(sessionId)
@@ -2716,20 +2800,19 @@ export class SessionManager implements ISessionManager {
       return
     }
 
-    // Find and update the pending auth-request message
+    await this.ensureMessagesLoaded(managed)
     const authMessage = managed.messages.find(m =>
-      m.role === 'auth-request' &&
-      m.authRequestId === result.requestId &&
-      m.authStatus === 'pending'
+      m.role === 'auth-request' && m.authRequestId === result.requestId
     )
+    // A callback may be retried. Claim it before scheduling any continuation.
+    if (authMessage?.authStatus !== 'pending' || authMessage.authSourceSlug !== result.sourceSlug) return
+    const oauthTurn = managed.sourceOAuthTurn?.request.requestId === result.requestId
+      ? managed.sourceOAuthTurn : undefined
 
-    if (authMessage) {
-      authMessage.authStatus = result.success ? 'completed' :
-                               result.cancelled ? 'cancelled' : 'failed'
-      authMessage.authError = result.error
-      authMessage.authEmail = result.email
-      authMessage.authWorkspace = result.workspace
-    }
+    authMessage.authStatus = result.success ? 'completed' : result.cancelled ? 'cancelled' : 'failed'
+    authMessage.authError = result.error
+    authMessage.authEmail = result.email
+    authMessage.authWorkspace = result.workspace
 
     // Emit auth_completed event to update UI
     this.sendEvent({
@@ -2741,12 +2824,13 @@ export class SessionManager implements ISessionManager {
       error: result.error,
     }, managed.workspace.id)
 
-    // Create faked user message with result
+    // Build the authorization result passed to the agent
     const resultContent = this.formatAuthResultMessage(result)
 
-    // Clear pending auth state
-    managed.pendingAuthRequestId = undefined
-    managed.pendingAuthRequest = undefined
+    if (managed.pendingAuthRequestId === result.requestId) {
+      managed.pendingAuthRequestId = undefined
+      managed.pendingAuthRequest = undefined
+    }
 
     // Auto-enable the source in the session after successful auth
     if (result.success && result.sourceSlug) {
@@ -2764,11 +2848,81 @@ export class SessionManager implements ISessionManager {
     // Persist session with updated auth message and enabled sources
     this.persistSession(managed)
 
-    // Send the result as a new message to resume conversation
-    // Use empty arrays for attachments since this is a system-generated message
-    await this.sendMessage(sessionId, resultContent, [], [], {})
+    if (oauthTurn) {
+      // Complete the browser callback immediately. The owned turn will drain
+      // and persist even if authorization completed during its tool call.
+      void this.resumeSourceOAuthTurn(managed, oauthTurn, result, resultContent).catch(error => {
+        sessionLog.error(`OAuth continuation failed for ${sessionId}:`, error)
+      })
+      return
+    }
 
-    sessionLog.info(`Auth request completed for ${result.sourceSlug}: ${result.success ? 'success' : 'failed'}`)
+    await this.sendMessage(sessionId, resultContent, [], [], {})
+    sessionLog.info(`Auth request completed for ${result.sourceSlug} in session ${sessionId}: ${result.success ? 'success' : 'failed'}`)
+  }
+
+  private async resumeSourceOAuthTurn(
+    managed: ManagedSession,
+    turn: SourceOAuthTurn,
+    result: AuthResult,
+    resultContent: string,
+  ): Promise<void> {
+    const { id: sessionId, workspace } = managed
+    const sourceSlug = turn.request.sourceSlug
+    const ownsContinuation = () => this.sessions.get(sessionId) === managed
+      && managed.sourceOAuthTurn === turn && managed.processingGeneration === turn.generation
+      && (managed.stopEpoch ?? 0) === turn.stopEpoch
+    try {
+      const outcome = await turn.settled
+      if (outcome === 'stopped' || !ownsContinuation()) return
+      if (result.success) {
+        const agent = managed.agent
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            if (!agent?.prepareSourceOAuthResume || !await agent.onSourceActivationRequest?.(sourceSlug)
+                || !managed.mcpPool?.isConnected(sourceSlug)) {
+              throw new Error(`Could not connect source ${sourceSlug} in this session`)
+            }
+            if (!ownsContinuation()) return
+            await agent.prepareSourceOAuthResume()
+            turn.toolsReady = true
+            break
+          } catch (error) {
+            if (!ownsContinuation()) return
+            sessionLog.warn(`OAuth tool refresh attempt ${attempt + 1} failed for ${sourceSlug}:`, error)
+          }
+        }
+        if (!ownsContinuation()) return
+        if (!turn.toolsReady) {
+          // Leave the workspace authorization intact. The failed source can
+          // be enabled again after recovery; other session tools stay usable.
+          managed.enabledSourceSlugs = (managed.enabledSourceSlugs ?? []).filter(slug => slug !== sourceSlug)
+          this.sendEvent({ type: 'sources_changed', sessionId, enabledSourceSlugs: managed.enabledSourceSlugs }, workspace.id)
+          const message = getPersistedUiLanguage()?.startsWith('zh')
+            ? `「${turn.request.sourceName}」已完成授权，但工具刷新重试后仍失败。你可以继续使用此对话。`
+            : `Authorization for ${turn.request.sourceName} succeeded, but its tools could not be refreshed after retrying. You can continue using this chat.`
+          const timestamp = this.monotonic()
+          managed.messages.push({ id: generateMessageId(), role: 'error', content: message, timestamp })
+          this.sendEvent({ type: 'error', sessionId, error: message, timestamp }, workspace.id)
+          this.persistSession(managed)
+          await this.flushSession(sessionId)
+          if (ownsContinuation()) await this.reloadSessionSources(managed).catch(error => {
+            sessionLog.warn(`Could not remove failed tools for ${sourceSlug}:`, error)
+          })
+          return
+        }
+        if (outcome === 'complete') {
+          await this.flushSession(sessionId)
+          return
+        }
+      }
+      if (ownsContinuation()) {
+        await this.sendMessage(sessionId, resultContent, [], [], { hidden: true })
+        await this.flushSession(sessionId)
+      }
+    } finally {
+      if (managed.sourceOAuthTurn === turn) managed.sourceOAuthTurn = undefined
+    }
   }
 
   /**
@@ -4736,72 +4890,7 @@ export class SessionManager implements ISessionManager {
         }
       }
 
-      // Wire up onAuthRequest to add auth message to conversation and pause execution
-      managed.agent.onAuthRequest = (request) => {
-        sessionLog.info(`Auth request for session ${managed.id}:`, request.type, request.sourceSlug)
-
-        // Create auth-request message
-        const authMessage: Message = {
-          id: generateMessageId(),
-          role: 'auth-request',
-          content: this.getAuthRequestDescription(request),
-          timestamp: this.monotonic(),
-          authRequestId: request.requestId,
-          authRequestType: request.type,
-          authSourceSlug: request.sourceSlug,
-          authSourceName: request.sourceName,
-          authStatus: 'pending',
-          // Copy type-specific fields for credentials
-          ...(request.type === 'credential' && {
-            authCredentialMode: request.mode,
-            authLabels: request.labels,
-            authDescription: request.description,
-            authHint: request.hint,
-            authHeaderName: request.headerName,
-            authHeaderNames: request.headerNames,
-            authSourceUrl: request.sourceUrl,
-            authPasswordRequired: request.passwordRequired,
-          }),
-        }
-
-        // Add to session messages
-        managed.messages.push(authMessage)
-
-        // Store pending auth request for later resolution
-        managed.pendingAuthRequestId = request.requestId
-        managed.pendingAuthRequest = request
-
-        // Interrupt execution (like SubmitPlan)
-        if (managed.isProcessing && managed.agent) {
-          sessionLog.info(`Interrupting for auth request in session ${managed.id}`)
-          managed.agent.interruptForHandoff(AbortReason.AuthRequest)
-          this.recoverPendingSteers(managed)
-          this.setProcessing(managed, false)
-
-          // Release browser overlay + session binding because the agent is paused awaiting user auth.
-          void releaseBrowserOwnershipOnForcedStop(
-            (sid) => this.getBrowserPaneManagerForSession(sid),
-            managed.id,
-          )
-
-          // Send complete event so renderer knows processing stopped (include tokenUsage for real-time updates)
-          this.sendEvent({ type: 'complete', sessionId: managed.id, tokenUsage: managed.tokenUsage, backgroundTasksAlive: this.keepBackgroundTasksAlive }, managed.workspace.id)
-        }
-
-        // Emit auth_request event to renderer
-        this.sendEvent({
-          type: 'auth_request',
-          sessionId: managed.id,
-          message: authMessage,
-          request: request,
-        }, managed.workspace.id)
-
-        // Persist session state
-        this.persistSession(managed)
-
-        // OAuth flow is client-driven via performOAuth() (preload).
-        // The UI calls window.electronAPI.performOAuth() when user clicks "Sign in".
-      }
+      managed.agent.onAuthRequest = request => this.onAgentAuthRequest(managed, request)
 
       // Wire up onSpawnSession to create independent sessions from agent tool calls
       managed.agent.onSpawnSession = async (request) => {
@@ -5114,6 +5203,12 @@ export class SessionManager implements ISessionManager {
               ok: false,
               reason: 'Activation failed — source may be unusable (disabled/unauthenticated) or server build failed. Check session logs.',
             }
+          }
+          const oauthTurn = managed.sourceOAuthTurn
+          if (oauthTurn?.request.sourceSlug === sourceSlug) {
+            if (oauthTurn.toolsReady) return { ok: true, availability: 'immediate' as const }
+            oauthTurn.sourceVerified = true
+            return { ok: true, availability: 'next-turn' as const }
           }
           // Both backends need the current turn to end before new tools are visible:
           // Claude SDK freezes mcpServers at query() start; Pi only picks up new proxy
@@ -7099,6 +7194,7 @@ export class SessionManager implements ISessionManager {
     const sendSpan = perf.span('session.sendMessage', { sessionId })
 
     const workspaceRootPath = managed.workspace.rootPath
+    let receivedOAuthFinal = false
     try {
       const agent = await this.setUpTurnAgent(managed, sendSpan)
 
@@ -7206,6 +7302,17 @@ export class SessionManager implements ISessionManager {
         // Process the event first
         await this.processEvent(managed, event)
 
+        const oauthTurn = managed.sourceOAuthTurn
+        if (oauthTurn?.generation === myGeneration) {
+          if (event.type === 'tool_result' && !event.isError
+              && event.toolName?.startsWith(proxyToolName(oauthTurn.request.sourceSlug, ''))) {
+            oauthTurn.sourceVerified = true
+          }
+          if (event.type === 'text_complete' && !event.isIntermediate && oauthTurn.sourceVerified) {
+            receivedOAuthFinal = true
+          }
+        }
+
         // Fallback: Capture SDK session ID if the onSdkSessionIdUpdate callback didn't fire.
         // Primary capture happens in getOrCreateAgent() via onSdkSessionIdUpdate callback,
         // which immediately flushes to disk. This fallback handles edge cases where the
@@ -7303,8 +7410,12 @@ export class SessionManager implements ISessionManager {
           // The backend also ends a turn the user stopped with `complete`. Reporting that as a
           // completion marked a stopped task step done with no output (found 2026-10-11).
           const stoppedDuringTurn = (managed.stopEpoch ?? 0) !== turnStopEpoch
-          this.onProcessingStopped(sessionId, stoppedDuringTurn ? 'interrupted' : 'complete')
-          return  // Exit function, skip finally block (onProcessingStopped handles cleanup)
+          if (managed.sourceOAuthTurn?.generation === myGeneration) {
+            await this.onProcessingStopped(sessionId, stoppedDuringTurn ? 'interrupted' : 'complete')
+          } else {
+            this.onProcessingStopped(sessionId, stoppedDuringTurn ? 'interrupted' : 'complete')
+          }
+          return
         }
 
         // NOTE: We no longer break early on !isProcessing or stopRequested.
@@ -7385,6 +7496,11 @@ export class SessionManager implements ISessionManager {
         sendSpan.mark('chat.unexpected_exit')
         sendSpan.end()
         this.onProcessingStopped(sessionId, 'interrupted')
+      }
+      const oauthTurn = managed.sourceOAuthTurn
+      if (oauthTurn?.generation === myGeneration) {
+        const stopped = (managed.stopEpoch ?? 0) !== turnStopEpoch
+        oauthTurn.settle(stopped ? 'stopped' : receivedOAuthFinal ? 'complete' : 'incomplete')
       }
     }
   }
@@ -9553,6 +9669,8 @@ export class SessionManager implements ISessionManager {
         // persisted user message so an activation that force-aborted the turn still
         // continues; skip only when there is genuinely nothing to resend (preserves
         // the "no bogus empty resend" intent). See bugfix/session-continuation.
+        if (managed.sourceOAuthTurn?.request.sourceSlug === event.sourceSlug) break
+
         const capturedMessage = event.originalMessage ?? ''
         const resendMessage = capturedMessage.trim()
           ? capturedMessage

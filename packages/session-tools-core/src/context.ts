@@ -422,7 +422,7 @@ export interface SessionToolContext {
   activateSourceInSession?(sourceSlug: string): Promise<{
     ok: boolean;
     reason?: string;
-    availability?: 'next-turn';
+    availability?: 'immediate' | 'next-turn';
   }>;
 
   // ============================================================

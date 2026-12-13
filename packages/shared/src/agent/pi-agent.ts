@@ -1749,6 +1749,10 @@ export class PiAgent extends BaseAgent {
     if (!pending) return;
 
     this.pendingEnsureSessionReady.delete(id);
+    if (typeof msg.errorMessage === 'string') {
+      pending.reject(new Error(msg.errorMessage));
+      return;
+    }
     if (sessionId && this.piSessionId !== sessionId) {
       this.piSessionId = sessionId;
       this.config.onSdkSessionIdUpdate?.(sessionId);
@@ -1887,7 +1891,7 @@ export class PiAgent extends BaseAgent {
    * Ask subprocess to create/verify the primary session (without sending a prompt)
    * and return the active Pi session ID.
    */
-  private async requestEnsureSessionReady(): Promise<string | null> {
+  private async requestEnsureSessionReady(refreshTools = false): Promise<string | null> {
     await this.ensureSubprocess();
 
     const id = `ensure-ready-${++this.rpcIdCounter}`;
@@ -1910,8 +1914,12 @@ export class PiAgent extends BaseAgent {
         },
       });
 
-      this.send({ type: 'ensure_session_ready', id });
+      this.send({ type: 'ensure_session_ready', id, ...(refreshTools && { refreshTools }) });
     });
+  }
+
+  async prepareSourceOAuthResume(): Promise<void> {
+    await this.requestEnsureSessionReady(true);
   }
 
   /**

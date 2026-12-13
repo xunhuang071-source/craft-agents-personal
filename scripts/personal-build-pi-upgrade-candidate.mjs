@@ -7,9 +7,9 @@ import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const [baseArg, outArg, version] = process.argv.slice(2)
+const [baseArg, outArg, version, lockArg] = process.argv.slice(2)
 if (!baseArg || !outArg || !/^wallee-v\d+\.\d+\.\d+-rc\.\d+$/.test(version ?? '')) {
-  throw new Error('Usage: node scripts/personal-build-pi-upgrade-candidate.mjs VERIFIED_BASE_APP NEW_OUTPUT_DIR VERSION')
+  throw new Error('Usage: node scripts/personal-build-pi-upgrade-candidate.mjs VERIFIED_BASE_APP NEW_OUTPUT_DIR VERSION [BASELINE_LOCK]')
 }
 const base = fs.realpathSync(baseArg)
 const out = path.resolve(outArg)
@@ -17,9 +17,10 @@ const app = path.join(out, 'Craft Agents.app')
 if (fs.existsSync(out) || out === '/Applications' || out.startsWith('/Applications/')) {
   throw new Error('Choose a new candidate output directory outside /Applications')
 }
-const baselinePath = path.join(root, 'docs/personal/baselines/wallee-v1.10.0.json')
+const baselinePath = lockArg ? path.resolve(lockArg) : path.join(root, 'docs/personal/baselines/wallee-v1.10.0.json')
 const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'))
 const sdkVersion = '1.9.0'
+const sameSdk = baseline.upstream.piSdk === sdkVersion
 for (const name of ['pi-ai', 'pi-agent-core', 'pi-coding-agent']) {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/@earendil-works', name, 'package.json'), 'utf8'))
   if (manifest.version !== sdkVersion) throw new Error(`Expected ${name} ${sdkVersion}`)
@@ -66,7 +67,10 @@ try {
   lock.acceptance = { version, installedByUser: false, manualReview: 'pending', publicationAuthorizedByUser: false }
   lock.expectedBuild.mainSha256 = sha(main)
   lock.expectedBuild.standardPiSha256 = sha(path.join(piOutput, 'index.js'))
-  for (const file of ['index.js', 'image-resize-worker.js', 'photon_rs_bg.wasm', 'codemode-worker.js', 'quickjs.wasm', 'docs/codemode.md']) {
+  const piFiles = sameSdk
+    ? ['index.js']
+    : ['index.js', 'image-resize-worker.js', 'photon_rs_bg.wasm', 'codemode-worker.js', 'quickjs.wasm', 'docs/codemode.md']
+  for (const file of piFiles) {
     const relative = `${piPath}/${file}`
     const source = path.join(piOutput, file)
     fs.mkdirSync(path.dirname(path.join(app, relative)), { recursive: true })
@@ -81,7 +85,7 @@ try {
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app])
   inventory(app, lockPath, appInventory)
   run('/usr/bin/python3', ['scripts/personal-audit-candidate.py', '--base-app', base, '--app', app,
-    '--baseline-inventory', baseInventory, '--inventory', appInventory, '--out', out, '--scope', 'pi-upgrade'])
+    '--baseline-inventory', baseInventory, '--inventory', appInventory, '--out', out, '--scope', sameSdk ? 'pi-compaction' : 'pi-upgrade'])
   const sourceCommit = run('/usr/bin/git', ['rev-parse', 'HEAD'])
   const sourceDirty = Boolean(run('/usr/bin/git', ['status', '--porcelain']))
   const manifest = { schemaVersion: 1, version, baselineVersion: baseline.version, piSdk: sdkVersion, sourceCommit, sourceDirty,
