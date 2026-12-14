@@ -6,10 +6,10 @@
 
 ## 下载与安装
 
-**当前正式版 [wallee-v1.10.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.10.0)**
+**当前正式版 [wallee-v1.11.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.11.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.10.0/Craft-Agents-wallee-v1.10.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.10.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.11.0/Craft-Agents-wallee-v1.11.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.11.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。
@@ -42,7 +42,7 @@ Antigravity 按需获取当前会话已启用的 MCP 工具说明。新增来源
 
 ### 数据源授权与工具同步
 
-MCP OAuth 可通过源配置中的可选 `mcp.scopes` 请求服务支持的授权范围；未填写时保留默认行为，新增范围需对该源重新授权。关闭源后，下一次请求前更新活动工具列表，保留内置和会话工具；重新启用原工具不重建会话。生成或权限等待期间关闭源后的过期调用会被阻断。Pi 依赖仍为 1.4.0，分支重复 fork 修复不在本版范围内。详见 [实现与验收](docs/personal/SOURCE-SYNC-REVIEW.md)。
+MCP OAuth 可通过源配置中的可选 `mcp.scopes` 请求服务支持的授权范围；未填写时保留默认行为，新增范围需对该源重新授权。关闭源后，下一次请求前更新活动工具列表，保留内置和会话工具；重新启用原工具不重建会话。生成或权限等待期间关闭源后的过期调用会被阻断。MCP 授权完成后，Craft Agents 会等待原对话结束当前轮次，再刷新工具并处理剩余工作。工具刷新失败时会自动重试一次。
 
 ### 图表阅读与预览手势
 
@@ -74,7 +74,7 @@ HTML 当前支持自包含静态文件：内联样式和 data 图片可用，业
 
 ### 个人发行版维护
 
-- 标准 Pi 1.7.0 提供模型运行路径，保留已验证的数据源、MCP、任务和工作流能力。
+- 内置 Pi 1.9.0 默认直接调用已启用的 MCP 工具。原生工具搜索和 Codemode 可按需启用。
 - 文件链接兼容中文、空格、iCloud 路径和行号；普通文件可在 Finder 定位。
 - Pele 图表渲染及展开批注修复。
 - 官方自动更新关闭；采用明确版本、组件锁和手工升级，避免覆盖社区改动。

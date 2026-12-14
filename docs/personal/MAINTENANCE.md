@@ -127,6 +127,12 @@ bash scripts/build-native-antigravity-release.sh
 
 本机 Antigravity 依赖用户自行安装的 `agy` 1.5.15 或更高版本。Craft Agents 提供已启用的 MCP 工具，工具发现和权限检查在会话中运行。等待时间、模型输入量和复测步骤见 [Antigravity 验收记录](ANTIGRAVITY-ACP-REVIEW.md)。
 
+## Pi 1.9.0 与 MCP 授权续跑（2026-12-14，正式版 1.11.0）
+
+正式包使用已安装验收的 `wallee-v1.11.0-rc.2` ZIP 原字节。先以已校验的 `wallee-v1.10.0` 应用构建 Pi 1.9.0 的 rc.1，再以该候选和 [rc.1 组件锁](baselines/wallee-v1.11.0-rc.1.json) 构建授权修复。使用 `scripts/personal-build-pi-upgrade-candidate.mjs BASE_APP NEW_OUTPUT_DIR VERSION BASELINE_LOCK`。第二步只重建主程序和 Pi 子进程。正式组件锁见 [wallee-v1.11.0.json](baselines/wallee-v1.11.0.json)。
+
+授权修复通过模拟 MCP 授权和本机模型夹具验证。覆盖原轮次继续完成、授权后续跑一次、完成结果落盘、刷新失败后重试、以及两次失败后原对话仍可用。回退直接换用前一正式版的应用包，沿用现有用户配置。
+
 ## 每次改动与发布
 
 1. 读取 AGENTS.md、组件锁定和日志；先给用户改动计划。
