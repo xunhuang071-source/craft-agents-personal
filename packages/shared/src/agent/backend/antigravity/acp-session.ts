@@ -44,6 +44,7 @@ export class AntigravitySession {
   private configOptions: ConfigOption[] = [];
   private _id?: string;
   private activeTurn?: Promise<{ stopReason: string }>;
+  private cancelling?: Promise<void>;
   private closing?: Promise<void>;
 
   private constructor(private readonly config: AntigravitySessionConfig, executable: string) {
@@ -99,17 +100,23 @@ export class AntigravitySession {
     }
   }
 
-  async cancel(): Promise<void> {
+  cancel(): Promise<void> {
     const turn = this.activeTurn;
-    if (!turn || !this._id) return;
+    if (!turn || !this._id) return Promise.resolve();
+    return this.cancelling ??= this.cancelTurn(this._id, turn).finally(() => {
+      this.cancelling = undefined;
+    });
+  }
+
+  private async cancelTurn(sessionId: string, turn: Promise<{ stopReason: string }>): Promise<void> {
     this.requests.abort();
-    this.requests = new AbortController();
+    if (!this.closing) this.requests = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        Promise.all([this.transport.notify('session/cancel', { sessionId: this.id }), turn]),
+        Promise.all([this.transport.notify('session/cancel', { sessionId }), turn]),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error('Antigravity did not stop.')), 5000);
+          timer = setTimeout(() => reject(new Error('Antigravity did not stop.')), 10_000);
         }),
       ]);
     } catch {
@@ -157,7 +164,7 @@ export class AntigravitySession {
 
   private async receive(method: string, params: AcpParams): Promise<unknown> {
     if (method === 'session/update') {
-      if (this._id && params.sessionId !== this._id) return;
+      if (this.closing || (this._id && params.sessionId !== this._id)) return;
       const update = params.update as AcpParams | undefined;
       if (!update) return;
       if (update.sessionUpdate === 'config_option_update' && Array.isArray(update.configOptions)) {

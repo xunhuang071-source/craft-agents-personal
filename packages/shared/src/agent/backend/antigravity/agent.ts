@@ -1,4 +1,4 @@
-import type { AgentEvent } from '@craft-agent/core/types';
+import type { AgentEvent, ContextUsageSnapshot } from '@craft-agent/core/types';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { BaseAgent } from '../../base-agent.ts';
@@ -32,7 +32,17 @@ export class AntigravityAgent extends BaseAgent {
   private turnCancelled = false;
   private pendingApprovals = new Map<string, (value: boolean) => void>();
   private activeTools = new Map<string, { name: string; kind?: string; readPath?: string }>();
-  private text = '';
+  private turnHadText = false;
+  private providerMessageId?: string;
+  private assistantSegment?: { id: string; text: string };
+  private promptInFlight = false;
+  private connectionGeneration = 0;
+  private manualCompaction = false;
+  private compactionState: 'idle' | 'in_progress' | 'completed' | 'failed' = 'idle';
+  private lastCompletedCompaction?: string;
+  private waitForPostCompactionStep = false;
+  private supportsCompact = false;
+  private contextUsage?: ContextUsageSnapshot;
 
   constructor(config: BackendConfig) {
     super(config, '');
@@ -83,15 +93,30 @@ export class AntigravityAgent extends BaseAgent {
     const queue = new EventQueue();
     this.queue = queue;
     this.turnCancelled = false;
-    this.text = '';
+    this.turnHadText = false;
+    this.providerMessageId = undefined;
+    this.assistantSegment = undefined;
+    this.manualCompaction = (this.getCurrentTurnUserMessage() ?? message).trim() === '/compact';
+    this.compactionState = 'idle';
+    this.waitForPostCompactionStep = false;
     this.activeTools.clear();
+    let problem: Error | undefined;
     const work = this.runTurn(message, attachments, options).catch(error => {
-      if (!this.turnCancelled) queue.enqueue({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+      problem = error instanceof Error ? error : new Error(String(error));
+      this.connectionGeneration++;
       const session = this.session;
       this.session = undefined;
       void session?.close();
     }).finally(() => {
-      if (this.text) queue.enqueue({ type: 'text_complete', text: this.text });
+      this.finishAssistantSegment();
+      if ((problem || this.turnCancelled) && this.turnHadText) {
+        queue.enqueue({ type: 'info', message: 'This response is incomplete.', persist: true });
+      }
+      this.finishUnconfirmedTools();
+      if (this.manualCompaction && this.compactionState !== 'completed') {
+        queue.enqueue({ type: 'compaction_failed' });
+      }
+      if (problem && !this.turnCancelled) queue.enqueue({ type: 'error', message: problem.message });
       queue.enqueue({ type: 'complete' });
       queue.complete();
     });
@@ -112,6 +137,11 @@ export class AntigravityAgent extends BaseAgent {
     if (session.choices('thought_level').some(option => option.value === level)) {
       await session.choose('thought_level', level);
     }
+    if (this.manualCompaction) {
+      if (this.turnCancelled) return;
+      await this.sendPrompt(session, [{ type: 'text', text: '/compact' }]);
+      return;
+    }
     const sourceContext = this.sourceManager.formatSourceState();
     const plansFolderPath = getSessionPlansPath(this.config.workspace.rootPath, this._sessionId);
     const volatileParts = this.promptBuilder.buildVolatileContextParts({ plansFolderPath }, sourceContext);
@@ -128,10 +158,33 @@ export class AntigravityAgent extends BaseAgent {
         content.push({ type: 'text', text: `Attachment ${attachment.name}: ${attachment.markdownPath ?? path}` });
       }
     }
-    if (!this.turnCancelled) await session.prompt(content);
+    if (!this.turnCancelled) await this.sendPrompt(session, content);
+  }
+
+  private async sendPrompt(session: AntigravitySession, content: AntigravityContent[]): Promise<void> {
+    this.promptInFlight = true;
+    try {
+      const { stopReason } = await session.prompt(content);
+      if (this.turnCancelled) return;
+      if (stopReason !== 'end_turn') throw new Error(`Antigravity ended the response (${stopReason}).`);
+      // agy 1.5.27 can finish /compact without a separate compaction_update.
+      // A normal prompt end does not confirm how much history was compressed.
+      if (this.manualCompaction && this.supportsCompact && this.compactionState === 'idle') {
+        this.publishContext({ usedTokens: null, limitTokens: this.contextUsage?.limitTokens,
+          limitKind: 'context', isEstimate: false, isStale: true });
+        this.queue?.enqueue({ type: 'info',
+          message: 'Antigravity finished /compact. Waiting for updated context usage.', persist: true });
+      }
+    } finally {
+      this.promptInFlight = false;
+    }
   }
 
   private async openProviderSession(): Promise<AntigravitySession> {
+    const generation = ++this.connectionGeneration;
+    this.supportsCompact = false;
+    this.lastCompletedCompaction = undefined;
+    if (this.contextUsage) this.publishContext({ ...this.contextUsage, usedTokens: null, isStale: true });
     const environment = await antigravityEnvironment();
     const pool = this.config.mcpPool;
     let mcpServers: Parameters<typeof AntigravitySession.open>[0]['mcpServers'];
@@ -144,13 +197,21 @@ export class AntigravityAgent extends BaseAgent {
       const url = await this.poolServer.start();
       mcpServers = [{ name: 'craft', type: 'http', url, headers: [{ name: 'Authorization', value: `Bearer ${this.mcpToken}` }] }];
     }
+    const previousSessionId = this.providerSessionId ?? undefined;
     const session = await AntigravitySession.open({
       appVersion: '0.14.1', cwd: this.workingDirectory, environment, profileDirectory: antigravityProfileDirectory,
-      previousSessionId: this.providerSessionId ?? undefined, mcpServers,
+      previousSessionId, mcpServers,
       systemPrompt: [...this.promptBuilder.buildStableContextParts(),
         'Read and follow the Craft source guide before calling its tools. Complete any once-per-session calls required by the guide. After reading it, issue independent calls together. Prefer a directly listed tool. Otherwise, craft call_tool takes {"name":"mcp__source__tool","arguments":{}}. Use names and arguments from <craft_tool_hints> (? means optional) or the guide. Use search_tools({"query":"..."}) only to discover a tool or get its complete schema. These two signatures are complete.'].join('\n\n'),
-      onUpdate: update => this.receiveUpdate(update),
+      onUpdate: update => {
+        if (generation !== this.connectionGeneration) return;
+        if (this.promptInFlight || update.sessionUpdate === 'available_commands_update') this.receiveUpdate(update);
+      },
       onPermission: (tool, options, signal) => this.authorizeNative(tool, options, signal),
+    }).catch(error => {
+      if (!previousSessionId) throw error;
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(`Could not resume the Antigravity conversation. ${reason}`);
     });
     try {
       await session.choose('mode', 'default');
@@ -243,17 +304,94 @@ export class AntigravityAgent extends BaseAgent {
     });
   }
 
+  private publishContext(snapshot: Omit<ContextUsageSnapshot, 'canCompact'>): void {
+    const next = { ...snapshot, canCompact: this.supportsCompact };
+    const previous = this.contextUsage;
+    if (previous?.usedTokens === next.usedTokens && previous.limitTokens === next.limitTokens &&
+        previous.isStale === next.isStale && previous.canCompact === next.canCompact) return;
+    this.contextUsage = next;
+    this.queue?.enqueue({ type: 'context_usage', contextUsage: next });
+  }
+
+  private receiveCompaction(update: AcpParams): void {
+    const queue = this.queue;
+    if (!queue) return;
+    const id = typeof update.compactionId === 'string' ? update.compactionId : undefined;
+    if (id && id === this.lastCompletedCompaction) return;
+    if (update.status === 'in_progress' && this.compactionState !== 'in_progress') {
+      this.compactionState = 'in_progress';
+      queue.enqueue({ type: 'status', message: 'Compacting context…' });
+    } else if (update.status === 'completed' && this.compactionState !== 'completed') {
+      // The existing interface converts a compacting status row into a history entry.
+      if (this.compactionState !== 'in_progress') queue.enqueue({ type: 'status', message: 'Compacting context…' });
+      this.compactionState = 'completed';
+      this.lastCompletedCompaction = id;
+      this.waitForPostCompactionStep = true;
+      this.publishContext({ usedTokens: null, limitTokens: this.contextUsage?.limitTokens,
+        limitKind: 'context', isEstimate: false, isStale: true });
+      queue.enqueue({ type: 'info', message: 'Compacted context to fit within limits',
+        compactionTrigger: this.manualCompaction ? 'manual' : 'auto' });
+    } else if ((update.status === 'failed' || update.status === 'cancelled') && this.compactionState !== 'failed') {
+      this.compactionState = 'failed';
+      queue.enqueue({ type: 'compaction_failed' });
+      queue.enqueue({ type: 'info', message: update.status === 'failed'
+        ? 'Antigravity could not compact the context.' : 'Antigravity cancelled context compaction.' });
+    }
+  }
+
+  private finishAssistantSegment(): void {
+    const segment = this.assistantSegment;
+    if (!segment) return;
+    this.assistantSegment = undefined;
+    this.queue?.enqueue({ type: 'text_complete', text: segment.text, turnId: segment.id });
+  }
+
+  private finishUnconfirmedTools(): void {
+    for (const [id, tool] of this.activeTools) {
+      this.queue?.enqueue({ type: 'tool_result', toolUseId: id, toolName: tool.name, isError: true,
+        result: 'Tool outcome unconfirmed. Verify whether it took effect before repeating it.' });
+    }
+    this.activeTools.clear();
+  }
+
   private receiveUpdate(update: AcpParams): void {
     const queue = this.queue;
+    if (update.sessionUpdate === 'available_commands_update' && Array.isArray(update.availableCommands)) {
+      this.supportsCompact = update.availableCommands.some(command => command?.name === 'compact');
+      if (queue && !this.turnCancelled && this.contextUsage) this.publishContext(this.contextUsage);
+      return;
+    }
     if (!queue || this.turnCancelled) return;
+    if (update.sessionUpdate === 'usage_update') {
+      const { used, size } = update;
+      if (!this.manualCompaction && !this.waitForPostCompactionStep && this.compactionState !== 'in_progress' &&
+          typeof used === 'number' && Number.isFinite(used) && used >= 0 &&
+          typeof size === 'number' && Number.isFinite(size) && size > 0) {
+        this.publishContext({ usedTokens: used, limitTokens: size, limitKind: 'context', isEstimate: false, isStale: false });
+      }
+      return;
+    }
+    if (update.sessionUpdate === 'compaction_update') {
+      this.receiveCompaction(update);
+      return;
+    }
+    if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk' ||
+        update.sessionUpdate === 'tool_call') this.waitForPostCompactionStep = false;
     const content = update.content as { type?: string; text?: string } | undefined;
     if (update.sessionUpdate === 'agent_message_chunk' && content?.type === 'text' && content.text) {
-      this.text += content.text;
-      queue.enqueue({ type: 'text_delta', text: content.text });
+      const messageId = typeof update.messageId === 'string' ? update.messageId : undefined;
+      if (messageId && this.providerMessageId && messageId !== this.providerMessageId) this.finishAssistantSegment();
+      if (messageId) this.providerMessageId = messageId;
+      const segment = this.assistantSegment ??= { id: randomUUID(), text: '' };
+      segment.text += content.text;
+      this.turnHadText = true;
+      queue.enqueue({ type: 'text_delta', text: content.text, turnId: segment.id });
+      return;
     }
     const id = update.toolCallId;
     if (typeof id !== 'string') return;
-    if (update.sessionUpdate === 'tool_call') {
+    if (update.sessionUpdate === 'tool_call' && !this.activeTools.has(id)) {
+      this.finishAssistantSegment();
       const toolName = typeof update.title === 'string' ? update.title : 'Antigravity tool';
       const input = (update.rawInput ?? {}) as Record<string, unknown>;
       this.activeTools.set(id, { name: toolName });
@@ -271,10 +409,11 @@ export class AntigravityAgent extends BaseAgent {
       const path = location?.path ?? input?.Path ?? input?.AbsolutePath;
       if (typeof path === 'string' && path) tool.readPath = expandPath(path, this.workingDirectory);
     }
-    if (update.status === 'completed' || update.status === 'failed') {
+    if (update.status === 'completed' || update.status === 'failed' || update.status === 'cancelled') {
       this.activeTools.delete(id);
       if (tool.readPath && update.status === 'completed') this.prerequisiteManager.trackReadTool({ file_path: tool.readPath });
-      queue.enqueue({ type: 'tool_result', toolName: tool.name, toolUseId: id, result: '', isError: update.status === 'failed' });
+      queue.enqueue({ type: 'tool_result', toolName: tool.name, toolUseId: id,
+        result: update.status === 'cancelled' ? 'Cancelled by Antigravity.' : '', isError: update.status !== 'completed' });
     }
   }
 }

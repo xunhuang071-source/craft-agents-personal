@@ -7577,14 +7577,16 @@ export class SessionManager implements ISessionManager {
       }, managed.workspace.id)
     }
 
-    // Safety timeout: if event loop doesn't complete within 5 seconds, force cleanup
-    // This handles cases where the generator gets stuck
+    // Antigravity owns a 10s cancellation deadline. Allow time to drain its
+    // final text and tool events after closing a CLI that did not acknowledge.
+    const drainTimeoutMs = managed.llmConnection === 'antigravity-local' ? 12_000 : 5000
+    const stopEpoch = managed.stopEpoch
     setTimeout(() => {
-      if (managed.stopRequested && managed.isProcessing) {
+      if (managed.stopEpoch === stopEpoch && managed.stopRequested && managed.isProcessing) {
         sessionLog.warn('Generator did not complete after stop request, forcing cleanup')
         this.onProcessingStopped(sessionId, 'timeout')
       }
-    }, 5000)
+    }, drainTimeoutMs)
 
     // NOTE: We don't clear isProcessing or send complete event here anymore.
     // The event loop will drain remaining events and call onProcessingStopped when done.
@@ -9282,21 +9284,21 @@ export class SessionManager implements ISessionManager {
         // Persist compaction messages so they survive reload. Only a manual
         // command-correlated success marks Accept & Compact ready; automatic
         // compaction and SDK false-success command results must not execute a plan.
-        if (isCompactionComplete) {
-          const compactionMessage: Message = {
+        if (isCompactionComplete || event.persist) {
+          managed.messages.push({
             id: generateMessageId(),
             role: 'info',
             content: event.message,
             timestamp: infoTimestamp,
-            statusType: 'compaction_complete',
-          }
-          managed.messages.push(compactionMessage)
+            statusType: isCompactionComplete ? 'compaction_complete' : undefined,
+          })
 
           if (isManualCompactionComplete) {
             if (managed.pendingPlanExecution) managed.pendingPlanExecution.awaitingCompaction = false
             await markStoredCompactionComplete(managed.workspace.rootPath, sessionId)
             sessionLog.info(`Session ${sessionId}: manual compaction complete, marked pending plan ready`)
           }
+          this.persistSession(managed)
         }
 
         this.sendEvent({

@@ -340,6 +340,7 @@ export interface GroupTurnsOptions {
    * Mirrors the messaging-gateway/renderer.ts lastAssistantText fallback.
    */
   isSessionProcessing?: boolean
+  antigravity?: boolean
 }
 
 /**
@@ -482,7 +483,7 @@ export function groupMessagesByTurn(messages: Message[], options: GroupTurnsOpti
     }
 
     // Info messages with compaction_complete update the matching status activity
-    if (message.role === 'info' && message.statusType === 'compaction_complete') {
+    if (message.role === 'info' && message.statusType === 'compaction_complete' && !options.antigravity) {
       if (currentTurn) {
         const statusIdx = currentTurn.activities.findIndex(
           a => a.type === 'status' && a.statusType === 'compacting'
@@ -502,7 +503,7 @@ export function groupMessagesByTurn(messages: Message[], options: GroupTurnsOpti
     // Error/info/warning messages are standalone
     if (message.role === 'error' || message.role === 'info' || message.role === 'warning') {
       // Flush current turn first (mark as interrupted if info message)
-      const isInterruption = message.role === 'info'
+      const isInterruption = message.role === 'info' && message.statusType !== 'compaction_complete'
       // For error/warning (not info), the previous turn is complete
       if (currentTurn && !isInterruption) currentTurn.isComplete = true
       flushCurrentTurn(isInterruption)
@@ -576,7 +577,7 @@ export function groupMessagesByTurn(messages: Message[], options: GroupTurnsOpti
       // Intermediate messages OR pending messages (don't know yet) are activities, not responses
       // Pending: streaming text where we don't yet know if it's intermediate - treat as intermediate
       // until text_complete arrives with the definitive isIntermediate flag
-      if (message.isIntermediate || message.isPending) {
+      if (message.isIntermediate || (message.isPending && !options.antigravity)) {
         if (!currentTurn) {
           // Start a new turn for this intermediate message
           currentTurn = {
@@ -638,6 +639,7 @@ export function groupMessagesByTurn(messages: Message[], options: GroupTurnsOpti
         text: message.content,
         isStreaming: !!message.isStreaming,
         streamStartTime: message.isStreaming ? message.timestamp : undefined,
+        showImmediately: options.antigravity,
         messageId: message.id,
         annotations: message.annotations,
       }

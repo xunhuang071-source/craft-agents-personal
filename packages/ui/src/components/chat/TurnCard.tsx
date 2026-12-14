@@ -270,6 +270,7 @@ export interface ResponseContent {
   text: string
   isStreaming: boolean
   streamStartTime?: number
+  showImmediately?: boolean
   /** Whether this response is a plan (renders with plan variant) */
   isPlan?: boolean
   /** ID of the underlying message (for branching + annotations) */
@@ -515,7 +516,7 @@ function shouldShowContent(
  */
 function isResponseBuffering(response: ResponseContent | undefined): boolean {
   if (!response) return false
-  if (!response.isStreaming) return false
+  if (!response.isStreaming || response.showImmediately) return false
   const decision = shouldShowContent(response.text, response.isStreaming, response.streamStartTime)
   return !decision.shouldShow
 }
@@ -1397,6 +1398,8 @@ export interface ResponseCardProps {
   isStreaming: boolean
   /** When streaming started - used for buffering timeout calculation */
   streamStartTime?: number
+  /** Render host-batched text without the additional response buffer. */
+  showImmediately?: boolean
   /** Callback to open file in editor */
   onOpenFile?: (path: string) => void
   /** Callback to open URL */
@@ -1659,6 +1662,7 @@ export function ResponseCard({
   text,
   isStreaming,
   streamStartTime,
+  showImmediately = false,
   onOpenFile,
   onOpenUrl,
   onPopOut,
@@ -2443,8 +2447,8 @@ export function ResponseCard({
   // Throttle content updates during streaming for performance
   // Updates immediately when streaming ends to show final content
   useEffect(() => {
-    if (!isStreaming) {
-      // Streaming ended - show final content immediately
+    if (!isStreaming || showImmediately) {
+      // Streaming ended or already batched by the host.
       setDisplayedText(text)
       return
     }
@@ -2464,12 +2468,12 @@ export function ResponseCard({
       }, BUFFER_CONFIG.CONTENT_THROTTLE_MS - elapsed)
       return () => clearTimeout(timeout)
     }
-  }, [text, isStreaming])
+  }, [text, isStreaming, showImmediately])
 
   // Calculate buffering decision based on current text (not displayed text)
   const bufferDecision = useMemo(() => {
-    return shouldShowContent(text, isStreaming, streamStartTime)
-  }, [text, isStreaming, streamStartTime])
+    return shouldShowContent(text, isStreaming && !showImmediately, streamStartTime)
+  }, [text, isStreaming, streamStartTime, showImmediately])
 
   const isCompleted = !isStreaming
   const isBuffering = isStreaming && !bufferDecision.shouldShow
@@ -3219,6 +3223,7 @@ export const TurnCard = React.memo(function TurnCard({
                 text={response.text}
                 isStreaming={response.isStreaming}
                 streamStartTime={response.streamStartTime}
+                showImmediately={response.showImmediately}
                 sessionId={sessionId}
                 onOpenFile={onOpenFile}
                 onOpenUrl={onOpenUrl}
@@ -3251,6 +3256,7 @@ export const TurnCard = React.memo(function TurnCard({
             text={response.text}
             isStreaming={response.isStreaming}
             streamStartTime={response.streamStartTime}
+            showImmediately={response.showImmediately}
             sessionId={sessionId}
             onOpenFile={onOpenFile}
             onOpenUrl={onOpenUrl}
