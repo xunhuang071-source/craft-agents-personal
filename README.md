@@ -6,10 +6,10 @@
 
 ## 下载与安装
 
-**当前正式版 [wallee-v1.11.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.11.0)**
+**当前正式版 [wallee-v1.12.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.12.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.11.0/Craft-Agents-wallee-v1.11.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.11.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.12.0/Craft-Agents-wallee-v1.12.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.12.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。
@@ -50,13 +50,14 @@ Mermaid 嵌入图默认以约 14px 标签等比显示，与正文协调；宽图
 
 ### 图片与 HTML 批注
 
-内置工作台 **0.1.0**，由应用按需启动，退出时回收。
+内置工作台 **0.2.0**，由应用按需启动，退出时回收。
 
 - 图片：涂抹、擦除、矩形、点位、撤销重做、显示/隐藏选区。
-- HTML：精确拖选字符范围；对图片等图形做涂抹、框选或点位批注。
+- HTML 支持精确选中文字、点选元素，以及对图形进行涂抹、框选和点位批注。
 - 草稿在本机保存，可重新打开继续编辑。
 - 每条意见关联原文件 SHA-256、字符范围或原尺寸蒙版，支持 Agent 读取后修改并交付新版。
-- 反馈留在项目目录，应用升级时继续使用。当前回传方式为复制指令到 Agent 对话，尚未提供自动发送或原生批注按钮。
+- 批注在选区旁编辑，点击列表中的批注可定位。底栏按选区、编辑和缩放分组，窄栏按整组换行。
+- 右侧工作台可将批注和局部截图加入当前对话草稿，由用户点击发送。独立窗口可复制回传指令。
 
 工作台无需额外安装 Node 或 npm。macOS 默认安装位置下，可以让 Agent 按以下方式打开文件：
 

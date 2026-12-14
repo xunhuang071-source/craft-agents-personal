@@ -62,9 +62,30 @@ wallee-v1.5.4 沿用已安装的 wallee-v1.5.4-rc.1 原字节。先以 wallee-v1
 
 wallee-v1.6.0 以 wallee-v1.5.4 为基线，用 `scripts/personal-build-pi-upgrade-candidate.mjs` 构建。用户安装候选并确认会话正常后，正式版沿用候选 ZIP 原字节。正式组件锁为 `docs/personal/baselines/wallee-v1.6.0.json`。
 
+## 批注工作台界面与草稿交接（2026-12-14，正式版 1.12.0）
+
+正式版采用 `wallee-v1.12.0-rc.3` 的 ZIP 原字节。已安装应用的完整文件清单与 rc.3 一致。正式组件锁见 [wallee-v1.12.0.json](baselines/wallee-v1.12.0.json)。[rc.2 组件锁](baselines/wallee-v1.12.0-rc.2.json)记录界面和批注交接构建，[rc.3 组件锁](baselines/wallee-v1.12.0-rc.3.json)记录最后的控件样式修订。
+
+候选以 `wallee-v1.11.0` 为冻结基线。工作台模块为 `0.2.0`，沿用反馈格式版本 2。构建覆盖主进程、聊天界面、浏览器页面预加载脚本、工作台资源和随包指南。用 `visual-review-workbench` 范围审计全文件变化。
+
+```sh
+npm --prefix extensions/visual-review ci --ignore-scripts --omit=optional
+node scripts/personal-build-visual-review.mjs VERIFIED_1_11_0_APP NEW_OUTPUT_DIRECTORY NEW_CANDIDATE_VERSION
+node scripts/personal-visual-review-workbench-e2e.mjs CANDIDATE_APP
+```
+
+验收脚本使用临时工作区、合成图片、合成 HTML 和本机模拟模型。它检查批注定位、本机草稿和局部截图，并通过聊天发送按钮验证附件。候选交付供本机验收。
+
+控件样式修订以已校验的 `wallee-v1.12.0-rc.2` 候选目录为输入。构建更新工作台 `index.html` 和资源清单，使用 `visual-review-style` 范围核对全文件差异。
+
+```sh
+node scripts/personal-build-visual-review-style.mjs VERIFIED_RC2_DIRECTORY NEW_OUTPUT_DIRECTORY wallee-v1.12.0-rc.3
+node scripts/personal-visual-review-workbench-e2e.mjs CANDIDATE_APP --control-styles
+```
+
 ## 最小构建
 
-当前 wallee-v1.6.0 作为冻结基线。未来获批改动使用新的候选号和输出目录；仅修改主进程/工作台时可用下面的入口，局部界面修改则使用上一节的 reading 构建脚本：
+以下命令是 wallee-v1.6.0 开发时保留的历史示例。复现该历史版本时，在对应不可变标签中运行该版本的构建脚本。
 
 ```sh
 npm --prefix extensions/visual-review ci --ignore-scripts --omit=optional
