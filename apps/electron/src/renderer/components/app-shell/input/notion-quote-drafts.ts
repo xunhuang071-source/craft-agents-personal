@@ -5,6 +5,7 @@ export interface NotionQuoteDraft extends NotionBrowserQuote {
   id: string
   note: string
   cleared?: boolean
+  reviewKey?: string
 }
 
 export const notionQuoteDrafts = atom<Record<string, readonly NotionQuoteDraft[]>>({})
@@ -18,6 +19,7 @@ export function isAutomaticBrowserSelection(quote: NotionQuoteDraft): boolean {
 
 type QuoteDraftAction =
   | { type: 'append'; quote: NotionQuoteDraft }
+  | { type: 'replace-review'; key: string; quotes: NotionQuoteDraft[] }
   | { type: 'edit'; id: string; note: string }
   | { type: 'remove'; ids: ReadonlySet<string> }
   | { type: 'clear-selections' }
@@ -31,6 +33,13 @@ export const updateNotionQuoteDrafts = atom(null, (get, set, sessionId: string, 
     case 'append':
       next = [...quotes, action.quote]
       break
+    case 'replace-review': {
+      const offset = quotes.findIndex(quote => quote.reviewKey === action.key)
+      const kept = quotes.filter(quote => quote.reviewKey !== action.key)
+      const at = offset === -1 ? kept.length : offset
+      next = [...kept.slice(0, at), ...action.quotes, ...kept.slice(at)]
+      break
+    }
     case 'edit':
       next = quotes.map(quote => quote.id === action.id ? { ...quote, note: action.note } : quote)
       break

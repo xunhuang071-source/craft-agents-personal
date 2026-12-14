@@ -55,13 +55,20 @@ export class RegionEditor {
       this.current = null;
       this.selectedPoint = [x,y];
       this.render();
-      this.onChange({ kind: 'point', x: Math.round(x), y: Math.round(y), width: this.width, height: this.height });
+      this.onChange({ kind: 'point', x: Math.round(x), y: Math.round(y), width: this.width, height: this.height }, 'point');
       return;
     }
-    if (this.current.tool === 'rect' && this.current.points.length < 2) this.current = null;
-    if (this.current) { this.ops.push(this.current); this.current = null; this.redoStack = []; }
+    const tool = this.current.tool;
+    if (tool === 'rect') {
+      const end = this.point(e);
+      const start = this.current.points[0];
+      this.current.points[1] = end;
+      if (Math.abs(end[0] - start[0]) < 1 || Math.abs(end[1] - start[1]) < 1) this.current = null;
+    }
+    const finished = this.current !== null;
+    if (finished) { this.ops.push(this.current); this.current = null; this.redoStack = []; }
     this.render();
-    this.changed();
+    if (finished) this.changed(tool);
   }
   draw(ctx, op) {
     ctx.save();
@@ -101,14 +108,15 @@ export class RegionEditor {
       ctx.beginPath();ctx.arc(x,y,Math.max(8,this.width/100),0,2*Math.PI);ctx.stroke();
     }
   }
-  changed() { this.onChange({ kind: 'region', width: this.width, height: this.height, operations: structuredClone(this.ops) }); }
+  changed(reason) { this.onChange({ kind: 'region', width: this.width, height: this.height, operations: structuredClone(this.ops) }, reason); }
   command(name) {
     this.current = null;
     if (name === 'undo' && this.ops.length) this.redoStack.push(this.ops.pop());
     if (name === 'redo' && this.redoStack.length) this.ops.push(this.redoStack.pop());
     if (name === 'clear') { this.ops = []; this.redoStack = []; this.selectedPoint = null; }
     if (name === 'visibility') this.visible = !this.visible;
-    this.render(); this.changed();
+    this.render();
+    if (name !== 'visibility') this.changed(name);
   }
   restore(ops = []) { this.selectedPoint = null; this.ops = structuredClone(ops); this.redoStack = []; this.current = null; this.render(); }
   export() {

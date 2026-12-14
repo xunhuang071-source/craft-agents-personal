@@ -1,3 +1,4 @@
+import type { NotionBrowserQuote } from '../shared/notion-browser-quote'
 import { createServer, type Server, type IncomingMessage } from 'node:http'
 import { randomUUID, createHash } from 'node:crypto'
 import { mkdir, writeFile, rename, realpath, stat, readFile } from 'node:fs/promises'
@@ -91,26 +92,28 @@ export class VisualReviewHost {
     job.catch(() => this.pending.delete(key))
     return job
   }
-  async readFeedback(pageUrl: string, submissionId: string): Promise<Array<{ text: string; note: string; reference: string; title: string; url: string; kind: 'review' }>> {
-    if (!/^[0-9a-f-]{36}$/.test(submissionId)) return []
+  async readFeedback(pageUrl: string, submissionId: string): Promise<{ key: string; items: Array<{ index: number; quote: NotionBrowserQuote }> } | null> {
+    if (!/^[0-9a-f-]{36}$/.test(submissionId)) return null
     const page = new URL(pageUrl)
     const assetIndex = Number(page.searchParams.get('asset') ?? '0')
     page.search = ''
     page.hash = ''
     const review = this.sessions.get(page.href)
     const source = review?.files[assetIndex]
-    if (!review || !source) return []
+    if (!review || !source) return null
     const reference = join(review.output, `${submissionId}.json`)
-    if ((await stat(reference)).size > 8 * 1024 * 1024) return []
+    if ((await stat(reference)).size > 8 * 1024 * 1024) return null
     const batch = JSON.parse(await readFile(reference, 'utf8'))
-    if (batch.asset?.path !== source || batch.submissionId !== submissionId || !Array.isArray(batch.annotations)) return []
+    if (batch.asset?.path !== source || batch.submissionId !== submissionId || !Array.isArray(batch.annotations)) return null
     const title = source.split(/[\\/]/).at(-1) || source
-    return batch.annotations.slice(0, 100).flatMap((item: { text?: unknown; anchor?: { kind?: string; quote?: string; text?: string; selector?: string; x?: number; y?: number } }, index: number) => {
+    const items = batch.annotations.slice(0, 100).flatMap((item: { text?: unknown; anchor?: { kind?: string; quote?: string; text?: string; selector?: string; x?: number; y?: number } }, index: number) => {
       if (typeof item.text !== 'string' || !item.anchor) return []
       const anchor = item.anchor
       const text = anchor.quote || anchor.text || anchor.selector || (anchor.kind === 'point' ? `点位 (${anchor.x}, ${anchor.y})` : `画面选区 ${index + 1}`)
-      return [{ text, note: item.text, reference, title, url: pageUrl, kind: 'review' }]
+      return [{ index, quote: { text, note: item.text, reference, title, url: pageUrl, kind: 'review' as const } }]
     })
+    const key = createHash('sha256').update(JSON.stringify([review.output, source, batch.asset.revision])).digest('hex')
+    return { key, items }
   }
 
   private launch(key: string, files: string[], output: string): Promise<ReviewLinks> {

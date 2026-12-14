@@ -8,7 +8,7 @@ p.add_argument('--app', required=True)
 p.add_argument('--baseline-inventory', required=True)
 p.add_argument('--inventory', required=True)
 p.add_argument('--out', required=True)
-p.add_argument('--scope', choices=['diagram', 'pi-sdk', 'finder-links', 'visual-review', 'diagram-reading', 'source-sync', 'context-openai', 'pi-compaction', 'oauth-card', 'pi-images', 'session-messages', 'pi-upgrade', 'browser-dock', 'browser-performance', 'browser-selection', 'session-groups', 'session-groups-renderer'], default='diagram')
+p.add_argument('--scope', choices=['diagram', 'pi-sdk', 'finder-links', 'visual-review', 'visual-review-workbench', 'visual-review-style', 'diagram-reading', 'source-sync', 'context-openai', 'pi-compaction', 'oauth-card', 'pi-images', 'session-messages', 'pi-upgrade', 'browser-dock', 'browser-performance', 'browser-selection', 'session-groups', 'session-groups-renderer'], default='diagram')
 a = p.parse_args()
 base, app, out = Path(a.base_app), Path(a.app), Path(a.out)
 old = {e['path']: e for e in json.loads(Path(a.baseline_inventory).read_text())['entries']}
@@ -70,6 +70,15 @@ def allowed(rel):
         return common or rel == 'Contents/Resources/app/resources/pi-agent-server/index.js'
     if a.scope == 'source-sync':
         return common or rel in {'Contents/Resources/app/resources/pi-agent-server/index.js', 'Contents/Resources/app/dist/resources/docs/sources.md'}
+    if a.scope == 'visual-review-style':
+        return ('_CodeSignature/' in rel or rel == executable or
+                rel in {'Contents/Resources/app/dist/resources/visual-review/' + file
+                        for file in ('index.html', 'module-manifest.json')})
+    if a.scope == 'visual-review-workbench':
+        return (common or rel.startswith('Contents/Resources/app/dist/renderer/')
+                or rel.startswith('Contents/Resources/app/dist/resources/visual-review/')
+                or rel in {'Contents/Resources/app/dist/browser-page-preload.cjs',
+                           'Contents/Resources/app/dist/resources/docs/visual-review.md'})
     if a.scope == 'visual-review':
         return common or rel.startswith('Contents/Resources/app/dist/resources/visual-review/') or rel == 'Contents/Resources/app/dist/resources/docs/visual-review.md'
     if a.scope == 'pi-sdk':
@@ -134,7 +143,7 @@ for file in app.rglob('*'):
         for match in re.finditer(pattern, data):
             matched_digest = hashlib.sha256(match.group()).hexdigest()
             reason = review.get((rel, digest, kind, matched_digest))
-            if (a.scope in {'pi-upgrade', 'browser-dock', 'browser-performance', 'browser-selection', 'session-groups', 'session-groups-renderer'} and not reason and kind == 'provider-key'
+            if (a.scope in {'pi-upgrade', 'browser-dock', 'browser-performance', 'browser-selection', 'session-groups', 'session-groups-renderer', 'visual-review-workbench', 'visual-review-style'} and not reason and kind == 'provider-key'
                     and matched_digest == '943b839ecafef60eae285966eb79ba49213426741320e3866181a28b2c7b394d'
                     and rel.startswith('Contents/Resources/app/dist/renderer/assets/') and file.suffix == '.map'
                     and data[max(0, match.start() - 31):match.start()].endswith(b'https://github.com/blog/1375-ta')):

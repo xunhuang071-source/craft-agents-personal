@@ -30,10 +30,11 @@ import {
   type BrowserInstanceInfo,
   type BrowserDockState,
 } from '../shared/types'
-import { NOTION_QUOTE_CHANNEL, VISUAL_REVIEW_IMPORT_CHANNEL, WEB_ANNOTATION_MODE_CHANNEL, WEB_ANNOTATION_CAPTURE_CHANNEL, notionPageUrl, type NotionBrowserQuote } from '../shared/notion-browser-quote'
+import { NOTION_QUOTE_CHANNEL, VISUAL_REVIEW_IMPORT_CHANNEL, WEB_ANNOTATION_MODE_CHANNEL, WEB_ANNOTATION_CAPTURE_CHANNEL, notionPageUrl, type NotionBrowserQuote, type VisualReviewDraftBatch } from '../shared/notion-browser-quote'
 import { CONFIG_DIR, DEFAULT_THEME, loadAppTheme, getAllowRemoteEvaluate } from '@craft-agent/shared/config'
 import { CodedError } from '@craft-agent/shared/protocol'
 import { BrowserRecentPages } from './browser-recent-pages'
+import { parseRouteToNavigationState } from '../shared/route-parser'
 import { getBrowserLiveFxCornerRadii } from '../shared/browser-live-fx'
 import type {
   IBrowserPaneManager,
@@ -454,7 +455,7 @@ export class BrowserPaneManager implements IBrowserPaneManager {
   private readonly lastDockStates = new WeakMap<BrowserWindow, string>()
 
 
-  readVisualReviewFeedback?: (url: string, submissionId: string) => Promise<NotionBrowserQuote[]>
+  readVisualReviewFeedback?: (url: string, submissionId: string) => Promise<{ key: string; items: Array<{ index: number; quote: NotionBrowserQuote }> } | null>
 
   private readonly webAnnotationModes = new WeakMap<BrowserInstance, 'off' | 'element' | 'region'>()
 
@@ -4206,22 +4207,78 @@ export class BrowserPaneManager implements IBrowserPaneManager {
       dock.window.webContents.send(NOTION_QUOTE_CHANNEL, { text, url, title: pageWc.getTitle() || url })
     })
 
-    pageWc.ipc.on(VISUAL_REVIEW_IMPORT_CHANNEL, async (event, submissionId: unknown, assetId: unknown) => {
+    pageWc.ipc.handle(VISUAL_REVIEW_IMPORT_CHANNEL, async (event, submissionId: unknown, assetId: unknown) => {
       const dock = this.dockHosts.get(instance.id)
       if (!dock || dock.window.isDestroyed() || event.senderFrame !== pageWc.mainFrame
-        || typeof submissionId !== 'string' || !Number.isInteger(assetId)) return
-      const group = this.dockedPages.get(dock.window)
-      if (group?.mode !== 'open' || group.activeId !== instance.id) return
+        || typeof submissionId !== 'string' || !/^[0-9a-f-]{36}$/.test(submissionId) || !Number.isInteger(assetId)) return { ok: false }
+      const focusedSession = () => {
+        const route = new URL(dock.window.webContents.getURL()).searchParams.get('route')
+        const state = route ? parseRouteToNavigationState(route) : null
+        return state?.navigator === 'sessions' ? state.details?.sessionId : undefined
+      }
+      const sessionId = focusedSession()
+      if (!sessionId) return { ok: false }
       const currentUrl = pageWc.getURL()
+      const stillDocked = () => !dock.window.isDestroyed() && !pageWc.isDestroyed()
+        && this.dockHosts.get(instance.id) === dock && pageWc.getURL() === currentUrl && focusedSession() === sessionId
+        && this.dockedPages.get(dock.window)?.mode === 'open' && this.dockedPages.get(dock.window)?.activeId === instance.id
+      if (!stillDocked()) return { ok: false }
+      const capture = (index: number | null) => pageWc.executeJavaScript(
+        `window.craftVisualReviewCapture?.(${JSON.stringify(submissionId)}, ${JSON.stringify(index)})`,
+      )
+      let attemptedCapture = false
       try {
         const url = new URL(currentUrl)
         url.searchParams.set('asset', String(assetId))
-        for (const quote of await this.readVisualReviewFeedback?.(url.href, submissionId) ?? []) {
-          if (dock.window.isDestroyed() || group.activeId !== instance.id || pageWc.getURL() !== currentUrl) return
-          dock.window.webContents.send(NOTION_QUOTE_CHANNEL, quote)
+        const feedback = await this.readVisualReviewFeedback?.(url.href, submissionId)
+        if (!feedback?.items.length || !stillDocked()) return { ok: false }
+        const items: NotionBrowserQuote[] = []
+        let missing = 0
+        let capturedBytes = 0
+        for (const { index, quote } of feedback.items) {
+          if (!stillDocked()) return { ok: false }
+          try {
+            attemptedCapture = true
+            const rect = await capture(index)
+            if (!stillDocked()) return { ok: false }
+            if (rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite)) {
+              const zoom = pageWc.getZoomFactor()
+              const bounds = instance.pageView.getBounds()
+              const x = Math.max(0, Math.ceil(rect.x * zoom)), y = Math.max(0, Math.ceil(rect.y * zoom))
+              const width = Math.min(bounds.width, Math.floor((rect.x + rect.width) * zoom)) - x
+              const height = Math.min(bounds.height, Math.floor((rect.y + rect.height) * zoom)) - y
+              if (width > 0 && height > 0) {
+                const image = await pageWc.capturePage({ x, y, width, height })
+                if (!image.isEmpty()) {
+                  const size = image.getSize()
+                  const longest = Math.max(size.width, size.height)
+                  const scaled = longest <= 960 ? image : image.resize(size.width >= size.height ? { width: 960 } : { height: 960 })
+                  const png = scaled.toPNG()
+                  if (capturedBytes + png.length <= 8 * 1024 * 1024) {
+                    capturedBytes += png.length
+                    const name = `批注-${submissionId.slice(0, 8)}-${index + 1}.png`
+                    quote.screenshot = { type: 'image', path: name, name, mimeType: 'image/png', size: png.length, base64: png.toString('base64') }
+                  }
+                }
+              }
+            }
+          } catch (error) {
+            mainLog.warn('[browser-pane] failed to capture visual review target', error)
+          }
+          if (!quote.screenshot) missing++
+          items.push(quote)
         }
+        if (!stillDocked()) return { ok: false }
+        const batch: VisualReviewDraftBatch = { kind: 'review-batch', sessionId, key: feedback.key, items }
+        dock.window.webContents.send(NOTION_QUOTE_CHANNEL, batch)
+        return { ok: true, missing }
       } catch (error) {
         mainLog.warn('[browser-pane] failed to import visual review feedback', error)
+        return { ok: false }
+      } finally {
+        if (attemptedCapture && !pageWc.isDestroyed() && pageWc.getURL() === currentUrl) {
+          await capture(null).catch(() => undefined)
+        }
       }
     })
 

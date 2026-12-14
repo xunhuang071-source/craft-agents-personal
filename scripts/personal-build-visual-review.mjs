@@ -12,12 +12,20 @@ const base=fs.realpathSync(baseArg),out=path.resolve(outArg);
 if(fs.existsSync(out))throw Error('Choose a fresh output directory');
 const parent=fs.realpathSync(path.dirname(out));
 if(parent==='/Applications'||parent.startsWith('/Applications/')||parent===base||parent.startsWith(base+path.sep))throw Error('Output must be outside Applications and the baseline app');
-const baselinePath=path.join(root,'personal-release.json'),baseline=JSON.parse(fs.readFileSync(baselinePath,'utf8'));
-if(!['wallee-v1.3.0','wallee-v1.4.0','wallee-v1.4.1','wallee-v1.5.0'].includes(baseline.version))throw Error('Review and approve the current stable baseline before building');
+const baselinePath=path.join(root,'docs/personal/baselines/wallee-v1.11.0.json');
+const baseline=JSON.parse(fs.readFileSync(baselinePath,'utf8'));
+const rendererPath='Contents/Resources/app/dist/renderer';
+const pagePreloadPath='Contents/Resources/app/dist/browser-page-preload.cjs';
 const runtime='Contents/Resources/app',main=`${runtime}/dist/main.cjs`;
 const fixture=fs.mkdtempSync(path.join(os.tmpdir(),'craft-review-build-'));
-const env={HOME:fixture,USERPROFILE:fixture,CRAFT_CONFIG_DIR:path.join(fixture,'config'),PATH:'/usr/bin:/bin:/usr/sbin:/sbin',TMPDIR:os.tmpdir()};
+const env={HOME:fixture,USERPROFILE:fixture,CRAFT_CONFIG_DIR:path.join(fixture,'config'),PATH:'/usr/bin:/bin:/usr/sbin:/sbin',TMPDIR:os.tmpdir(),NODE_OPTIONS:'--max-old-space-size=6144'};
 const hash=file=>crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+function treeHash(directory){
+ const files=fs.readdirSync(directory,{recursive:true}).filter(file=>fs.statSync(path.join(directory,file)).isFile()).sort();
+ const digest=crypto.createHash('sha256');
+ for(const file of files)digest.update(file).update('\0').update(Buffer.from(hash(path.join(directory,file)),'hex'));
+ return digest.digest('hex');
+}
 function run(command,args){const r=spawnSync(command,args,{cwd:root,env,encoding:'utf8',maxBuffer:32*1024*1024});if(r.error||r.status!==0)throw Error(`${path.basename(command)}: ${r.error||r.stderr||r.stdout}`);return r.stdout.trim();}
 try{
  const esbuild=path.join(root,'node_modules/.bin/esbuild');
@@ -27,12 +35,18 @@ try{
  const bundle=path.join(fixture,'main.cjs');
  const defines=['SLACK_OAUTH_CLIENT_ID','SLACK_OAUTH_CLIENT_SECRET','MICROSOFT_OAUTH_CLIENT_ID','MICROSOFT_OAUTH_CLIENT_SECRET','SENTRY_ELECTRON_INGEST_URL','CRAFT_DEV_RUNTIME'].map(k=>`--define:process.env.${k}=""`);
  run(esbuild,['apps/electron/src/main/index.ts','--bundle','--platform=node','--format=cjs',`--outfile=${bundle}`,'--external:electron','--alias:node-fetch=./apps/electron/src/main/shims/node-fetch.cjs','--alias:abort-controller=./apps/electron/src/main/shims/abort-controller.cjs',...defines]);
+ const renderer=path.join(fixture,'renderer');
+ const pagePreload=path.join(fixture,'browser-page-preload.cjs');
+ run(process.execPath,['node_modules/vite/bin/vite.js','build','--config','apps/electron/vite.config.ts','--outDir',renderer,'--emptyOutDir']);
+ run(esbuild,['apps/electron/src/preload/browser-page.ts','--bundle','--platform=node','--format=cjs',`--outfile=${pagePreload}`,'--external:electron']);
  const resourceOutput=path.join(fixture,'visual-review');
  run(process.execPath,['extensions/visual-review/build.mjs',resourceOutput]);
  fs.mkdirSync(out);
  const app=path.join(out,'Craft Agents.app');
- fs.cpSync(base,app,{recursive:true,preserveTimestamps:true,verbatimSymlinks:true,filter:source=>path.relative(base,source)!==main});
+ fs.cpSync(base,app,{recursive:true,preserveTimestamps:true,verbatimSymlinks:true,filter:source=>{const relative=path.relative(base,source);return relative!==main&&relative!==rendererPath&&!relative.startsWith(rendererPath+path.sep);}});
  fs.copyFileSync(bundle,path.join(app,main));
+ fs.cpSync(renderer,path.join(app,rendererPath),{recursive:true});
+ fs.copyFileSync(pagePreload,path.join(app,pagePreloadPath));
  const destination=path.join(app,runtime,'dist/resources/visual-review');
  fs.cpSync(resourceOutput,destination,{recursive:true});
  fs.copyFileSync(path.join(root,'extensions/visual-review/BUNDLED-GUIDE.md'),path.join(app,runtime,'dist/resources/docs/visual-review.md'));
@@ -40,12 +54,19 @@ try{
  run('/usr/bin/codesign',['--verify','--deep','--strict',app]);
  const module=JSON.parse(fs.readFileSync(path.join(destination,'module-manifest.json'),'utf8'));
  const mainSha256=hash(path.join(app,main));
- const lock={...baseline,version,expectedBuild:{...baseline.expectedBuild,mainSha256},visualReview:{version:module.version,feedbackSchemaVersion:module.feedbackSchemaVersion,moduleManifestSha256:hash(path.join(destination,'module-manifest.json'))}};
+ const lock=structuredClone(baseline);
+ lock.version=version;
+ lock.previousAcceptance=baseline.acceptance;
+ lock.acceptance={version,installedByUser:false,manualReview:'pending',publicationAuthorizedByUser:false};
+ lock.expectedBuild.mainSha256=mainSha256;
+ lock.frozen.rendererTreeSha256=treeHash(renderer);
+ lock.frozen.files[pagePreloadPath]=hash(pagePreload);
+ lock.visualReview={version:module.version,feedbackSchemaVersion:module.feedbackSchemaVersion,moduleManifestSha256:hash(path.join(destination,'module-manifest.json'))};
  const lockPath=path.join(out,'component-lock.json');fs.writeFileSync(lockPath,JSON.stringify(lock,null,2)+'\n');
  const inventory=path.join(out,'application-files.json');
  run('/usr/bin/python3',['scripts/personal-app-inventory.py','--app',app,'--lock',lockPath,'--output',inventory]);
  fs.copyFileSync(baseInventory,path.join(out,'baseline-application-files.json'));
- run('/usr/bin/python3',['scripts/personal-audit-candidate.py','--base-app',base,'--app',app,'--baseline-inventory',baseInventory,'--inventory',inventory,'--out',out,'--scope','visual-review']);
+ run('/usr/bin/python3',['scripts/personal-audit-candidate.py','--base-app',base,'--app',app,'--baseline-inventory',baseInventory,'--inventory',inventory,'--out',out,'--scope','visual-review-workbench']);
  const manifest={schemaVersion:1,version,baselineVersion:baseline.version,mainSha256,visualReview:lock.visualReview,sourceCommit:run('/usr/bin/git',['rev-parse','HEAD']),sourceDirty:!!run('/usr/bin/git',['status','--porcelain']),installed:false,published:false};
  fs.writeFileSync(path.join(out,'candidate-manifest.json'),JSON.stringify(manifest,null,2)+'\n');
  console.log(app);

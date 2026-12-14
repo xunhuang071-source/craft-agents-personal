@@ -73,3 +73,19 @@ describe('Clearing automatic browser selections', () => {
     expect(visible().map(draft => draft.id)).toEqual(['arrived-after-submit'])
   })
 })
+
+test('reimport updates only its visual review batch and keeps screenshot attachments', () => {
+  const { store, sessionId, otherSessionId, append, visible } = setup()
+  const importReview = (id: string) => store.set(updateNotionQuoteDrafts, sessionId, {
+    type: 'replace-review', key: 'artwork-version', quotes: [{ ...quote(id, 'review'), reviewKey: 'artwork-version',
+      screenshot: { type: 'image', path: 'mark.png', name: 'mark.png', mimeType: 'image/png', size: 3, base64: 'AAAA' } }],
+  })
+  append(quote('automatic'))
+  importReview('first')
+  append(quote('other-asset','review'))
+  append(quote('other-session'), otherSessionId)
+  importReview('updated')
+  expect(visible().map(draft => draft.id)).toEqual(['automatic', 'updated', 'other-asset'])
+  expect(visible()[1]?.screenshot?.name).toBe('mark.png')
+  expect(visible(otherSessionId).map(draft => draft.id)).toEqual(['other-session'])
+})

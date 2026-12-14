@@ -26,12 +26,42 @@ if (window.top === window && notionPageUrl(location.href)) {
 }
 
 if (window.top === window && location.protocol === 'http:' && location.hostname === '127.0.0.1') {
+  window.addEventListener('DOMContentLoaded', () => {
+    if (document.getElementById('workbench') && document.getElementById('add-to-chat')) {
+      document.documentElement.dataset.craftReviewDesktop = 'true'
+    }
+  }, { once: true })
+  let waitingForBatch = false
+  let prepareTimeout: number | undefined
+  const report = (result: { ok: boolean; missing?: number }) => {
+    window.dispatchEvent(new CustomEvent('craft:review-import-result', { detail: JSON.stringify(result) }))
+  }
   window.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return
-    const button = event.target.closest<HTMLButtonElement>('button#add-to-chat[data-submission-id]')
-    if (!button || button.disabled) return
-    ipcRenderer.send(VISUAL_REVIEW_IMPORT_CHANNEL, button.dataset.submissionId, Number(button.dataset.assetId))
+    const button = event.target.closest<HTMLButtonElement>('button#add-to-chat')
+    if (!button || button.disabled || !document.getElementById('workbench')) return
+    waitingForBatch = true
+    clearTimeout(prepareTimeout)
+    prepareTimeout = window.setTimeout(() => {
+      waitingForBatch = false
+      report({ ok: false })
+    }, 30_000)
   }, true)
+  window.addEventListener('craft:review-batch-cancelled', () => {
+    waitingForBatch = false
+    clearTimeout(prepareTimeout)
+  })
+  window.addEventListener('craft:review-batch-ready', async event => {
+    if (!waitingForBatch || !(event instanceof CustomEvent) || typeof event.detail !== 'string' || event.detail.length > 200) return
+    waitingForBatch = false
+    clearTimeout(prepareTimeout)
+    try {
+      const { id, assetId } = JSON.parse(event.detail)
+      report(await ipcRenderer.invoke(VISUAL_REVIEW_IMPORT_CHANNEL, id, assetId))
+    } catch {
+      report({ ok: false })
+    }
+  })
 }
 
 if (window.top === window && ['http:', 'https:'].includes(location.protocol)) {

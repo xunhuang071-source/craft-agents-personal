@@ -389,7 +389,7 @@ app.whenReady().then(async () => {
     visualReviewHost = new VisualReviewHost({
       configDirectory: CONFIG_DIR,
       resourcesDirectory: reviewResources,
-      version: '0.1.0',
+      version: '0.2.0',
       spawnWorker: (entry, args) => utilityProcess.fork(entry, args, {
         stdio: 'pipe', serviceName: 'Craft Visual Review',
         env: { PATH: '/usr/bin:/bin', TMPDIR: process.env.TMPDIR || '/tmp', CRAFT_VISUAL_REVIEW_BUNDLED: '1' },
@@ -487,7 +487,7 @@ app.whenReady().then(async () => {
     // Initialize browser pane manager (always — even in headless, for deps wiring)
     browserPaneManager = new BrowserPaneManager()
     browserPaneManager.setWindowManager(windowManager)
-    browserPaneManager.readVisualReviewFeedback = async (url, id) => await visualReviewHost?.readFeedback(url, id) ?? []
+    browserPaneManager.readVisualReviewFeedback = async (url, id) => await visualReviewHost?.readFeedback(url, id) ?? null
     browserPaneManager.registerToolbarIpc()
     browserPaneManager.registerCapabilityIpc()
     ipcMain.handle('browser-dock:open-target', (event, target: string, kind: 'url' | 'html') => {

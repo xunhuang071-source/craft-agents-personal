@@ -533,6 +533,13 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   useEffect(() => {
     if (!quoteSessionId || !isFocusedPanel || !window.electronAPI.browserDock) return
     return window.electronAPI.browserDock.onNotionQuote?.(quote => {
+      if (quote.kind === 'review-batch') {
+        if (quote.sessionId !== quoteSessionId) return
+        updateNotionDrafts(quoteSessionId, { type: 'replace-review', key: quote.key, quotes: quote.items.map(item => ({
+          ...item, id: crypto.randomUUID(), note: item.note ?? '', reviewKey: quote.key,
+        })) })
+        return
+      }
       const draft = { ...quote, id: crypto.randomUUID(), note: quote.note ?? '' }
       updateNotionDrafts(quoteSessionId, { type: 'append', quote: draft })
     })
@@ -1289,10 +1296,12 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     const hasBaseMessage = message.trim().length > 0
     // Read the current draft even when submission occurs before the next React render.
     const quotesAtSubmit = (quoteSessionId ? store.get(notionQuoteDrafts)[quoteSessionId] : undefined) ?? emptyNotionQuotes
+    const visibleQuotes = quotesAtSubmit.filter(quote => !quote.cleared)
+    const screenshots = visibleQuotes.flatMap(quote => quote.screenshot ? [quote.screenshot] : [])
     const followUpSection = formatFollowUpSection([
       ...pendingFollowUpAnnotations,
-      ...quotesAtSubmit.filter(quote => !quote.cleared).map(({ text, note, title, url, kind, reference }) => ({
-        selectedText: text, note, source: { title, url, kind, reference },
+      ...visibleQuotes.map(({ text, note, title, url, kind, reference, screenshot }) => ({
+        selectedText: screenshot ? `${text}\n局部截图 ${screenshot.name}` : text, note, source: { title, url, kind, reference },
       })),
     ], { includeTopSeparator: hasBaseMessage })
     if (!hasBaseMessage && !followUpSection && !attachments?.length) return
@@ -1303,7 +1312,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
 
     // Force stick-to-bottom when user sends a message
     isStickToBottomRef.current = true
-    onSendMessage(normalizedMessage, attachments, skillSlugs)
+    onSendMessage(normalizedMessage, screenshots.length ? [...(attachments ?? []), ...screenshots] : attachments, skillSlugs)
     if (quotesAtSubmit.length) removeNotionQuotes(new Set(quotesAtSubmit.map(quote => quote.id)))
 
     // Persist sent marker on follow-up annotations so TurnCard can distinguish
@@ -2080,6 +2089,10 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
               <blockquote data-notion-quote-text className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words border-l-2 border-border pl-2 select-text">
                 {editingNotionQuote.text}
               </blockquote>
+              {editingNotionQuote.reviewKey && (editingNotionQuote.screenshot ? (
+                <img className="max-h-32 max-w-full rounded border border-border object-contain"
+                  src={`data:image/png;base64,${editingNotionQuote.screenshot.base64}`} alt={t('chat.reviewScreenshot')} />
+              ) : <p>{t('chat.reviewScreenshotMissing')}</p>)}
             </div>
           )}
           onDraftChange={note => setNotionEditor({ ...activeNotionEditor, note })}

@@ -279,6 +279,8 @@
   "chat.showTechnicalDetails": "显示技术详情",
   "chat.sourcesCount": "{{count}} 个数据源",
   "chat.sourcesTooltip": "数据源",
+  "chat.reviewScreenshot": "批注局部截图",
+  "chat.reviewScreenshotMissing": "未取得局部截图",
   "chat.stopResponse": "停止回复",
   "chat.stopTask": "停止任务",
   "chat.tapToType": "点击输入",

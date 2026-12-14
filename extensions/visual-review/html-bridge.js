@@ -30,14 +30,14 @@ export async function installHtmlReview(RegionEditor, channel) {
     }).slice(0,24).map(e=>({selector:selector(e),tag:e.localName,text:(e.textContent||e.getAttribute('alt')||'').slice(0,300),bbox:bounds(e),
       ...(e instanceof HTMLImageElement?{image:{naturalWidth:e.naturalWidth,naturalHeight:e.naturalHeight,objectFit:getComputedStyle(e).objectFit,objectPosition:getComputedStyle(e).objectPosition}}:{})}));
   }
-  const editor=new RegionEditor(overlay,width,height,value=>{
+  const editor=new RegionEditor(overlay,width,height,(value,reason)=>{
     if(value.kind==='point'){
       overlay.style.pointerEvents='none';
       const element=document.elementFromPoint(value.x-scrollX,value.y-scrollY);
       overlay.style.pointerEvents='auto';
       value.elements=element?[{selector:selector(element),tag:element.localName,bbox:bounds(element),text:(element.textContent||element.getAttribute('alt')||'').slice(0,300)}]:[];
     }
-    post({type:'anchor',anchor:{...value,space:'html-document',viewport}});
+    post({type:'anchor',anchor:{...value,space:'html-document',viewport},reason});
   });
   function captureText(){
     if(mode!=='text-range')return;
@@ -60,6 +60,16 @@ export async function installHtmlReview(RegionEditor, channel) {
   document.documentElement.append(highlight);
   const markerLayer=document.createElement('div');
   document.documentElement.append(markerLayer);
+  const reportScroll=()=>post({type:'scroll',x:scrollX,y:scrollY});
+  addEventListener('scroll',reportScroll,{passive:true});
+  let captureState;
+  const endCapture=()=>{
+    if(!captureState)return;
+    const {x,y}=captureState;
+    captureState=undefined;
+    overlay.hidden=markerLayer.hidden=false;
+    scrollTo({left:x,top:y,behavior:'instant'});
+  };
   document.addEventListener('pointermove',event=>{
     if(mode!=='element'||!root.contains(event.target)){highlight.style.display='none';return;}
     const rect=event.target.getBoundingClientRect();
@@ -91,11 +101,24 @@ export async function installHtmlReview(RegionEditor, channel) {
       overlay.style.cursor=mode==='brush'||mode==='erase'?`url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='${Math.min(120,data.size+4)}' height='${Math.min(120,data.size+4)}'><circle cx='50%' cy='50%' r='${Math.min(58,data.size/2)}' fill='none' stroke='black'/></svg>`)}") ${Math.min(60,(data.size+4)/2)} ${Math.min(60,(data.size+4)/2)}, crosshair`:'crosshair';
     }
     if(data.type==='scroll-anchor')scrollBy(0,data.delta);
+    if(data.type==='locate'||data.type==='capture'){
+      const {box}=data;
+      if(data.type==='capture'){
+        captureState??={x:scrollX,y:scrollY};
+        overlay.hidden=markerLayer.hidden=true;
+        highlight.style.display='none';
+        getSelection()?.removeAllRanges();
+      }
+      scrollTo({left:box.x+box.width/2-innerWidth/2,top:box.y+box.height/2-innerHeight/2,behavior:'instant'});
+      requestAnimationFrame(()=>requestAnimationFrame(()=>post({type:'located',requestId:data.requestId,x:scrollX,y:scrollY})));
+    }
+    if(data.type==='end-capture')endCapture();
+    if(data.type==='theme')document.documentElement.style.setProperty('--review-accent',data.accent);
     if(data.type==='markers'){
       markerLayer.replaceChildren();
       for(const {x,y,index} of data.markers){
         const button=document.createElement('button');button.type='button';button.textContent=String(index+1);button.title=`编辑批注 ${index+1}`;
-        Object.assign(button.style,{position:'absolute',left:x+'px',top:y+'px',zIndex:'2147483647',border:'1px solid white',borderRadius:'50%',background:'#6851b7',color:'white',width:'30px',height:'30px',cursor:'pointer',font:'600 14px system-ui'});
+        Object.assign(button.style,{position:'absolute',left:x+'px',top:y+'px',zIndex:'2147483647',border:'1px solid white',borderRadius:'50%',background:'var(--review-accent, #6851b7)',color:'white',width:'30px',height:'30px',cursor:'pointer',font:'600 14px system-ui'});
         button.onclick=()=>post({type:'marker',index});markerLayer.append(button);
       }
     }

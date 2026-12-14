@@ -31,7 +31,7 @@ function createMockWebContents() {
     }
   }
   return {
-    ipc: { on: mock(() => {}) },
+    ipc: { on: mock(() => {}), handle: mock(() => {}) },
     id: nextMockWebContentsId++,
     userAgent: 'Mock Chrome Electron/99.0.0',
     session: {},
