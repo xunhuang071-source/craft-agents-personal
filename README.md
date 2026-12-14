@@ -6,10 +6,10 @@
 
 ## 下载与安装
 
-**当前正式版 [wallee-v1.12.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.12.0)**
+**当前正式版 [wallee-v1.13.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.13.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.12.0/Craft-Agents-wallee-v1.12.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.12.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.13.0/Craft-Agents-wallee-v1.13.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.13.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。
@@ -22,7 +22,7 @@
 
 安装 Antigravity CLI 1.5.15 或更高版本，在终端运行 `agy` 并登录。回到 Craft Agents 的「设置 → AI」，打开本机 Antigravity 设置并检测连接。新对话的模型选择器在「本地」分组显示可用模型。
 
-Antigravity 按需获取当前会话已启用的 MCP 工具说明。新增来源在同一对话的下一条消息可用。Notion 只读对照中，等待时间中位数缩短 25.4%，模型输入量中位数减少 44.1%。[版本日志](docs/personal/CHANGELOG.md)
+Antigravity 的正文和工具进度逐步显示。模型菜单显示会话上下文用量。支持 `/compact` 的会话可以从聊天里发起压缩。停止后保留已收到的正文，下一条消息尝试恢复原会话。 [版本日志](docs/personal/CHANGELOG.md)
 
 ### 单层子对话
 

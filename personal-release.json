@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "wallee-v1.12.0",
+  "version": "wallee-v1.13.0",
   "repository": "https://github.com/xunhuang071-source/craft-agents-personal",
   "platform": "darwin-arm64",
   "applicationId": "com.lukilabs.craft-agent",
@@ -14,11 +14,11 @@
     "oauthDefines": "empty; user credentials are never build inputs"
   },
   "expectedBuild": {
-    "mainSha256": "843ae4232cbddcdc4160d975a32f53ac5ad92d2dad8d04b960ea5dc49f1536c2",
+    "mainSha256": "6f6838faad1c4c62ef2b35ebf1cd2da050088cac5609f8422ef318be033d1c15",
     "standardPiSha256": "5b4b95c1321cf9e1d2ae9c197d454279421cfef16da120ccf0d1c91b96b9cd90"
   },
   "frozen": {
-    "rendererTreeSha256": "9ca14b01909825f03e6c04be9ce6dc2c7247c0a2308838531161400139904960",
+    "rendererTreeSha256": "38c4fa7beeadd3349a546aa2ddec67733ce17384ee90b1de82067c7ee33e0bbd",
     "infoPlistSha256": "23f4b5895fbad9212625548867e7b120557536d2e56b24fe96a9ad65419b2dc1",
     "files": {
       "Contents/Resources/app/dist/bootstrap-preload.cjs": "bd5a211eb3883028563666ebe5a5071d95ab0ecd88a8d68daa9311c4351f8100",
@@ -56,19 +56,19 @@
     }
   },
   "previousAcceptance": {
-    "version": "wallee-v1.11.0",
-    "candidateVersion": "wallee-v1.11.0-rc.2",
-    "installedByUser": true,
-    "acceptedOn": "2026-12-14",
-    "manualReview": "The user confirmed installation. The installed application files and links match the release candidate; a copy without Finder extended attributes passes strict signature verification.",
-    "publicationAuthorizedByUser": true
-  },
-  "acceptance": {
     "version": "wallee-v1.12.0",
     "candidateVersion": "wallee-v1.12.0-rc.3",
     "installedByUser": true,
     "acceptedOn": "2026-12-14",
     "manualReview": "The user authorized release. The installed application inventory matches rc.3, and its copy without Finder attributes passed strict signature verification. The release uses the original candidate ZIP bytes.",
+    "publicationAuthorizedByUser": true
+  },
+  "acceptance": {
+    "version": "wallee-v1.13.0",
+    "candidateVersion": "wallee-v1.13.0-rc.1",
+    "installedByUser": true,
+    "acceptedOn": "2026-12-15",
+    "manualReview": "The installed application matched the full candidate inventory. Strict application signatures and the candidate ZIP were verified. The formal release uses the original candidate ZIP bytes.",
     "publicationAuthorizedByUser": true
   },
   "piSdkUpgrade": {
@@ -108,7 +108,7 @@
     "scope": "this repository, its release history and code-only distribution artifacts",
     "officialActionsEnabled": false,
     "userProfileIncluded": false,
-    "latestAuthorizedRelease": "wallee-v1.12.0"
+    "latestAuthorizedRelease": "wallee-v1.13.0"
   },
   "readingUpdate": {
     "baselineVersion": "wallee-v1.4.0",
@@ -240,5 +240,14 @@
     "compiledSourceCommit": "921fe22dc7b04463997cf512842486e02715a6b1",
     "scope": "main, renderer, browser page preload and bundled visual review; final candidate changes the workbench HTML and its manifest",
     "releasedIn": "wallee-v1.12.0"
+  },
+  "antigravityReliabilityUpdate": {
+    "baselineVersion": "wallee-v1.12.0",
+    "candidateVersion": "wallee-v1.13.0-rc.1",
+    "scope": "main and renderer",
+    "compiledSourceCommit": "37088de417a34d1f0910e48569884931dd8440df",
+    "buildScript": "scripts/personal-build-antigravity-candidate.mjs",
+    "archiveSha256": "c37d29dfbf01ad3eaf77c64c841487bde859b3894b6c86c7805cfa740222d587",
+    "releasedIn": "wallee-v1.13.0"
   }
 }

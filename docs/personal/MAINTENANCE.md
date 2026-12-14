@@ -62,6 +62,17 @@ wallee-v1.5.4 沿用已安装的 wallee-v1.5.4-rc.1 原字节。先以 wallee-v1
 
 wallee-v1.6.0 以 wallee-v1.5.4 为基线，用 `scripts/personal-build-pi-upgrade-candidate.mjs` 构建。用户安装候选并确认会话正常后，正式版沿用候选 ZIP 原字节。正式组件锁为 `docs/personal/baselines/wallee-v1.6.0.json`。
 
+## Antigravity 回复流与上下文（2026-12-15，正式版 1.13.0）
+
+以 `wallee-v1.12.0` 为基线重建主进程和界面。用户安装的应用与 `wallee-v1.13.0-rc.1` 文件清单逐项匹配，正式版沿用候选 ZIP 原字节。正式组件锁见 [wallee-v1.13.0.json](baselines/wallee-v1.13.0.json)。
+
+```sh
+node scripts/personal-build-antigravity-candidate.mjs VERIFIED_1_12_0_APP NEW_OUTPUT_DIRECTORY wallee-v1.13.0-rc.1 docs/personal/baselines/wallee-v1.12.0.json both
+python3 scripts/personal-antigravity-ui-test.py CANDIDATE_APP RESULT_JSON --candidate
+```
+
+本地模拟覆盖正文与工具显示、停止确认及超时、原会话续接、压缩记录和过期用量。真实连接的只读对照使用合成资料。需要复测时使用 `scripts/personal-benchmark-antigravity.ts`，并沿用已授权的本地连接。
+
 ## 批注工作台界面与草稿交接（2026-12-14，正式版 1.12.0）
 
 正式版采用 `wallee-v1.12.0-rc.3` 的 ZIP 原字节。已安装应用的完整文件清单与 rc.3 一致。正式组件锁见 [wallee-v1.12.0.json](baselines/wallee-v1.12.0.json)。[rc.2 组件锁](baselines/wallee-v1.12.0-rc.2.json)记录界面和批注交接构建，[rc.3 组件锁](baselines/wallee-v1.12.0-rc.3.json)记录最后的控件样式修订。
