@@ -1,6 +1,7 @@
 import { MermaidAnnotationContext } from '../annotations/MermaidAnnotationContext'
 import { captureMermaidSelection } from '../annotations/mermaid-annotations'
 import * as React from 'react'
+import { registerChatDraft, type SavedNote } from '../annotations/chat-draft'
 import { useMemo, useEffect, useRef, useCallback, useState } from 'react'
 import i18n from 'i18next'
 import { useTranslation } from 'react-i18next'
@@ -2060,16 +2061,38 @@ export function ResponseCard({
     text,
   ])
 
-  const handleSubmitFollowUp = useCallback((note: string) => {
-    void saveFollowUp(note)
+  const saving = useRef<Promise<SavedNote | null> | null>(null)
+  const saveOnce = useCallback((note: string) => {
+    if (!saving.current) saving.current = saveFollowUp(note).finally(() => { saving.current = null })
+    return saving.current
   }, [saveFollowUp])
+  const handleSubmitFollowUp = useCallback((note: string) => {
+    if (note.trim()) void saveOnce(note)
+    else closeSelectionMenu()
+  }, [saveOnce, closeSelectionMenu])
+
+  const editingChat = !!onSaveAndSendFollowUp && isSelectionMenuVisible &&
+    selectionMenuView === 'confirm-follow-up' && followUpMode === 'edit'
+  const changed = editingChat && followUpDraft.trim() &&
+    followUpDraft.trim() !== (activeAnnotation ? getAnnotationNoteText(activeAnnotation) : '')
+  const autoSave = useRef<(() => Promise<SavedNote | null>) | undefined>(undefined)
+  React.useLayoutEffect(() => {
+    autoSave.current = changed ? () => saveOnce(followUpDraft) : undefined
+    if (!sessionId || !autoSave.current) return
+    return registerChatDraft(sessionId, autoSave.current)
+  }, [sessionId, changed, saveOnce, followUpDraft])
+  React.useLayoutEffect(() => () => { void autoSave.current?.() }, [sessionId])
+  const dismissChat = () => {
+    if (autoSave.current) void autoSave.current()
+    else closeSelectionMenu()
+  }
 
   const handleSubmitAndSendFollowUp = useCallback((note: string) => {
-    void saveFollowUp(note).then((savedFollowUp) => {
+    void saveOnce(note).then((savedFollowUp) => {
       if (!savedFollowUp) return
       onSaveAndSendFollowUp?.(savedFollowUp)
     })
-  }, [saveFollowUp, onSaveAndSendFollowUp])
+  }, [saveOnce, onSaveAndSendFollowUp])
 
   const handleCancelFollowUp = useAnnotationCancelRestore({
     contentRootRef: contentLayerRef,
@@ -2397,7 +2420,7 @@ export function ResponseCard({
     openedAtRef: selectionMenuOpenedAtRef,
     isCompactView: selectionMenuView === 'compact',
     isTargetInsideAnnotationIsland,
-    onBack: handleSelectionMenuRequestBack,
+    onBack: editingChat ? () => { dismissChat(); return true } : handleSelectionMenuRequestBack,
     onClose: closeSelectionMenu,
   })
 
@@ -2410,6 +2433,7 @@ export function ResponseCard({
       activeView={selectionMenuView}
       mode={followUpMode}
       draft={followUpDraft}
+      onOutsidePress={editingChat ? dismissChat : undefined}
       onDraftChange={setFollowUpDraft}
       onOpenFollowUp={handleOpenFollowUpView}
       onCancel={() => {

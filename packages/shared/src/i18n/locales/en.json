@@ -1712,6 +1712,7 @@
   "browserDock.webQuote": "Web annotation",
   "browserDock.annotateElement": "Annotate an element or text",
   "browserDock.annotateRegion": "Annotate a page area",
+  "browserDock.temporary": "Temporary",
   "browserDock.quote": "Notion quote",
   "browserDock.clearSelections": "Clear browser selections",
   "browserDock.selectionActions": "Browser selection actions",

@@ -128,6 +128,7 @@ export type FollowUpInputItem = ({ messageId: string; annotationId: string; sour
   | { source: { title: string; url: string; kind?: 'web' | 'review' } }) & {
   id: string
   index?: number
+  temporary?: boolean
   noteLabel: string
   selectedText: string
   color?: string
@@ -141,7 +142,7 @@ export interface FreeFormInputProps {
   /** Whether the session is currently processing */
   isProcessing?: boolean
   /** Callback when message is submitted (skillSlugs from @mentions) */
-  onSubmit: (message: string, attachments?: FileAttachment[], skillSlugs?: string[]) => void
+  onSubmit: (message: string, attachments?: FileAttachment[], skillSlugs?: string[]) => void | Promise<boolean | void>
   /** Callback to stop processing. Pass silent=true to skip "Response interrupted" message */
   onStop?: (silent?: boolean) => void
   /** External ref for the input */
@@ -1233,7 +1234,9 @@ export function FreeFormInput({
   }
 
   // Submit message - backend handles queueing and interruption
-  const submitMessage = React.useCallback(() => {
+  const submitting = React.useRef(false)
+  const submitMessage = React.useCallback(async () => {
+    if (submitting.current) return false
     const input = inputRef.current
     const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0
     if (!hasContent || disabled) return false
@@ -1257,11 +1260,21 @@ export function FreeFormInput({
 
     const attachmentSnapshot = attachments
 
-    onSubmit(
-      input.trim(),
-      attachmentSnapshot.length > 0 ? attachmentSnapshot : undefined,
-      mentions.skills.length > 0 ? mentions.skills : undefined
-    )
+    submitting.current = true
+    try {
+      const accepted = await onSubmit(
+        input.trim(),
+        attachmentSnapshot.length > 0 ? attachmentSnapshot : undefined,
+        mentions.skills.length > 0 ? mentions.skills : undefined
+      )
+      if (accepted === false) return false
+    } catch (error) {
+      console.error('Message submission failed', error)
+      return false
+    } finally {
+      submitting.current = false
+    }
+    if (inputRef.current !== input || attachmentsRef.current !== attachmentSnapshot) return true
     setInput('', [])
     setAttachments([])
     // Clear draft immediately (cancel any pending debounced sync)
@@ -1684,7 +1697,7 @@ export function FreeFormInput({
                 <motion.div layout={animateFollowUpLayout} className="flex flex-wrap gap-1">
                   <AnimatePresence initial={false}>
                     {followUpItems.map((item, idx) => {
-                      const chipIndex = item.index ?? idx + 1
+                      const chipIndex = item.temporary ? t('browserDock.temporary') : item.index ?? idx + 1
                       const tooltipText = item.selectedText.trim() || t('chat.selectedText')
                       const selectedExcerpt = formatFollowUpChipText(item.selectedText, t('chat.selectedText'), 50)
                       const noteExcerpt = formatFollowUpChipText(item.noteLabel, t('chat.followUp'), 50)

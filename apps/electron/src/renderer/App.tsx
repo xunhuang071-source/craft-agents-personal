@@ -1294,6 +1294,7 @@ export default function App() {
   }, [updateSessionById])
 
   const handleSendMessage = useCallback(async (sessionId: string, message: string, attachments?: FileAttachment[], skillSlugs?: string[], externalBadges?: ContentBadge[]) => {
+    let optimisticId: string | undefined
     try {
       // Capture pre-send processing state so we can flag mid-stream sends
       // for the queued badge (#616 follow-up — covers Pi steer path which
@@ -1429,6 +1430,7 @@ export default function App() {
         isQueued: sendingMidStream,
       }
 
+      optimisticId = userMessage.id
       // Optimistic UI update - add user message and set processing state
       updateSessionById(sessionId, (s) => ({
         messages: [...s.messages, userMessage],
@@ -1447,7 +1449,7 @@ export default function App() {
       updateSessionById(sessionId, (s) => ({
         isProcessing: false,
         messages: [
-          ...s.messages,
+          ...s.messages.filter(m => !optimisticId || m.id !== optimisticId || !m.isPending),
           {
             id: generateMessageId(),
             role: 'error' as const,
@@ -1456,6 +1458,7 @@ export default function App() {
           }
         ]
       }))
+      return false as const
     }
   }, [sessionOptions, updateSessionById, skills, sources, windowWorkspaceId])
 

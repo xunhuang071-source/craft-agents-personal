@@ -17,6 +17,23 @@ export function isAutomaticBrowserSelection(quote: NotionQuoteDraft): boolean {
   return quote.kind === undefined
 }
 
+export function isTemporaryQuote(q: NotionQuoteDraft) {
+  return isAutomaticBrowserSelection(q) && !q.note.trim()
+}
+
+export function selectQuotesForSend(quotes: readonly NotionQuoteDraft[], hasChatNotes: boolean) {
+  const visible = quotes.filter(q => !q.cleared)
+  const temporary = visible.filter(isTemporaryQuote)
+  if (!hasChatNotes && temporary.length === 1 && !visible.some(q => q.note.trim())) return visible
+  return visible.filter(q => !isTemporaryQuote(q))
+}
+
+export function numberQuotes(quotes: readonly NotionQuoteDraft[], offset: number) {
+  return quotes.map(quote => isTemporaryQuote(quote)
+    ? { quote, temporary: true, index: undefined }
+    : { quote, temporary: false, index: ++offset })
+}
+
 type QuoteDraftAction =
   | { type: 'append'; quote: NotionQuoteDraft }
   | { type: 'replace-review'; key: string; quotes: NotionQuoteDraft[] }
@@ -31,7 +48,9 @@ export const updateNotionQuoteDrafts = atom(null, (get, set, sessionId: string, 
   let next: readonly NotionQuoteDraft[]
   switch (action.type) {
     case 'append':
-      next = [...quotes, action.quote]
+      next = isAutomaticBrowserSelection(action.quote)
+        ? [...quotes.filter(q => q.cleared || !isTemporaryQuote(q)), action.quote]
+        : [...quotes, action.quote]
       break
     case 'replace-review': {
       const offset = quotes.findIndex(quote => quote.reviewKey === action.key)

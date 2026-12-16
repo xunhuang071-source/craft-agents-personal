@@ -80,6 +80,7 @@ export interface IslandProps {
   /** Consumer callback for close/dismiss requests (outside tap, escape, etc.). */
   onRequestClose?: () => void
   /** Consumer callback for back navigation requests. Return true when handled. */
+  onOutsidePress?: () => void
   onRequestBack?: () => boolean
   /** Dialog semantics for Escape handling while visible. */
   dialogBehavior?: IslandDialogBehavior
@@ -280,6 +281,7 @@ export function Island({
   onExitComplete,
   dismissOnPointerDownOutside = false,
   onRequestClose,
+  onOutsidePress,
   onRequestBack,
   dialogBehavior = 'back-or-close',
   lockScrollWhileVisible = false,
@@ -768,7 +770,8 @@ export function Island({
           onPointerUp={(e) => {
             e.preventDefault()
             e.stopPropagation()
-            handleIslandEscape({ dialogBehavior, onRequestBack, onRequestClose })
+            if (onOutsidePress) onOutsidePress()
+            else handleIslandEscape({ dialogBehavior, onRequestBack, onRequestClose })
           }}
         />,
         overlayPortal ?? document.body

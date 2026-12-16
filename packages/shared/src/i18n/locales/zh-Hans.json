@@ -1712,6 +1712,7 @@
   "browserDock.webQuote": "网页批注",
   "browserDock.annotateElement": "点选网页元素或文字",
   "browserDock.annotateRegion": "框选网页区域",
+  "browserDock.temporary": "临时",
   "browserDock.quote": "Notion 引用",
   "browserDock.clearSelections": "清除浏览器选区",
   "browserDock.selectionActions": "浏览器选区操作",

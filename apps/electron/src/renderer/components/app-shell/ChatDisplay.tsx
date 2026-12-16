@@ -1,6 +1,6 @@
 import { useAtomValue, useSetAtom, useStore } from "jotai"
-import { emptyNotionQuotes, isAutomaticBrowserSelection, notionQuoteDrafts, updateNotionQuoteDrafts } from "./input/notion-quote-drafts"
-import { AnnotationIslandMenu } from "@craft-agent/ui/annotations/island-menu"
+import { emptyNotionQuotes, isAutomaticBrowserSelection, numberQuotes, selectQuotesForSend, notionQuoteDrafts, updateNotionQuoteDrafts } from "./input/notion-quote-drafts"
+import { AnnotationIslandMenu, flushChatDrafts } from "@craft-agent/ui/annotations/island-menu"
 import { buildAnnotationChipEntryTransition } from "@craft-agent/ui/annotations/island-motion"
 import type { FollowUpInputItem } from "./input/FreeFormInput"
 import * as React from "react"
@@ -136,7 +136,7 @@ function getTurnKey(turn: Turn): string {
 
 interface ChatDisplayProps {
   session: Session | null
-  onSendMessage: (message: string, attachments?: FileAttachment[], skillSlugs?: string[]) => void
+  onSendMessage: (message: string, attachments?: FileAttachment[], skillSlugs?: string[]) => void | Promise<boolean | void>
   onOpenFile: (path: string) => void
   onOpenUrl: (url: string) => void
   enableNotionQuotes?: boolean
@@ -529,6 +529,23 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   const editingNotionQuote = notionEditor?.sessionId === quoteSessionId
     ? notionQuotes.find(quote => quote.id === notionEditor?.id) : undefined
   const activeNotionEditor = editingNotionQuote ? notionEditor : null
+  const notionSave = React.useRef<(() => void) | undefined>(undefined)
+  React.useLayoutEffect(() => {
+    const editor = activeNotionEditor
+    notionSave.current = editor?.mode === 'edit' && editingNotionQuote && isAutomaticBrowserSelection(editingNotionQuote)
+      ? () => {
+          notionSave.current = undefined
+          if (editor.note.trim()) updateNotionDrafts(editor.sessionId, { type: 'edit', id: editor.id, note: editor.note.trim() })
+          setNotionEditor(null)
+        } : undefined
+  }, [activeNotionEditor, editingNotionQuote, updateNotionDrafts])
+  React.useLayoutEffect(() => () => { notionSave.current?.() }, [quoteSessionId])
+  useEffect(() => {
+    if (!isFocusedPanel) {
+      notionSave.current?.()
+      if (session?.id) void flushChatDrafts(session.id)
+    }
+  }, [isFocusedPanel, session?.id])
 
   useEffect(() => {
     if (!quoteSessionId || !isFocusedPanel || !window.electronAPI.browserDock) return
@@ -540,6 +557,10 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
         })) })
         return
       }
+      if (quote.kind === undefined) {
+        notionSave.current?.()
+        void flushChatDrafts(quoteSessionId)
+      }
       const draft = { ...quote, id: crypto.randomUUID(), note: quote.note ?? '' }
       updateNotionDrafts(quoteSessionId, { type: 'append', quote: draft })
     })
@@ -547,10 +568,10 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
 
   useEffect(() => { setNotionEditor(null) }, [quoteSessionId])
 
-  const closeNotionEditor = () => setNotionEditor(null)
+  const closeNotionEditor = () => { notionSave.current = undefined; setNotionEditor(null) }
   const saveNotionNote = (note: string) => {
     if (!quoteSessionId || !activeNotionEditor) return
-    updateNotionDrafts(quoteSessionId, { type: 'edit', id: activeNotionEditor.id, note })
+    if (note.trim() || editingNotionQuote?.kind) updateNotionDrafts(quoteSessionId, { type: 'edit', id: activeNotionEditor.id, note })
     closeNotionEditor()
   }
   const removeNotionQuotes = (ids: Set<string>) => {
@@ -1158,7 +1179,8 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
       selectedText: truncateForChipTooltip(followUp.selectedText, 260),
       color: followUp.color,
     })),
-    ...notionQuotes.map(quote => ({
+    ...numberQuotes(notionQuotes, pendingFollowUpAnnotations.length).map(({ quote, temporary, index }) => ({
+      temporary, index,
       id: quote.id,
       source: { title: quote.title, url: quote.url, kind: quote.kind },
       noteLabel: normalizeFollowUpText(quote.note) || quote.title,
@@ -1294,19 +1316,33 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
 
   // Handle message submission from InputContainer
   // Backend handles interruption and queueing if currently processing
-  const handleSubmit = (message: string, attachments?: FileAttachment[], skillSlugs?: string[]) => {
+  const shortcutNote = React.useRef<(Omit<PendingFollowUpAnnotation, 'createdAt'> & { sessionId: string }) | null>(null)
+  const handleSubmit = async (message: string, attachments?: FileAttachment[], skillSlugs?: string[]) => {
+    notionSave.current?.()
+    const pendingSaves = session ? flushChatDrafts(session.id) : []
     const hasBaseMessage = message.trim().length > 0
     // Read the current draft even when submission occurs before the next React render.
     const quotesAtSubmit = (quoteSessionId ? store.get(notionQuoteDrafts)[quoteSessionId] : undefined) ?? emptyNotionQuotes
-    const visibleQuotes = quotesAtSubmit.filter(quote => !quote.cleared)
+    const notes = [...pendingFollowUpAnnotations]
+    const shortcut = shortcutNote.current
+    shortcutNote.current = null
+    const savedNotes = await pendingSaves
+    if (shortcut && shortcut.sessionId === session?.id) savedNotes.push(shortcut)
+    for (const saved of savedNotes) {
+      if (!saved) return false
+      const index = notes.findIndex(n => n.annotationId === saved.annotationId && n.messageId === saved.messageId)
+      if (index < 0) notes.push({ ...saved, createdAt: Date.now() })
+      else notes[index] = { ...notes[index]!, ...saved }
+    }
+    const visibleQuotes = selectQuotesForSend(quotesAtSubmit, notes.length > 0)
     const screenshots = visibleQuotes.flatMap(quote => quote.screenshot ? [quote.screenshot] : [])
     const followUpSection = formatFollowUpSection([
-      ...pendingFollowUpAnnotations,
+      ...notes,
       ...visibleQuotes.map(({ text, note, title, url, kind, reference, screenshot }) => ({
         selectedText: screenshot ? `${text}\n局部截图 ${screenshot.name}` : text, note, source: { title, url, kind, reference },
       })),
     ], { includeTopSeparator: hasBaseMessage })
-    if (!hasBaseMessage && !followUpSection && !attachments?.length) return
+    if (!hasBaseMessage && !followUpSection && !attachments?.length) return false
     const messageWithFollowUps = followUpSection.length > 0
       ? (hasBaseMessage ? `${message}\n\n${followUpSection}` : followUpSection)
       : message
@@ -1314,15 +1350,20 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
 
     // Force stick-to-bottom when user sends a message
     isStickToBottomRef.current = true
-    onSendMessage(normalizedMessage, screenshots.length ? [...(attachments ?? []), ...screenshots] : attachments, skillSlugs)
-    if (quotesAtSubmit.length) removeNotionQuotes(new Set(quotesAtSubmit.map(quote => quote.id)))
+    const accepted = await onSendMessage(normalizedMessage, screenshots.length ? [...(attachments ?? []), ...screenshots] : attachments, skillSlugs)
+    if (accepted === false) return false
+    if (quoteSessionId && quotesAtSubmit.length) {
+      const current = store.get(notionQuoteDrafts)[quoteSessionId] ?? emptyNotionQuotes
+      const ids = new Set(current.filter(q => quotesAtSubmit.includes(q)).map(q => q.id))
+      updateNotionDrafts(quoteSessionId, { type: 'remove', ids })
+    }
 
     // Persist sent marker on follow-up annotations so TurnCard can distinguish
     // sent vs pending follow-ups. If user edits a follow-up later, TurnCard
     // clears these markers and the annotation becomes pending again.
-    if (session && pendingFollowUpAnnotations.length > 0) {
+    if (session && notes.length > 0) {
       const sentAt = Date.now()
-      void Promise.all(pendingFollowUpAnnotations.map((followUp) => {
+      void Promise.all(notes.map((followUp) => {
         const currentMeta = followUp.meta ?? {}
         const currentFollowUpMeta = asRecord(currentMeta.followUp) ?? {}
 
@@ -1354,7 +1395,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     })
   }
 
-  const handleSaveAndSendFollowUp = useCallback((_target: {
+  const handleSaveAndSendFollowUp = useCallback((target: {
     messageId: string
     annotationId: string
     note: string
@@ -1371,9 +1412,11 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
 
     // Mimic pressing Send in the input after Save completes.
     window.setTimeout(() => {
+      shortcutNote.current = { ...target, sessionId: session.id }
       window.dispatchEvent(new CustomEvent('craft:submit-input', {
         detail: { sessionId: session.id },
       }))
+      shortcutNote.current = null
     }, 0)
   }, [session, isInputDisabled, disableSend, connectionUnavailable])
 
@@ -2099,6 +2142,10 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
           )}
           onDraftChange={note => setNotionEditor({ ...activeNotionEditor, note })}
           onOpenFollowUp={() => setNotionEditor({ ...activeNotionEditor, mode: 'edit' })}
+          onOutsidePress={editingNotionQuote.kind === undefined ? () => {
+            if (notionSave.current) notionSave.current()
+            else closeNotionEditor()
+          } : undefined}
           onCancel={closeNotionEditor}
           onRequestEdit={() => setNotionEditor({ ...activeNotionEditor, mode: 'edit' })}
           onSubmit={saveNotionNote}

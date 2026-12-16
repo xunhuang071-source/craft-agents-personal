@@ -116,6 +116,7 @@
   "automations.webhookResponse": "レスポンス",
   "automations.webhookStatus": "ステータス",
   "automations.webhookUrl": "URL",
+  "browserDock.temporary": "一時",
   "browserDock.clearSelections": "ブラウザーの選択範囲をクリア",
   "browserDock.selectionActions": "ブラウザーの選択範囲の操作",
   "browserDock.undoClearSelections": "クリアを元に戻す",

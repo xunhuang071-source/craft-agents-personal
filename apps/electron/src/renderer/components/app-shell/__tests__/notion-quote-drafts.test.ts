@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { createStore } from 'jotai'
-import { notionQuoteDrafts, updateNotionQuoteDrafts, type NotionQuoteDraft } from '../input/notion-quote-drafts'
+import { numberQuotes, selectQuotesForSend, notionQuoteDrafts, updateNotionQuoteDrafts, type NotionQuoteDraft } from '../input/notion-quote-drafts'
 
 function quote(id: string, kind?: NotionQuoteDraft['kind']): NotionQuoteDraft {
   return { id, kind, text: `Selection ${id}`, note: `Note ${id}`, title: 'Example', url: 'https://app.notion.com/example' }
@@ -88,4 +88,40 @@ test('reimport updates only its visual review batch and keeps screenshot attachm
   expect(visible().map(draft => draft.id)).toEqual(['automatic', 'updated', 'other-asset'])
   expect(visible()[1]?.screenshot?.name).toBe('mark.png')
   expect(visible(otherSessionId).map(draft => draft.id)).toEqual(['other-session'])
+})
+
+const temp = (id: string) => ({ ...quote(id), note: '  ' })
+
+test('a new Notion selection replaces only unsaved selections in this session', () => {
+  const { append, visible, otherSessionId } = setup()
+  append(temp('other'), otherSessionId)
+  append(temp('a'))
+  append({ ...temp('web'), kind: 'web' })
+  append(quote('review', 'review'))
+  append({ ...temp('b'), url: 'https://notion.so/b' })
+  expect(visible().map(q => q.id)).toEqual(['web', 'review', 'b'])
+  expect(visible(otherSessionId)).toEqual([temp('other')])
+})
+test('save then select the same passage independently', () => {
+  const { append, visible, sessionId, store } = setup()
+  append(temp('a'))
+  store.set(updateNotionQuoteDrafts, sessionId, { type: 'edit', id: 'a', note: '意见' })
+  append({ ...temp('a'), id: 'b' })
+  expect(visible().map(q => q.note)).toEqual(['意见', '  '])
+  expect(selectQuotesForSend(visible(), false).map(q => q.id)).toEqual(['a'])
+})
+test('only one temporary quote can be sent and only without saved comments', () => {
+  const a = temp('a')
+  expect(selectQuotesForSend([a], false)).toEqual([a])
+  expect(selectQuotesForSend([a], true)).toEqual([])
+  expect(selectQuotesForSend([a, temp('b')], false)).toEqual([])
+  expect(selectQuotesForSend([a, { ...quote('old'), cleared: true }], false)).toEqual([a])
+  expect(numberQuotes([quote('one'), a, quote('two')], 1).map(q => q.index)).toEqual([2, undefined, 3])
+})
+test('undo preserves the clear snapshot until next selection, then replaces all temporary items', () => {
+  const { append, visible, clear, undo } = setup()
+  append(temp('a')); clear(); append(temp('b')); undo()
+  expect(visible()).toHaveLength(2)
+  append(temp('c'))
+  expect(visible()).toEqual([temp('c')])
 })

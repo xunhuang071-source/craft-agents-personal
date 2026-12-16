@@ -12,6 +12,8 @@ import { cn } from '../../lib/utils'
 import { clampIslandAnchorX, getDefaultIslandWidthEstimate } from './island-motion'
 import { useTranslation } from 'react-i18next'
 
+export { flushChatDrafts } from './chat-draft'
+
 export type AnnotationIslandView = 'compact' | 'confirm-follow-up'
 export type AnnotationIslandMode = 'edit' | 'view'
 
@@ -28,6 +30,7 @@ export interface AnnotationIslandMenuProps {
   followUpContext?: React.ReactNode
   onDraftChange: (next: string) => void
   onOpenFollowUp: () => void
+  onOutsidePress?: () => void
   onCancel: () => void
   onRequestBack?: () => boolean
   onRequestEdit: () => void
@@ -52,6 +55,7 @@ export function AnnotationIslandMenu({
   followUpContext,
   onDraftChange,
   onOpenFollowUp,
+  onOutsidePress,
   onCancel,
   onRequestBack,
   onRequestEdit,
@@ -125,6 +129,7 @@ export function AnnotationIslandMenu({
         transitionConfig={transitionConfig}
         dialogBehavior="back-or-close"
         onRequestBack={onRequestBack}
+        onOutsidePress={onOutsidePress}
         onRequestClose={onCancel}
         overlayZIndex={resolvedOverlayZIndex}
       >

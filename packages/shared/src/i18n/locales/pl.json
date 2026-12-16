@@ -116,6 +116,7 @@
   "automations.webhookResponse": "Odpowiedź",
   "automations.webhookStatus": "Status",
   "automations.webhookUrl": "URL",
+  "browserDock.temporary": "Tymczasowe",
   "browserDock.clearSelections": "Wyczyść zaznaczenia w przeglądarce",
   "browserDock.selectionActions": "Działania na zaznaczeniach w przeglądarce",
   "browserDock.undoClearSelections": "Cofnij czyszczenie",

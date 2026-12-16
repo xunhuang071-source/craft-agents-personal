@@ -116,6 +116,7 @@
   "automations.webhookResponse": "Válasz",
   "automations.webhookStatus": "Állapot",
   "automations.webhookUrl": "URL",
+  "browserDock.temporary": "Ideiglenes",
   "browserDock.clearSelections": "Böngészőbeli kijelölések törlése",
   "browserDock.selectionActions": "Böngészőbeli kijelölés műveletei",
   "browserDock.undoClearSelections": "Törlés visszavonása",
