@@ -1,6 +1,6 @@
 # Wallee 的 Craft Agents 社区版
 
-当前正式版为 **wallee-v1.15.0（2026-12-16）**。正式应用与已安装的 `wallee-v1.15.0-rc.2` 一致，ZIP 已去除扩展元数据。
+当前正式版为 **wallee-v1.15.1（2026-12-16）**。正式应用与已安装的 `wallee-v1.15.1-rc.1` 一致，ZIP 已去除扩展元数据。
 
 - [公开首页与安装入口](README.md)
 - [版本日志](docs/personal/CHANGELOG.md)

@@ -32,6 +32,8 @@ For desktop UI changes, read [the personal UI design guide](docs/personal/UI-DES
 
 - Accepted 2026-12-16: wallee-v1.15.0 promotes rc.2 unchanged. Keep the new renderer baseline and see docs/personal/NOTION-FOLLOW-UP-REVIEW.md.
 
+- Accepted 2026-12-16: wallee-v1.15.1 ships rc.1 unchanged. Use its renderer lock. The 1.15.0 tag is an intermediate build only.
+
 ## Version and release
 
 - The repository is https://github.com/xunhuang071-source/craft-agents-personal. On 2026-11-11 the user explicitly approved making this repository and its existing release history public, and publishing the accepted workbench build as wallee-v1.4.0. This does not authorize publishing other private repositories, workspaces, skills or user data. Host source is on main; historical managed engine source remains pinned on engine.

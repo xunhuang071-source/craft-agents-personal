@@ -8,9 +8,13 @@
 - Release：正式程序 ZIP、SHA256SUMS、release-manifest.json、文件清单与安全审查报告。
 - 版本规则：wallee-v1.0.0；修复升补丁位，兼容新功能升次版本，不兼容变化单独说明。标签发布后不覆盖或移动。
 
+## 圈选和追问 1.15.1
+
+[正式组件锁](baselines/wallee-v1.15.1.json)。1.15.0 仅保留为中间基线。公开可获取的上一版为 1.14.0。
+
 ## 圈选和追问 1.15.0
 
-[验收记录](NOTION-FOLLOW-UP-REVIEW.md) 和 [正式组件锁](baselines/wallee-v1.15.0.json) 用于后续校验。保留原有预加载脚本和主进程。
+[验收记录](NOTION-FOLLOW-UP-REVIEW.md) 和 [中间组件锁](baselines/wallee-v1.15.0.json) 用于后续校验。保留原有预加载脚本和主进程。
 
 ## 上游升级和新特性评估
 
