@@ -1326,7 +1326,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     const notes = [...pendingFollowUpAnnotations]
     const shortcut = shortcutNote.current
     shortcutNote.current = null
-    const savedNotes = await pendingSaves
+    const savedNotes = [...await pendingSaves]
     if (shortcut && shortcut.sessionId === session?.id) savedNotes.push(shortcut)
     for (const saved of savedNotes) {
       if (!saved) return false
@@ -1414,7 +1414,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     window.setTimeout(() => {
       shortcutNote.current = { ...target, sessionId: session.id }
       window.dispatchEvent(new CustomEvent('craft:submit-input', {
-        detail: { sessionId: session.id },
+        detail: { sessionId: session.id, hasSavedFollowUp: true },
       }))
       shortcutNote.current = null
     }, 0)

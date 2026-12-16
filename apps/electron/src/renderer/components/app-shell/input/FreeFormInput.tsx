@@ -1235,10 +1235,10 @@ export function FreeFormInput({
 
   // Submit message - backend handles queueing and interruption
   const submitting = React.useRef(false)
-  const submitMessage = React.useCallback(async () => {
+  const submitMessage = React.useCallback(async (hasSavedFollowUp = false) => {
     if (submitting.current) return false
     const input = inputRef.current
-    const hasContent = input.trim() || attachments.length > 0 || followUpItems.length > 0
+    const hasContent = hasSavedFollowUp || input.trim() || attachments.length > 0 || followUpItems.length > 0
     if (!hasContent || disabled) return false
 
     // Tutorial may disable sending to guide user through specific steps
@@ -1293,10 +1293,10 @@ export function FreeFormInput({
 
   // Listen for craft:submit-input events (simulate pressing the Send button)
   React.useEffect(() => {
-    const handleSubmitInput = (e: CustomEvent<{ sessionId?: string }>) => {
+    const handleSubmitInput = (e: CustomEvent<{ sessionId?: string; hasSavedFollowUp?: boolean }>) => {
       const targetSessionId = e.detail?.sessionId
       if (!shouldHandleScopedInputEvent({ sessionId, isFocusedPanel, targetSessionId })) return
-      submitMessage()
+      submitMessage(e.detail?.hasSavedFollowUp)
     }
 
     window.addEventListener('craft:submit-input', handleSubmitInput as EventListener)
