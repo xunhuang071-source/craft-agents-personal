@@ -12,7 +12,7 @@ const base = fs.realpathSync(baseArg), out = path.resolve(outArg), app = path.jo
 if (fs.existsSync(out) || out.startsWith('/Applications/') || app === base || app.startsWith(base + path.sep) || base.startsWith(app + path.sep)) throw Error('Choose a fresh, non-overlapping candidate directory')
 const lockPath = baselineLock ? path.resolve(baselineLock) : path.join(root, 'docs/personal/baselines/wallee-v1.7.1.json')
 const baseline = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
-const supportedBaselines = ['wallee-v1.14.0', 'wallee-v1.7.1', 'wallee-v1.8.0-rc.2', 'wallee-v1.8.0-rc.3']
+const supportedBaselines = ['wallee-v1.15.0', 'wallee-v1.14.0', 'wallee-v1.7.1', 'wallee-v1.8.0-rc.2', 'wallee-v1.8.0-rc.3']
 if (!supportedBaselines.includes(baseline.version) || version === baseline.version) throw Error('Verify the input baseline and use a new candidate version')
 const work = path.join(root, '.personal-build'); fs.mkdirSync(work, { recursive: true })
 const staging = fs.mkdtempSync(path.join(work, 'browser-selection-')), renderer = path.join(staging, 'renderer')
@@ -31,7 +31,8 @@ const lock = structuredClone(baseline); lock.version = version; lock.frozen.rend
 lock.previousAcceptance = baseline.acceptance
 lock.acceptance = { version, installedByUser: false, manualReview: 'pending', publicationAuthorizedByUser: false }
 lock.browserSelectionUpdate ??= { baselineVersion: baseline.version, scope: 'renderer' }
-if (baseline.version === 'wallee-v1.14.0') lock.notionFollowUpUpdate = { baselineVersion: baseline.version, scope: 'renderer' }
+if (baseline.version === 'wallee-v1.15.0') lock.quoteBadgeUpdate = { baselineVersion: baseline.version, scope: 'renderer' }
+else if (baseline.version === 'wallee-v1.14.0') lock.notionFollowUpUpdate = { baselineVersion: baseline.version, scope: 'renderer' }
 else lock.chatSpellsUpdate = { baselineVersion: baseline.version, scope: 'renderer' }
 fs.mkdirSync(out)
 const relRenderer = 'Contents/Resources/app/dist/renderer'
