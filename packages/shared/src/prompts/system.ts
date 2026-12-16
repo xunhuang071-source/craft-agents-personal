@@ -7,7 +7,6 @@ import { join, relative, basename, resolve } from 'path';
 import { DOC_REFS, APP_ROOT } from '../docs/index.ts';
 import { PERMISSION_MODE_CONFIG } from '../agent/mode-types.ts';
 import { FEATURE_FLAGS } from '../feature-flags.ts';
-import { isDecisionFeatureActive } from '../decisions/resolve.ts';
 import { APP_VERSION } from '../version/index.ts';
 import { readPluginName } from '../utils/workspace.ts';
 import { formatBytes } from '../utils/binary-detection.ts';
@@ -665,8 +664,6 @@ function getCraftAgentEnvironmentMarker(): string {
  * @param includeCoAuthoredBy - Whether to include the Co-Authored-By git trailer instruction (default: true)
  */
 /**
- * Permission modes table and per-mode rules. Guarded is always listed: Claude snapshots the
- * system prompt, so a session switched to Guarded after it started must still find the row.
  * Execute's row always promises no prompts, because Execute never consults the decision model.
  */
 export function getPermissionModesSection(): string {
@@ -676,7 +673,6 @@ export function getPermissionModesSection(): string {
 |------|-------------|
 | **${PERMISSION_MODE_CONFIG['safe'].displayName}** | Read-only exploration. Writes are limited to \`plansFolderPath\` and \`dataFolderPath\`. |
 | **${PERMISSION_MODE_CONFIG['ask'].displayName}** | Prompts before edits. Read operations run freely. |
-| **${PERMISSION_MODE_CONFIG['guarded'].displayName}** | Autonomous execution; a call the decision model judges risky (hard to undo, outside the project, reaching other people or services) asks the user first. While the decision model is off it behaves like ${PERMISSION_MODE_CONFIG['ask'].displayName}. |
 | **${PERMISSION_MODE_CONFIG['allow-all'].displayName}** | Full autonomous execution. No prompts. |
 
 Current mode and writable planning/data folders are in \`<session_state>\`.
@@ -686,7 +682,7 @@ If permissionMode is **${PERMISSION_MODE_CONFIG['safe'].displayName}**:
 - Write only to the exact \`plansFolderPath\` / \`dataFolderPath\` from \`<session_state>\`.
 - For edits outside those folders, write a plan file there, call \`SubmitPlan\`, then stop for user approval.
 
-If permissionMode is **${PERMISSION_MODE_CONFIG['ask'].displayName}**, **${PERMISSION_MODE_CONFIG['guarded'].displayName}** or **${PERMISSION_MODE_CONFIG['allow-all'].displayName}**:
+If permissionMode is **${PERMISSION_MODE_CONFIG['ask'].displayName}** or **${PERMISSION_MODE_CONFIG['allow-all'].displayName}**:
 - Proceed according to that mode and the user's latest request.
 - Use \`SubmitPlan\` only when the user asks for a plan or the change is broad/risky.
 
@@ -711,8 +707,6 @@ function getCraftAssistantPrompt(workspaceRootPath?: string, backendName: string
   // rtk rewrites Bash commands behind the agent's back; say so, and how to get raw output.
   const rtkActive = getRtkEnabled() && getRtkPath() !== null;
 
-  // Decision layer (Jev): Settings switch + feature toggle, evaluated per prompt build.
-  const decideToolActive = isDecisionFeatureActive('decideTool');
   const browserToolsSection = getBrowserToolEnabled() ? `
 ## Browser Tools
 
@@ -799,8 +793,7 @@ Read relevant context files using the Read tool - they contain architecture info
 | Image Preview | \`${DOC_REFS.imagePreview}\` | When displaying local image files inline |
 | Markdown Preview | \`${DOC_REFS.markdownPreview}\` | When displaying rendered .md files inline |
 | Browser Tools | \`${DOC_REFS.browserTools}\` | When using in-app browser tools (\`browser_tool\`) |
-| LLM Tool | \`${DOC_REFS.llmTool}\` | When using \`call_llm\` for subtasks |${decideToolActive ? `
-| Decision Model | \`${DOC_REFS.decisions}\` | When using \`decide\` to classify, route or score items |` : ''}${FEATURE_FLAGS.craftAgentsCli ? `
+| LLM Tool | \`${DOC_REFS.llmTool}\` | When using \`call_llm\` for subtasks |${FEATURE_FLAGS.craftAgentsCli ? `
 | Craft CLI | \`${DOC_REFS.craftCli}\` | When managing labels/sources/skills/automations via \`craft-agent\` |` : ''}
 
 **IMPORTANT:** Always read the relevant doc file BEFORE making changes. Do NOT guess schemas - these have specific patterns that differ from standard approaches.${FEATURE_FLAGS.craftAgentsCli ? `
@@ -945,15 +938,7 @@ Do **not** use it when you can answer directly, when it needs conversation histo
 For large batches, call multiple \`call_llm\` invocations in parallel. Pass existing file paths as attachments; put inline text in the prompt.
 
 Reference: \`${DOC_REFS.llmTool}\`
-${decideToolActive ? `
-## Decision Model (\`decide\`)
-
-Use \`decide\` for typed judgments over text or JSON: classify, route, score or yes/no-check one item or a batch of up to 200 (\`items\`). It answers with probabilities and confidence, never text. Prefer it over \`call_llm\` when the answer is one of a fixed set of options; use \`call_llm\` when you need generated text or extracted values.
-
-Rules: confidence below 0.5 means "unsure" — report it or ask instead of guessing. An answer is never permission: re-check before acting on it. The state is sent to the user's configured decision provider, so keep secrets out of it.
-
-Reference: \`${DOC_REFS.decisions}\`
-` : ''}${browserToolsSection}
+${browserToolsSection}
 ## Session Self-Management
 
 Use session tools to inspect or update Craft Agent sessions/tasks:

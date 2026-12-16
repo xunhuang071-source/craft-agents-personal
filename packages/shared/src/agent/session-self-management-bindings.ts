@@ -150,13 +150,6 @@ export function attachSessionSelfManagementBindings(
     enumerable: true,
   });
 
-  Object.defineProperty(context, 'decide', {
-    get() {
-      return getSessionScopedToolCallbacks(sessionId)?.decide;
-    },
-    configurable: true,
-    enumerable: true,
-  });
 
   // getSessionInfo needs wrapping to default sid → sessionId
   Object.defineProperty(context, 'getSessionInfo', {

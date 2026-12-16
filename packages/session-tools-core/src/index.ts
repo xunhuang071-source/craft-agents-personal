@@ -179,18 +179,6 @@ export type {
   McpSourcePrompt,
   McpSourcePromptArgument,
   McpSourcePromptList,
-  // Decision tool types
-  DecisionToolCallbacks,
-  DecisionToolQuestionType,
-  DecisionToolInstructions,
-  DecisionToolCriteria,
-  DecisionToolQuestion,
-  DecisionToolState,
-  DecisionToolRequest,
-  DecisionToolAnswer,
-  DecisionToolUsage,
-  DecisionToolError,
-  DecisionToolResult,
 } from './context.ts';
 
 export { createNodeFileSystem } from './context.ts';
@@ -236,8 +224,6 @@ export {
   handleUpdatePage,
   handleWritePageData,
   handleDeletePage,
-  // Decision model
-  handleDecide,
 } from './handlers/index.ts';
 
 export type {
@@ -266,7 +252,6 @@ export type {
   UpdatePageArgs,
   WritePageDataArgs,
   DeletePageArgs,
-  DecideArgs,
 } from './handlers/index.ts';
 
 // Tool definitions — single source of truth
@@ -285,7 +270,6 @@ export {
   SourceListPromptsSchema,
   SourceGetPromptSchema,
   CallLlmSchema,
-  DecideSchema,
   UpdatePreferencesSchema,
   TransformDataSchema,
   ScriptSandboxSchema,

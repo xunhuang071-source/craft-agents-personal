@@ -36,6 +36,8 @@ import { getModelById, getDefaultSummarizationModel, MODEL_REGISTRY } from '../c
  * The prompt includes serialized file content (attachments are pre-processed by the tool).
  */
 export interface LLMQueryRequest {
+  connection?: string;
+  thinkingLevel?: import('./thinking-levels.ts').ThinkingLevel;
   /** Full prompt including serialized file content */
   prompt: string;
   /** Optional system prompt */
@@ -243,7 +245,9 @@ export async function buildCallLlmRequest(
   return {
     prompt: textParts.join('\n\n'),
     systemPrompt: systemPrompt || undefined,
-    model,
+    model: input.connection ? input.model as string : model,
+    connection: input.connection as string | undefined,
+    thinkingLevel: input.thinkingLevel as LLMQueryRequest['thinkingLevel'],
     maxTokens: input.maxTokens as number | undefined,
     temperature: input.temperature as number | undefined,
     outputSchema: schema ?? undefined,

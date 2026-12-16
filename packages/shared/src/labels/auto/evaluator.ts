@@ -5,10 +5,6 @@
  * on `label.autoRules`:
  *
  * - Regex rules (`pattern`) run synchronously on every user message.
- * - Semantic rules (`semantic`) are yes/no questions for the decision model
- *   (Jev). They run asynchronously, off the turn's critical path, and only when
- *   the caller hands in a `decide` function — i.e. when the user enabled the
- *   decision layer. Without it they are inert.
  *
  * Regex flow:
  * 1. Strip code blocks from message (avoid matching inside code)
@@ -25,7 +21,6 @@
 
 import type { LabelConfig, AutoLabelRule, RegexAutoLabelRule, SemanticAutoLabelRule } from '../types.ts'
 import { isRegexAutoLabelRule, isSemanticAutoLabelRule, DEFAULT_SEMANTIC_RULE_THRESHOLD } from '../types.ts'
-import type { DecisionRequest, DecisionResult, NoulQuestion } from '../../decisions/types.ts'
 import type { AutoLabelMatch } from './types.ts'
 import { normalizeValue } from './normalize.ts'
 
@@ -187,96 +182,6 @@ function evaluateRegexRule(
   } catch (e) {
     // Invalid regex — skip silently (validation should catch this at config time)
     console.warn(`[AutoLabel] Invalid regex for label "${label.id}": ${rule.pattern}`, e)
-  }
-
-  return matches
-}
-
-// ============================================================
-// Semantic rules (decision model)
-// ============================================================
-
-/** Runs one decision request; `null` = layer unavailable (fail closed → no matches). */
-export type SemanticDecisionFn = (request: DecisionRequest) => Promise<DecisionResult | null>
-
-/** Question key for the i-th semantic rule in a call. */
-function semanticQuestionKey(index: number): string {
-  return `rule_${index}`
-}
-
-/**
- * Build one decision request for a chunk of semantic rules: the code-stripped
- * message as state and one `noul` per rule.
- */
-export function buildSemanticAutoLabelRequest(
-  message: string,
-  rules: Array<{ label: LabelConfig; rule: SemanticAutoLabelRule }>,
-): DecisionRequest {
-  const questions: Record<string, NoulQuestion> = {}
-  rules.forEach(({ rule }, index) => {
-    questions[semanticQuestionKey(index)] = {
-      type: 'noul',
-      instructions: rule.semantic,
-    }
-  })
-  return { state: { user_message: message }, questions }
-}
-
-/**
- * Evaluate the SEMANTIC auto-label rules of the tree against a user message.
- *
- * Fail-closed by construction: no semantic rules, an empty message, or a
- * `null`/throwing `decide` all yield no matches. Never throws.
- */
-export async function evaluateSemanticAutoLabels(
-  message: string,
-  labels: LabelConfig[],
-  decide: SemanticDecisionFn,
-  /** `skipEntries`: session label entries already applied; their rules are not asked again. */
-  options: { skipEntries?: ReadonlySet<string> } = {},
-): Promise<AutoLabelMatch[]> {
-  const skip = options.skipEntries
-  const rules = collectSemanticAutoLabelRules(labels).filter(({ label, rule }) => !skip?.has(semanticRuleEntry(label, rule)))
-  if (rules.length === 0) return []
-
-  const cleanMessage = stripCodeBlocks(message).trim().slice(0, SEMANTIC_RULE_MAX_MESSAGE_CHARS)
-  if (cleanMessage.length < SEMANTIC_RULE_MIN_MESSAGE_CHARS) return []
-
-  const matches: AutoLabelMatch[] = []
-  const seen = new Set<string>()
-
-  for (let offset = 0; offset < rules.length && matches.length < MAX_MATCHES_PER_MESSAGE; offset += SEMANTIC_RULES_PER_CALL) {
-    const chunk = rules.slice(offset, offset + SEMANTIC_RULES_PER_CALL)
-    let result: DecisionResult | null
-    try {
-      result = await decide(buildSemanticAutoLabelRequest(cleanMessage, chunk))
-    } catch (e) {
-      console.warn('[AutoLabel] Semantic rule evaluation failed:', e instanceof Error ? e.message : e)
-      return matches
-    }
-    if (!result) return matches
-
-    chunk.forEach(({ label, rule }, index) => {
-      if (matches.length >= MAX_MATCHES_PER_MESSAGE) return
-      const answer = result!.answers[semanticQuestionKey(index)]
-      if (!answer || answer.type !== 'noul') return
-      const threshold = typeof rule.threshold === 'number' && rule.threshold > 0 && rule.threshold <= 1
-        ? rule.threshold
-        : DEFAULT_SEMANTIC_RULE_THRESHOLD
-      if (answer.noul < threshold) return
-
-      const value = rule.value ? normalizeValue(rule.value, label.valueType) : ''
-      const key = `${label.id}::${value}`
-      if (seen.has(key)) return
-      seen.add(key)
-      matches.push({
-        labelId: label.id,
-        value,
-        matchedText: rule.semantic,
-        via: 'semantic',
-        probability: answer.noul,
-      })
-    })
   }
 
   return matches

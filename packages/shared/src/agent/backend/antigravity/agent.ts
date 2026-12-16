@@ -5,7 +5,6 @@ import { BaseAgent } from '../../base-agent.ts';
 import type { FileAttachment } from '../../../utils/files.ts';
 import { expandPath } from '../../../utils/paths.ts';
 import type { LLMQueryRequest, LLMQueryResult } from '../../llm-tool.ts';
-import { applyGuardedModeCheck } from '../../core/guarded-mode.ts';
 import { getBrowserToolEnabled } from '../../../config/storage.ts';
 import type { ProxyToolDef } from '../../../mcp/mcp-pool.ts';
 import { getSessionScopedToolCallbacks } from '../../session-scoped-tools.ts';
@@ -258,7 +257,6 @@ export class AntigravityAgent extends BaseAgent {
       hasSourceActivation: false, permissionManager: this.permissionManager, prerequisiteManager: this.prerequisiteManager,
     };
     let result = runPreToolUseChecks(context);
-    result = await applyGuardedModeCheck(result, context, this.guardedModeCheck);
     if (result.type === 'prompt') {
       if (!await this.ask(name, result.description, result.promptType)) return denied;
       input = result.modifiedInput ?? input;

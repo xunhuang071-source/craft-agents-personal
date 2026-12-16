@@ -52,7 +52,6 @@ export {
   hydratePreviousPermissionMode,
   getPermissionModeDiagnostics,
   resolveEffectivePermissionMode,
-  setGuardedModeActiveResolver,
   initializeModeState,
   cleanupModeState,
   // Tool blocking (centralized)
@@ -174,6 +173,3 @@ export {
   createPushableInputStream,
   type PushableInputStream,
 } from './backend/claude/persistent-input.ts';
-
-// Guarded-mode risk check seam (the host implements the check; see core/guarded-mode.ts)
-export type { GuardedModeCheck, GuardedModeCall, GuardedModeRisk, GuardedModeVerdict } from './core/guarded-mode.ts';

@@ -8,7 +8,7 @@ import { basename, dirname, join } from 'path'
 import { existsSync } from 'fs'
 import { readFile, writeFile, mkdir } from 'fs/promises'
 import { randomUUID } from 'node:crypto'
-import { type AgentEvent, type ChatOptions, getPermissionMode, setPermissionMode, setGuardedModeActiveResolver, clampPermissionMode, planExecutionMode, parsePermissionMode, hydratePreviousPermissionMode, getPermissionModeDiagnostics, type PermissionMode, unregisterSessionScopedToolCallbacks, mergeSessionScopedToolCallbacks, AbortReason, type AuthRequest, type AuthResult, type CredentialAuthRequest, type BrowserPaneFns, generateConversationSummary, resolveKeepBackgroundTasksAlive } from '@craft-agent/shared/agent'
+import { type AgentEvent, type ChatOptions, getPermissionMode, setPermissionMode, clampPermissionMode, planExecutionMode, parsePermissionMode, hydratePreviousPermissionMode, getPermissionModeDiagnostics, type PermissionMode, unregisterSessionScopedToolCallbacks, mergeSessionScopedToolCallbacks, AbortReason, type AuthRequest, type AuthResult, type CredentialAuthRequest, type BrowserPaneFns, generateConversationSummary, resolveKeepBackgroundTasksAlive } from '@craft-agent/shared/agent'
 import {
   resolveSessionConnection,
   createBackendFromConnection,
@@ -38,7 +38,7 @@ import {
   type Workspace,
   type WorkspaceInfo,
 } from '@craft-agent/shared/config'
-import type { ActiveSessionInfo, ContextUsageSnapshot, PermissionRisk, SessionProcessingStatus } from '@craft-agent/core/types'
+import type { ActiveSessionInfo, ContextUsageSnapshot, SessionProcessingStatus } from '@craft-agent/core/types'
 import { loadWorkspaceConfig } from '@craft-agent/shared/workspaces'
 import {
   // Session persistence functions
@@ -77,7 +77,6 @@ import { serializeHeaderCredential, loadWorkspaceSources, loadAllSources, getSou
 import { listTaskSlugs, parseTaskSpec, uniqueTaskSlug } from '@craft-agent/shared/tasks'
 import { createTaskFromSpec, resolveCreateTaskProjectId } from '../tasks'
 import { buildPagesToolCallbacks } from '../pages/tool-callbacks'
-import { buildDecisionToolCallbacks } from '../decisions/tool-callbacks'
 import { buildServersFromSources as buildServersFromSourcesShared } from '../sources/build-servers'
 import { buildMcpSourceToolCallbacks } from '../sources/mcp-source-tool-callbacks'
 import { ConfigWatcher, type ConfigWatcherCallbacks } from '@craft-agent/shared/config'
@@ -98,18 +97,6 @@ import { getDefaultSummarizationModel } from '@craft-agent/shared/config/models'
 import type { SummarizeCallback } from '@craft-agent/shared/sources'
 import { type ThinkingLevel, DEFAULT_THINKING_LEVEL, normalizeThinkingLevel } from '@craft-agent/shared/agent/thinking-levels'
 import { evaluateAutoLabels, autoLabelMatchToEntry, type AutoLabelMatch } from '@craft-agent/shared/labels/auto'
-import { evaluateSemanticLabelsForMessage } from '../decisions/semantic-labels'
-import { classifyTurnOutcome, TURN_OUTCOME_ATTENTION_STATUS } from '../decisions/turn-outcome'
-import { isSmallTalk, titleNoLongerFits, TITLE_DRIFT_RECENT_MESSAGES } from '../decisions/smart-titles'
-import { pickTurnThinkingLevel, recordThinkingFollowUp } from '../decisions/adaptive-thinking'
-import { decideMidTurnDelivery, isContinuation } from '../decisions/mid-turn-messages'
-import { candidatesUsedBy, collectSuggestionCandidates, formatSuggestionHint, pickSuggestion, suggestionFollowUp, wantsSuggestion, type SuggestionTrace } from '../decisions/suggestions'
-import { isDecisionFeatureActive, type DecisionLayerFeature, type DecisionResult } from '@craft-agent/shared/decisions'
-import { setLargeResultFilter } from '@craft-agent/shared/utils'
-import { buildLargeResultFilter, finishLargeResultExcerpts, noteLargeResultFileUse } from '../decisions/large-results'
-import { buildGuardedModeCheck } from '../decisions/guarded-mode'
-import { assessPermissionRisks } from '../decisions/permission-risks'
-import { checkAutomationCondition } from '../decisions/automation-condition'
 import { listLabels, loadLabelConfig } from '@craft-agent/shared/labels/storage'
 import { extractLabelId, resolveSessionLabels, findTaskItemLabelId, type LabelConfig } from '@craft-agent/shared/labels'
 import { ensureLabelsExist, ensureTaskItemLabel } from '@craft-agent/shared/labels/crud'
@@ -738,10 +725,6 @@ interface ManagedSession {
   name?: string
   /** Last title the app set (initial or AI); a different `name` means the user or an external edit renamed it. */
   autoTitle?: string
-  /** Smart titles: the first message was small talk, so the next request gets the title. */
-  titleDeferred?: boolean
-  /** Smart titles: user-message count at the last drift check. */
-  titleCheckedAtUserCount?: number
   isFlagged: boolean
   /** Whether this session is archived */
   isArchived?: boolean
@@ -986,12 +969,6 @@ interface ManagedSession {
    * background-task wake-up). Source-activation and auth retries keep it.
    */
   turnFromUser?: boolean
-  /** Suggestion hint sent with the current request; an auth retry sends it again. */
-  turnSuggestionHint?: string | null
-  /** Adaptive thinking's answer for the last user turn, for the next turn's `corrected`/`accepted` follow-up. */
-  thinkingTrace?: DecisionResult
-  /** Suggestions answer for the current request and the candidates it used, for the follow-up line. */
-  suggestionTrace?: { trace: SuggestionTrace; used: Set<string> }
 }
 
 const PI_SDK_MESSAGE_ID_CACHE_LIMIT = 256
@@ -1394,74 +1371,10 @@ export class SessionManager implements ISessionManager {
   }
 
   /**
-   * Semantic auto-label rules (decision model). Off the turn's critical path: the
-   * first await yields so even the settings read happens after the caller has
-   * moved on. A session deleted while we waited is left alone, and a label the
-   * user removed during the round trip is not re-added. Never throws.
-   */
-  private async applySemanticAutoLabels(managed: ManagedSession, message: string, labelTree: LabelConfig[]): Promise<void> {
-    const labelsAtDispatch = new Set(managed.labels ?? [])
-    try {
-      await Promise.resolve()
-      const matches = await evaluateSemanticLabelsForMessage(message, labelTree, {
-        sessionId: managed.id,
-        existingEntries: [...labelsAtDispatch],
-        log: (line) => sessionLog.info(line),
-      })
-      if (matches.length === 0) return
-      if (this.sessions.get(managed.id) !== managed) return
-      // Present at dispatch → either still present (dedupe) or removed by the user since (respect it).
-      const fresh = matches.filter(m => !labelsAtDispatch.has(autoLabelMatchToEntry(m)))
-      this.applyAutoLabelMatches(managed, fresh)
-    } catch (e) {
-      sessionLog.warn(`Semantic auto-label evaluation failed for session ${managed.id}:`, e)
-    }
-  }
-
-  /**
-   * Turn outcome (decision model, toggle `turnOutcome`): when a completed turn ends with
-   * the agent asking the user something or giving up, move an open session to Needs
-   * Review. Off the completion path; never throws, never touches a closed session, and
-   * the answer is dropped if a new turn started meanwhile.
-   */
-  private async applyTurnOutcome(managed: ManagedSession, finalMessageId: string): Promise<void> {
-    if (this.sessionGroupOwner(managed)) return
-    try {
-      await Promise.resolve()
-      const index = managed.messages.findIndex(m => m.id === finalMessageId)
-      const reply = index === -1 ? undefined : managed.messages[index]?.content
-      if (!reply) return
-      let request: string | undefined
-      for (let i = index - 1; i >= 0 && request === undefined; i--) {
-        if (managed.messages[i]?.role === 'user') request = managed.messages[i]?.content
-      }
-
-      const result = await classifyTurnOutcome({ request, reply }, {
-        sessionId: managed.id,
-        log: (line) => sessionLog.info(line),
-      })
-      if (!result || result.outcome === 'finished') return
-      // Dropped when a newer turn started or already finished meanwhile: it answers for that turn.
-      if (this.sessions.get(managed.id) !== managed || managed.isProcessing) return
-      if (this.getLastFinalAssistantMessageId(managed.messages) !== finalMessageId) return
-
-      const statuses = loadStatusConfig(managed.workspace.rootPath).statuses
-      const target = statuses.find(status => status.id === TURN_OUTCOME_ATTENTION_STATUS && status.category === 'open')
-      const current = statuses.find(status => status.id === managed.sessionStatus)
-      if (!target || managed.sessionStatus === target.id || current?.category === 'closed') return
-      sessionLog.info(`Turn outcome ${result.outcome} (confidence ${result.confidence.toFixed(2)}): session ${managed.id} → ${target.id}`)
-      await this.setSessionStatus(managed.id, target.id)
-    } catch (e) {
-      sessionLog.warn(`Turn outcome check failed for session ${managed.id}:`, e)
-    }
-  }
-
-  /**
    * Automation loop guard. An automation never runs for an event about a session it created
-   * itself: that session's own prompt (a semantic or regex label rule matching it, a label the
+   * itself: that session's own prompt (a regex label rule matching it, a label the
    * matcher puts on its sessions) would otherwise re-trigger it without end. Chains through
-   * other automations stop at `MAX_AUTOMATION_CHAIN_DEPTH` sessions deep. Runs before the
-   * semantic condition, so a loop costs no model call either.
+   * other automations stop at `MAX_AUTOMATION_CHAIN_DEPTH` sessions deep.
    */
   private automationLoopGuard(pending: PendingPrompt): { run: true; depth: number } | { run: false; reason: string } {
     const payload = pending.eventPayload ?? {}
@@ -1480,58 +1393,7 @@ export class SessionManager implements ISessionManager {
     return { run: true, depth }
   }
 
-  /**
-   * Automation `semanticCondition` (decision model, toggle `automationConditions`). Without a
-   * condition, or when the model is off, unavailable or fails, the prompt runs as it always did; a
-   * "yes" probability below the condition's threshold (default 0.5) skips it. For session events the
-   * question also sees the session's latest exchange (loaded first for sessions not opened yet).
-   */
-  private async shouldRunPromptAutomation(pending: PendingPrompt): Promise<{ run: boolean; reason?: string }> {
-    if (!pending.semanticCondition) return { run: true }
-    try {
-      const payload = pending.eventPayload ?? {}
-      const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : undefined
-      const managed = sessionId ? this.sessions.get(sessionId) : undefined
-      // Sessions changed from outside the app since launch have only their metadata in memory.
-      if (managed) await this.ensureMessagesLoaded(managed)
-      const lastContent = (role: 'user' | 'assistant') =>
-        managed?.messages.findLast(message => message.role === role && !message.isIntermediate)?.content
-      const verdict = await checkAutomationCondition(pending.semanticCondition, {
-        event: pending.event ?? 'unknown',
-        automationName: pending.automationName,
-        payload,
-        session: managed
-          ? {
-              name: managed.name,
-              labels: managed.labels,
-              status: managed.sessionStatus,
-              lastUserMessage: lastContent('user'),
-              lastAssistantMessage: lastContent('assistant'),
-            }
-          : undefined,
-      }, { sessionId, matcherId: pending.matcherId, log: (line) => sessionLog.info(line) })
-      if (!verdict || verdict.run) return { run: true }
-      return { run: false, reason: `condition not met ("yes" probability ${verdict.probability.toFixed(2)})` }
-    } catch (e) {
-      sessionLog.warn('[Automations] Semantic condition check failed, running the automation:', e)
-      return { run: true }
-    }
-  }
-
-  /**
-   * Run the prompt actions an automation event produced. Each prompt starts as soon as its own
-   * `semanticCondition` (decision model) is judged, so prompts without one never wait on another
-   * matcher's check. A matcher is judged once per batch, so its prompt actions all run or are all
-   * skipped. Every outcome is written to the automation history.
-   */
   private async runReadyPrompts(workspaceId: string, workspaceRootPath: string, readyPrompts: PendingPrompt[]): Promise<void> {
-    const conditionChecks = new Map<string, Promise<{ run: boolean; reason?: string }>>()
-    const checkCondition = (pending: PendingPrompt) => {
-      if (!pending.semanticCondition || !pending.matcherId) return this.shouldRunPromptAutomation(pending)
-      let check = conditionChecks.get(pending.matcherId)
-      if (!check) conditionChecks.set(pending.matcherId, check = this.shouldRunPromptAutomation(pending))
-      return check
-    }
     const writeHistory = (entry: Parameters<typeof createPromptHistoryEntry>[0]) =>
       appendAutomationHistoryEntry(workspaceRootPath, createPromptHistoryEntry(entry))
         .catch(e => sessionLog.warn('[Automations] Failed to write history:', e))
@@ -1543,13 +1405,6 @@ export class SessionManager implements ISessionManager {
         if (pending.matcherId) void writeHistory({ matcherId: pending.matcherId, ok: true, prompt: pending.prompt, skipped: guard.reason })
         return
       }
-      const verdict = await checkCondition(pending)
-      if (!verdict.run) {
-        sessionLog.info(`[Automations] ${pending.automationName ?? 'Automation'} skipped: ${verdict.reason}`)
-        if (pending.matcherId) void writeHistory({ matcherId: pending.matcherId, ok: true, prompt: pending.prompt, skipped: verdict.reason })
-        return
-      }
-
       // Execute the prompt automation by creating a new session; history gets the session ID.
       try {
         const { sessionId } = await this.executePromptAutomation({
@@ -1575,246 +1430,6 @@ export class SessionManager implements ISessionManager {
         sessionLog.error(`[Automations] Failed to execute prompt action ${idx + 1}:`, error)
       }
     }))
-  }
-
-  /**
-   * Smart titles (decision model, toggle `smartTitles`): a first message that is only small
-   * talk gets no AI title; the next request is titled instead (see sendMessage).
-   */
-  private async generateTitleUnlessSmallTalk(managed: ManagedSession, message: string): Promise<void> {
-    try {
-      if (await isSmallTalk(message, { sessionId: managed.id, log: (line) => sessionLog.info(line) })) {
-        managed.titleDeferred = true
-        sessionLog.info(`[smart-titles] Small talk in session ${managed.id}: waiting for a request to title`)
-        return
-      }
-    } catch (e) {
-      sessionLog.warn(`[smart-titles] Small-talk check failed for session ${managed.id}:`, e)
-    }
-    await this.generateTitle(managed, message)
-  }
-
-  /**
-   * Smart titles: every few user messages, refresh an automatic title that no longer
-   * describes the conversation. Titles the user set are never touched.
-   */
-  private async refreshTitleIfDrifted(managed: ManagedSession): Promise<void> {
-    try {
-      if (!managed.name || managed.name !== managed.autoTitle || managed.titleDeferred) return
-      // Auto-retries and nudges are hidden: they are not new user messages.
-      const userMessages = managed.messages.filter(m => m.role === 'user' && !m.hidden).map(m => m.content)
-      const checkedAt = managed.titleCheckedAtUserCount ?? 1
-      if (userMessages.length < TITLE_DRIFT_RECENT_MESSAGES || userMessages.length - checkedAt < TITLE_DRIFT_RECENT_MESSAGES) return
-      managed.titleCheckedAtUserCount = userMessages.length
-      const drifted = await titleNoLongerFits(managed.name, userMessages, { sessionId: managed.id, log: (line) => sessionLog.info(line) })
-      if (!drifted || managed.name !== managed.autoTitle || managed.isProcessing || this.sessions.get(managed.id) !== managed) return
-      sessionLog.info(`[smart-titles] Title of session ${managed.id} no longer fits, refreshing`)
-      await this.refreshTitle(managed.id, { onlyIfName: managed.name })
-    } catch (e) {
-      sessionLog.warn(`[smart-titles] Title drift check failed for session ${managed.id}:`, e)
-    }
-  }
-
-  /**
-   * Mid-turn messages: steer or queue, as judged against the request the running turn is
-   * working on (the latest user message that is not waiting in the queue). `null` keeps the
-   * connection's configured behaviour.
-   */
-  private async decideMidTurnDelivery(managed: ManagedSession, message: string, configured: 'steer' | 'queue'): Promise<'steer' | 'queue' | null> {
-    try {
-      const runningRequest = managed.messages.findLast(m => m.role === 'user' && !m.isQueued && !m.hidden)?.content
-      const delivery = await decideMidTurnDelivery({ runningRequest, newMessage: message, configured }, {
-        sessionId: managed.id,
-        log: (line) => sessionLog.info(line),
-      })
-      if (delivery) sessionLog.info(`[mid-turn] Session ${managed.id}: ${delivery} (decision model)`)
-      return delivery
-    } catch (e) {
-      sessionLog.warn(`[mid-turn] Delivery check failed for session ${managed.id}:`, e)
-      return null
-    }
-  }
-
-  /**
-   * Mid-turn messages: judge in the background whether a newly queued plain-text message
-   * continues the plain-text message queued just before it; if the answer arrives before the
-   * replay, both are replayed as one turn (see processNextQueuedMessage). Otherwise nothing changes.
-   */
-  private async markQueuedContinuation(managed: ManagedSession, payload: ManagedSession['messageQueue'][number]): Promise<void> {
-    try {
-      const index = managed.messageQueue.indexOf(payload)
-      const previous = index > 0 ? managed.messageQueue[index - 1] : undefined
-      if (!previous || !canSteerTextPayload(previous.attachments, previous.storedAttachments, previous.options)) return
-      if (!canSteerTextPayload(payload.attachments, payload.storedAttachments, payload.options)) return
-      const same = await isContinuation(previous.message, payload.message, { sessionId: managed.id, log: (line) => sessionLog.info(line) })
-      // Both must still be waiting, in the same order, when the answer arrives.
-      const now = managed.messageQueue.indexOf(payload)
-      if (same && now > 0 && managed.messageQueue[now - 1] === previous) payload.mergeWith = previous
-    } catch (e) {
-      sessionLog.warn(`[mid-turn] Continuation check failed for session ${managed.id}:`, e)
-    }
-  }
-
-  /**
-   * Mid-turn messages: a text message sent during a turn was recorded as queued. If the model
-   * says it corrects the running work (or has no answer and the connection steers by default),
-   * move it into the turn as a steer, but only while it is still waiting in the queue, the same
-   * turn is running and the backend can take a steer without its abort fallback. Otherwise it stays
-   * queued and replays after the turn, exactly as a queued message always did.
-   *
-   * Half of a continued message is never steered: its continuation check is awaited, and a message
-   * that continues a queued one (or is continued by one) replays with it. Steering only
-   * "call it X" out of "when you create the event later," / "call it X" delivered the second
-   * half on its own, and without "later" it read as "create the event now".
-   */
-  private async steerQueuedIfDecided(
-    managed: ManagedSession,
-    payload: ManagedSession['messageQueue'][number],
-    userMessage: Message,
-    configured: 'steer' | 'queue',
-  ): Promise<void> {
-    try {
-      const generation = managed.processingGeneration
-      const [decided] = await Promise.all([
-        this.decideMidTurnDelivery(managed, payload.message, configured),
-        payload.continuationCheck,
-      ])
-      if ((decided ?? configured) !== 'steer') return
-      if (isInQueuedContinuation(managed.messageQueue, payload)) {
-        sessionLog.info('[mid-turn] Not steering part of a continued message; it replays with the rest', { sessionId: managed.id, messageId: payload.messageId })
-        return
-      }
-      const index = managed.messageQueue.indexOf(payload)
-      const agent = managed.agent
-      if (index === -1 || this.sessions.get(managed.id) !== managed || !managed.isProcessing
-        || managed.processingGeneration !== generation || !agent?.canSteerNow?.()) return
-      managed.messageQueue.splice(index, 1)
-      if (!agent.redirect(payload.message, { messageId: payload.messageId })) {
-        managed.messageQueue.splice(index, 0, payload)  // canSteerNow promised otherwise; keep it queued
-        return
-      }
-      if (agent.takePendingSteers && payload.messageId) (managed.acceptedSteers ??= new Map()).set(payload.messageId, payload)
-      ;(managed.turnSteers ??= []).push(payload.message)
-      userMessage.isQueued = false
-      sessionLog.info('mid-stream send steered after decision', { sessionId: managed.id, messageId: payload.messageId })
-      this.sendEvent({
-        type: 'user_message',
-        sessionId: managed.id,
-        message: userMessage,
-        status: 'accepted',
-        optimisticMessageId: payload.optimisticMessageId,
-      }, managed.workspace.id)
-      this.persistSession(managed)
-    } catch (e) {
-      sessionLog.warn(`[mid-turn] Steering a queued message failed for session ${managed.id}:`, e)
-    }
-  }
-
-  /** Suggestions follow-up: note the candidates a tool call or a source activation used. */
-  private noteSuggestionUse(managed: ManagedSession, call: Parameters<typeof candidatesUsedBy>[1]): void {
-    const tracked = managed.suggestionTrace
-    if (!tracked) return
-    for (const key of candidatesUsedBy(tracked.trace.candidates, call)) tracked.used.add(key)
-  }
-
-  /** Suggestions follow-up: record whether the request used the pick. Once per request. */
-  private finishSuggestionTrace(managed: ManagedSession): void {
-    const tracked = managed.suggestionTrace
-    if (!tracked) return
-    managed.suggestionTrace = undefined
-    suggestionFollowUp(tracked.trace, tracked.used)
-  }
-
-  /** Synchronous toggle check for the decision points run here (a seam for tests). */
-  private decisionFeatureActive(feature: DecisionLayerFeature): boolean {
-    return isDecisionFeatureActive(feature)
-  }
-
-  /**
-   * Decisions taken before a turn starts (toggles `adaptiveThinking` and `suggestions`). Started
-   * before agent setup so the calls overlap it; each part is `null` when off, unsure or failed.
-   */
-  private startPreTurnDecisions(
-    managed: ManagedSession,
-    message: string,
-    options?: SendMessageOptions,
-    turn: { activationResend?: boolean; authRetry?: boolean; attachments?: FileAttachment[] } = {},
-  ): Promise<{ thinkingOverride: ThinkingLevel | null; suggestionHint: string | null }> | null {
-    // An auto-retry continues the same request: keep its thinking level, ask nothing again. An
-    // auth retry re-sends the attempt the provider rejected, so it keeps that attempt's hint too.
-    if (turn.activationResend || turn.authRetry) {
-      const thinkingOverride = managed.turnThinkingOverride ?? null
-      const suggestionHint = turn.authRetry ? managed.turnSuggestionHint ?? null : null
-      return thinkingOverride || suggestionHint ? Promise.resolve({ thinkingOverride, suggestionHint }) : null
-    }
-    managed.turnThinkingOverride = null
-    managed.turnSuggestionHint = null
-    this.finishSuggestionTrace(managed)
-    // Valid only while the last reply answers that turn: any other message in between drops it.
-    const previousThinking = managed.thinkingTrace
-    managed.thinkingTrace = undefined
-    const log = (line: string) => sessionLog.info(line)
-    const interactive = !managed.hidden && managed.systemPromptPreset !== 'mini'
-    // A caller-chosen level for this turn wins and is kept for its retries (see the branch above).
-    const explicitThinking = options?.thinkingLevel ?? null
-    // Slash commands are instructions to the app, and hidden messages (background-task nudges) are
-    // the app's own: neither is a request to rate, so they run at the session level.
-    const rateThinking = !explicitThinking && interactive && !options?.hidden && !message.trim().startsWith('/') && this.decisionFeatureActive('adaptiveThinking')
-    const suggest = interactive && !managed.taskRunId && !managed.taskSlug
-      && this.decisionFeatureActive('suggestions') && wantsSuggestion(message, options)
-    // Nothing to ask: the caller skips the await entirely.
-    if (!rateThinking && !suggest) {
-      if (!explicitThinking) return null
-      managed.turnThinkingOverride = explicitThinking
-      return Promise.resolve({ thinkingOverride: explicitThinking, suggestionHint: null })
-    }
-
-    // Adaptive thinking: a lower level for a simple turn, never above the session's. It reads the
-    // message with the end of the previous reply and the attachments' names (never their content).
-    const thinking = rateThinking
-      ? pickTurnThinkingLevel({
-          message,
-          previousReply: managed.messages.findLast(m => m.role === 'assistant' && !m.isIntermediate)?.content,
-          attachments: turn.attachments?.map(a => `${a.name} (${a.type}, ${Math.max(1, Math.round(a.size / 1024))} KB)`),
-        }, managed.thinkingLevel ?? DEFAULT_THINKING_LEVEL, { sessionId: managed.id, log })
-          .then(({ level, result }) => {
-            if (previousThinking) recordThinkingFollowUp(previousThinking, result)
-            if (result) managed.thinkingTrace = result
-            if (level) sessionLog.info(`[adaptive-thinking] Session ${managed.id}: thinking ${level} for this turn`)
-            return level
-          })
-          .catch((e) => {
-            sessionLog.warn(`[adaptive-thinking] Check failed for session ${managed.id}:`, e)
-            return null
-          })
-      : Promise.resolve(explicitThinking)
-
-    // Suggestions: point the agent at a skill or usable inactive source the message plainly needs.
-    const suggestion = suggest
-      ? (async () => {
-          const workspaceRoot = managed.workspace.rootPath
-          const candidates = collectSuggestionCandidates({
-            skills: loadAllSkills(workspaceRoot, managed.workingDirectory),
-            sources: loadAllSources(workspaceRoot),
-            activeSourceSlugs: managed.enabledSourceSlugs ?? [],
-          })
-          const { hint, trace } = await pickSuggestion(message, candidates, { sessionId: managed.id, log })
-          // Kept until the request is over, to record whether the agent used the pick anyway.
-          if (trace) managed.suggestionTrace = { trace, used: new Set() }
-          if (!hint) return null
-          sessionLog.info(`[suggestions] Session ${managed.id}: suggesting ${hint.kind} "${hint.slug}"`)
-          return formatSuggestionHint(hint)
-        })().catch((e) => {
-          sessionLog.warn(`[suggestions] Check failed for session ${managed.id}:`, e)
-          return null
-        })
-      : Promise.resolve(null)
-
-    return Promise.all([thinking, suggestion]).then(([thinkingOverride, suggestionHint]) => {
-      managed.turnThinkingOverride = thinkingOverride
-      managed.turnSuggestionHint = suggestionHint
-      return { thinkingOverride, suggestionHint }
-    })
   }
 
   /**
@@ -2454,11 +2069,6 @@ export class SessionManager implements ISessionManager {
   }
 
   async initialize(): Promise<void> {
-    // Large tool results (decision model, toggle `largeResults`): the process-wide filter keeps the
-    // parts the agent's intent needs instead of a summary; it no-ops while the toggle is off.
-    setLargeResultFilter(buildLargeResultFilter({ log: (line) => sessionLog.info(line) }))
-    // Guarded mode behaves as Ask while its risk check cannot run (decision layer or feature off).
-    setGuardedModeActiveResolver(() => isDecisionFeatureActive('guardedMode'))
 
     try {
       // Backfill missing `models` arrays on existing LLM connections
@@ -4671,15 +4281,6 @@ export class SessionManager implements ISessionManager {
       managed.agentReadyResolve?.()
 
       // Set up permission handler to forward requests to renderer
-      // Guarded-mode risk check (decision model, toggle `guardedMode`), used only while the
-      // session is in Guarded mode. Only sessions with someone to answer a prompt are checked:
-      // automations, task runs and hidden/mini sessions run unattended, so they run as Execute.
-      managed.agent.guardedModeCheck = buildGuardedModeCheck({
-        sessionId: managed.id,
-        log: (line) => sessionLog.info(line),
-        isInteractive: () => isAttendedSession(managed),
-      })
-
       managed.agent.onPermissionRequest = (request: {
         requestId: string;
         toolName: string;
@@ -4748,48 +4349,15 @@ export class SessionManager implements ISessionManager {
           sessionLog.warn(`Remember-window auto-approval skipped for ${request.requestId}: ${brokerResult.reason}`)
         }
 
-        const emitPrompt = (risks?: PermissionRisk[] | null) => {
           this.sendEvent({
             type: 'permission_request',
             sessionId: managed.id,
             request: {
               ...request,
               ...brokerMetadata,
-              ...(risks && risks.length > 0 ? { risks } : {}),
               sessionId: managed.id,
             }
           }, managed.workspace.id)
-        }
-
-        // Admin prompts already explain reason and impact; everything else may get risk badges
-        // from the decision model (toggle `riskBadges`). The prompt waits for them (bounded by the
-        // background deadline). It is dropped if, meanwhile, the request was answered, the session
-        // was stopped or deleted, or the agent was rebuilt; the agent side is then denied so nothing
-        // waits on it. A new turn alone does not drop it: keep-alive background agents still wait.
-        if (request.type === 'admin_approval' || !this.decisionFeatureActive('riskBadges')) {
-          emitPrompt()
-        } else {
-          const askedIn = { agent: managed.agent, stopEpoch: managed.stopEpoch ?? 0 }
-          void assessPermissionRisks(
-            { toolName: request.toolName, description: request.description, command: request.command },
-            { sessionId: managed.id, log: (line) => sessionLog.info(line) },
-          ).catch(() => null).then((risks) => {
-            if (!this.pendingPermissionRequests.has(request.requestId)) return
-            const stale = managed.agent !== askedIn.agent || (managed.stopEpoch ?? 0) !== askedIn.stopEpoch
-              || this.sessions.get(managed.id) !== managed
-            if (stale) {
-              this.pendingPermissionRequests.delete(request.requestId)
-              try {
-                askedIn.agent?.respondToPermission(request.requestId, false, false)
-              } catch (e) {
-                sessionLog.warn(`Denying dropped permission request ${request.requestId} failed:`, e)
-              }
-              sessionLog.info(`Permission request ${request.requestId} dropped: stopped or rebuilt while risk badges were computed`)
-              return
-            }
-            emitPrompt(risks)
-          })
-        }
       }
 
       // Note: Credential requests now flow through onAuthRequest (unified auth flow)
@@ -5064,14 +4632,6 @@ export class SessionManager implements ISessionManager {
         mcpSources: buildMcpSourceToolCallbacks({
           getPool: () => managed.mcpPool,
           getEnabledSourceSlugs: () => managed.enabledSourceSlugs,
-        }),
-        // Decision model (`decide`) — always wired; the callback re-checks the
-        // Settings switch, the feature toggle and the key on every call, so an
-        // agent that still advertises the tool after the user disabled it gets
-        // a clear "not enabled" answer instead of a stale client.
-        decide: buildDecisionToolCallbacks({
-          sessionId: managed.id,
-          log: (message: string) => sessionLog.info(message),
         }),
         getSessionInfoFn: (sessionId?: string) => {
           const targetId = sessionId ?? managed.id
@@ -6914,12 +6474,7 @@ export class SessionManager implements ISessionManager {
       // Fallback to 'steer' when no connection is resolvable — preserves
       // today's exact behavior (call redirect, take whatever it returns).
       const configured = connection ? resolveMidStreamBehavior(connection) : 'steer'
-      // Mid-turn messages (decision model, toggle `midTurnMessages`): a text message is recorded as
-      // queued right away, like any queued message, and the model decides in the background whether
-      // it corrects the running work and should be steered in (steerQueuedIfDecided). Recording
-      // first keeps send order and leaves the queue the single source of truth.
-      const decideDelivery = canSteerTextPayload(attachments, storedAttachments, options) && this.decisionFeatureActive('midTurnMessages')
-      const behavior = decideDelivery ? 'queue' : configured
+      const behavior = configured
 
       // Create user message for UI
       const userMessage: Message = {
@@ -6972,8 +6527,6 @@ export class SessionManager implements ISessionManager {
         // queue-after-abort (backend already aborted) — the replay path in
         // processNextQueuedMessage is identical.
         managed.messageQueue.push(payload)
-        if (this.decisionFeatureActive('midTurnMessages')) payload.continuationCheck = this.markQueuedContinuation(managed, payload)
-        if (decideDelivery) void this.steerQueuedIfDecided(managed, payload, userMessage, configured)
         // Only claim interruption when a steer attempt actually aborted the
         // in-flight turn. In 'queue' mode the current turn runs to natural
         // completion, so the replayed turn must NOT inject the "previous response
@@ -7041,10 +6594,7 @@ export class SessionManager implements ISessionManager {
       // AI generation will enhance it later, but we always have a title from the start
       // Automation sessions (triggeredBy set) already have a title and skip AI generation entirely
       const isFirstUserMessage = managed.messages.filter(m => m.role === 'user').length === 1
-      // Smart titles: the first message was small talk; title this one if the name is still automatic.
-      const titlesDeferredMessage = !isFirstUserMessage && !options?.hidden && managed.titleDeferred && managed.name === managed.autoTitle
-      if ((isFirstUserMessage && !managed.name && !managed.triggeredBy) || titlesDeferredMessage) {
-        managed.titleDeferred = false
+      if (isFirstUserMessage && !managed.name && !managed.triggeredBy) {
         // Replace bracket mentions with their display labels (e.g. [skill:ws:commit] -> "Commit")
         // so titles show human-readable names instead of raw IDs
         let titleSource = message
@@ -7071,20 +6621,17 @@ export class SessionManager implements ISessionManager {
 
         // Generate AI title asynchronously using agent's SDK
         // (waits briefly for agent creation if needed)
-        void this.generateTitleUnlessSmallTalk(managed, message)
+        void this.generateTitle(managed, message)
       }
     }
 
     // Evaluate auto-label rules against the user message (common path for both
-    // fresh and queued messages). Regex rules run synchronously here; semantic
-    // rules (decision model) run fire-and-forget so they never delay the turn,
-    // and merge their matches when they arrive.
+    // fresh and queued messages). Regex rules run synchronously here.
     // Hidden messages (auto-retries, system nudges) are not user-authored: they label nothing.
     if (!options?.hidden) {
       try {
         const labelTree = listLabels(managed.workspace.rootPath)
         this.applyAutoLabelMatches(managed, evaluateAutoLabels(message, labelTree))
-        void this.applySemanticAutoLabels(managed, message, labelTree)
       } catch (e) {
         sessionLog.warn(`Auto-label evaluation failed for session ${sessionId}:`, e)
       }
@@ -7187,8 +6734,6 @@ export class SessionManager implements ISessionManager {
       }
     }
 
-    // Decision-model checks for this turn run while the agent is set up below.
-    const preTurnDecisions = this.startPreTurnDecisions(managed, message, options, { activationResend, authRetry: _isAuthRetry, attachments })
 
     // Start perf span for entire sendMessage flow
     const sendSpan = perf.span('session.sendMessage', { sessionId })
@@ -7219,7 +6764,7 @@ export class SessionManager implements ISessionManager {
       const chatSessionDir = getSessionStoragePath(workspaceRootPath, sessionId)
       toolMetadataStore.setSessionDir(chatSessionDir)
 
-      // Transient guidance for this turn (interruption notice, decision-model suggestion) travels
+      // Transient guidance for this turn (interruption notice) travels
       // as `turnContext`: the model sees it after the message, in <system-reminder> tags, but it
       // is not part of the stored message nor of the resend after a source activation.
       const turnContext: string[] = []
@@ -7254,7 +6799,8 @@ export class SessionManager implements ISessionManager {
         }, managed.workspace.id)
       }
 
-      const { thinkingOverride, suggestionHint } = preTurnDecisions ? await preTurnDecisions : { thinkingOverride: null, suggestionHint: null }
+      const thinkingOverride = (activationResend || _isAuthRetry) ? managed.turnThinkingOverride : options?.thinkingLevel
+      managed.turnThinkingOverride = thinkingOverride ?? null
       // Stopped, superseded or deleted while the agent was set up or the pre-turn checks ran: do not
       // start the turn.
       const stoppedMeanwhile = (managed.stopEpoch ?? 0) !== turnStopEpoch
@@ -7268,7 +6814,6 @@ export class SessionManager implements ISessionManager {
         if (!superseded) this.onProcessingStopped(sessionId, 'interrupted')
         return
       }
-      if (suggestionHint) turnContext.push(suggestionHint)
       // A /compact turn takes neither: trailing text would become compaction instructions.
       const chatOptions: ChatOptions = {
         ...(thinkingOverride ? { thinkingOverride } : {}),
@@ -7816,8 +7361,6 @@ export class SessionManager implements ISessionManager {
       managed.stopRequested = false  // Reset for next turn
       // The request is over unless a source activation is about to re-send it.
       if (!managed.autoRetryTimer && managed.pendingActivationResend === undefined) {
-        this.finishSuggestionTrace(managed)
-        finishLargeResultExcerpts(managed.id)
       }
 
       // 1b. Orphan backstop: with the default per-turn subprocess model, any
@@ -7940,12 +7483,6 @@ export class SessionManager implements ISessionManager {
           tokenUsage: managed.tokenUsage,
         })
 
-        // Hidden/mini sessions have no status worth changing; task sessions are the Conductor's.
-        if (reason === 'complete' && didReceiveNewFinalMessage && currentFinalMessageId
-            && !managed.hidden && managed.systemPromptPreset !== 'mini' && !managed.taskRunId && !managed.taskSlug) {
-          void this.applyTurnOutcome(managed, currentFinalMessageId)
-          if (!managed.triggeredBy) void this.refreshTitleIfDrifted(managed)
-        }
       }
 
       // 6. Always persist
@@ -9022,8 +8559,6 @@ export class SessionManager implements ISessionManager {
       }
 
       case 'tool_start': {
-        this.noteSuggestionUse(managed, { toolName: event.toolName, input: event.input })
-        noteLargeResultFileUse(managed.id, event.input)
         // Format tool input paths to relative for better readability
         const formattedToolInput = formatToolInputPaths(event.input, managed.workingDirectory)
 
@@ -9664,7 +9199,6 @@ export class SessionManager implements ISessionManager {
         }, workspaceId)
 
         if (!managed) break
-        this.noteSuggestionUse(managed, { activatedSource: event.sourceSlug })
 
         // The captured original message can be empty — an empty/attachment-only turn,
         // or a per-turn capture that raced turn teardown. Fall back to the last
@@ -9712,7 +9246,7 @@ export class SessionManager implements ISessionManager {
           // The pending slot is cleared by the deadline check in sendMessage, by the
           // next matching sendMessage that drops as a duplicate, or by session deletion.
           // Hidden: the user already sees their message and the activation; the retry only
-          // restarts the turn with the new tools (and runs no per-message decision points).
+          // restarts the turn with the new tools.
           current.pendingActivationResend = retryMessage
           this.sendMessage(sessionId, retryMessage, undefined, undefined, { hidden: true }).catch(err => {
             if (current.pendingActivationResend === retryMessage) current.pendingActivationResend = undefined

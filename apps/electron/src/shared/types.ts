@@ -1,3 +1,4 @@
+export type AuxiliarySettings = import('@craft-agent/shared/agent/auxiliary').AuxiliarySettings
 export interface SourceOAuthRequest {
   sourceSlug: string
   sessionId?: string
@@ -87,17 +88,6 @@ export type { ExportResourcesOptions, ExportResult, ResourceImportMode, Resource
 // LLM connection types
 import type { LlmConnection, LlmConnectionWithStatus, LlmAuthType, LlmProviderType, NetworkProxySettings } from '@craft-agent/shared/config';
 export type { LlmConnection, LlmConnectionWithStatus, LlmAuthType, LlmProviderType, NetworkProxySettings };
-import type {
-  DecisionLayerFeature,
-  DecisionLayerSettings,
-  DecisionLayerSettingsPatch,
-  DecisionLayerStatus,
-  DecisionProviderId,
-  DecisionServerProbe,
-  DecisionTestResult,
-  DecisionToggleUsage,
-} from '@craft-agent/shared/decisions';
-export type { DecisionLayerFeature, DecisionLayerSettings, DecisionLayerSettingsPatch, DecisionLayerStatus, DecisionProviderId, DecisionServerProbe, DecisionTestResult, DecisionToggleUsage };
 
 // =============================================================================
 // GUI-only types (not used by server/handler code)
@@ -611,22 +601,14 @@ export interface ElectronAPI {
   setEnable1MContext(enabled: boolean): Promise<void>
 
   // RTK token optimization
+  getAuxiliary(): Promise<AuxiliarySettings>
+  setAuxiliary(value: AuxiliarySettings): Promise<AuxiliarySettings>
+  testAuxiliary(workspaceId:string,sessionId?:string): Promise<{model:string;ms:number}>
   getRtkEnabled(): Promise<boolean>
   setRtkEnabled(enabled: boolean): Promise<void>
   getRtkStatus(opts?: { forceRecheck?: boolean }): Promise<{ installed: boolean; path: string | null; version: string | null; outdated: boolean; minSafeVersion: string; foundPath: string | null; updateCommand: string }>
   getRtkGain(): Promise<{ totalCommands: number; totalInput: number; totalOutput: number; totalSaved: number; avgSavingsPct: number; totalTimeMs: number; avgTimeMs: number } | null>
 
-  // Decision model (Jev / TypeSafe System One) — opt-in decision layer
-  getDecisionLayerSettings(): Promise<DecisionLayerSettings>
-  setDecisionLayerSettings(patch: DecisionLayerSettingsPatch): Promise<DecisionLayerSettings>
-  getDecisionLayerStatus(): Promise<DecisionLayerStatus>
-  setDecisionApiKey(provider: DecisionProviderId, apiKey: string): Promise<void>
-  deleteDecisionApiKey(provider: DecisionProviderId): Promise<boolean>
-  testDecisionConnection(options?: { settings?: DecisionLayerSettingsPatch; apiKey?: string }): Promise<DecisionTestResult>
-  /** GET {baseUrl}/health of the configured local decision server (Laya / custom). Never rejects for network errors. */
-  probeDecisionServer(options?: { baseUrl?: string }): Promise<DecisionServerProbe>
-  /** Per-feature checks, failures and changes over the last 7 days (from decisions.jsonl). */
-  getDecisionUsage(): Promise<Partial<Record<DecisionLayerFeature, DecisionToggleUsage>>>
 
   // Network proxy settings
   getNetworkProxySettings(): Promise<NetworkProxySettings | undefined>

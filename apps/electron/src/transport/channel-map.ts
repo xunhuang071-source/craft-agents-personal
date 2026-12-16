@@ -319,20 +319,14 @@ export const CHANNEL_MAP = {
   setEnable1MContext: invoke(RPC_CHANNELS.caching.SET_ENABLE_1M_CONTEXT),
 
   // RTK token optimization
+  getAuxiliary: invoke(RPC_CHANNELS.auxiliary.GET),
+  setAuxiliary: invoke(RPC_CHANNELS.auxiliary.SET),
+  testAuxiliary: invoke(RPC_CHANNELS.auxiliary.TEST),
   getRtkEnabled: invoke(RPC_CHANNELS.rtk.GET_ENABLED),
   setRtkEnabled: invoke(RPC_CHANNELS.rtk.SET_ENABLED),
   getRtkStatus: invoke(RPC_CHANNELS.rtk.GET_STATUS),
   getRtkGain: invoke(RPC_CHANNELS.rtk.GET_GAIN),
 
-  // Decision model (Jev)
-  getDecisionLayerSettings: invoke(RPC_CHANNELS.decisions.GET_SETTINGS),
-  setDecisionLayerSettings: invoke(RPC_CHANNELS.decisions.SET_SETTINGS),
-  getDecisionLayerStatus: invoke(RPC_CHANNELS.decisions.GET_STATUS),
-  setDecisionApiKey: invoke(RPC_CHANNELS.decisions.SET_API_KEY),
-  deleteDecisionApiKey: invoke(RPC_CHANNELS.decisions.DELETE_API_KEY),
-  testDecisionConnection: invoke(RPC_CHANNELS.decisions.TEST),
-  probeDecisionServer: invoke(RPC_CHANNELS.decisions.PROBE_SERVER),
-  getDecisionUsage: invoke(RPC_CHANNELS.decisions.GET_USAGE),
 
   // Badge
   refreshBadge: invoke(RPC_CHANNELS.badge.REFRESH),

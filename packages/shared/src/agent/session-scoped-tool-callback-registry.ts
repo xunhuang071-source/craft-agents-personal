@@ -95,12 +95,6 @@ export interface SessionScopedToolCallbacks {
   pages?: import('@craft-agent/session-tools-core').PagesToolCallbacks;
   /** Type-only completion for the already-transplanted MCP callbacks. */
   mcpSources?: import('@craft-agent/session-tools-core').McpSourceToolCallbacks;
-  /**
-   * Decision-layer callback for the `decide` tool (Jev / System One). Wired by
-   * SessionManager from `@craft-agent/shared/decisions`; gating (Settings switch,
-   * feature toggle, key) happens inside the callback at call time.
-   */
-  decide?: import('@craft-agent/session-tools-core').DecisionToolCallbacks;
 }
 
 // Registry of callbacks keyed by sessionId

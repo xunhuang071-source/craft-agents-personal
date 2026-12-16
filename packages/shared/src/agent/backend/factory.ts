@@ -173,7 +173,19 @@ export function createBackendFromResolvedContext(args: {
     runtime,
   };
 
-  return createBackend(config);
+  const instance = createBackend(config);
+  if (instance instanceof PiAgent) instance.runExternal = (target,req) => queryIsolated(target,req,coreConfig.workspace,hostRuntime);
+  return instance;
+}
+
+export async function queryIsolated(target: import('../auxiliary.ts').Target, req: import('../llm-tool.ts').LLMQueryRequest,
+  workspace: CoreBackendConfig['workspace'], runtime: BackendHostRuntimeContext) {
+  const agent = createBackendFromConnection(target.connection, {workspace,model:target.model,isHeadless:true,skipConfigWatcher:true}, runtime);
+  try {
+    if (!(agent instanceof PiAgent)) throw Error('Independent model calls are unavailable');
+    await agent.postInit();
+    return await agent.queryExact({...req, model:target.model});
+  } finally {agent.destroy()}
 }
 
 /**

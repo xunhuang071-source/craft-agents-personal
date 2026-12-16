@@ -37,11 +37,8 @@ describe('sendMessage turn context', () => {
       },
     }
     ;(sm as any).getOrCreateAgent = async () => agent
-    // Hermetic: the real pre-turn checks read the developer's decision-layer settings.
-    let suggestionHint: string | null = null
-    ;(sm as any).startPreTurnDecisions = async () => ({ thinkingOverride: null, suggestionHint })
     sm.setEventSink(() => {})
-    return { managed, calls, setSuggestionHint: (hint: string | null) => { suggestionHint = hint } }
+    return { managed, calls }
   }
 
   it('sends the interruption notice as turn context, not as part of the message', async () => {
@@ -55,15 +52,6 @@ describe('sendMessage turn context', () => {
 
     await sm.sendMessage(managed.id, 'thanks')
     expect(calls[1]!.options).toBeUndefined()
-  })
-
-  it('adds a suggestion hint after the interruption notice', async () => {
-    const { managed, calls, setSuggestionHint } = await sessionWithAgent('suggested')
-    managed.wasInterrupted = true
-    setSuggestionHint('<system-reminder>hint</system-reminder>')
-    await sm.sendMessage(managed.id, 'file the bug in Linear')
-    expect(calls[0]!.message).toBe('file the bug in Linear')
-    expect(calls[0]!.options?.turnContext).toMatch(/interrupted by the user[\s\S]*<system-reminder>hint<\/system-reminder>$/)
   })
 
   it('gives a /compact turn no turn context', async () => {

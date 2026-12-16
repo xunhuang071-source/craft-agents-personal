@@ -253,89 +253,6 @@ export function isDeniedMiniModelId(modelId: string, piAuthProvider?: string): b
   return false;
 }
 
-/**
- * Get the mini/utility model ID for a connection.
- * Provider-aware search:
- *   - Anthropic: find any model with "haiku" in its id/name
- *   - Pi: find any model with "mini" or "flash" in its id/name
- *   - Otherwise: last model in the list
- *
- * Auth-flavor-aware: skips models that the user's `piAuthProvider` would reject
- * (e.g. `gpt-5.1-codex-mini` under ChatGPT-account auth). See
- * {@link isDeniedMiniModelId}.
- *
- * Used for mini agent, title generation, and mini completions.
- */
-export function getMiniModel(
-  connection: Pick<LlmConnection, 'models' | 'providerType' | 'piAuthProvider'>,
-): string | undefined {
-  return findSmallModel(connection);
-}
-
-/**
- * Get the summarization model ID for a connection.
- * Same provider-aware logic as getMiniModel(), but separate
- * so summarization and mini agent models can diverge independently.
- *
- * Used for response summarization and API tool summarization.
- */
-export function getSummarizationModel(
-  connection: Pick<LlmConnection, 'models' | 'providerType' | 'piAuthProvider'>,
-): string | undefined {
-  return findSmallModel(connection);
-}
-
-/**
- * Provider-aware small model resolution.
- * Shared implementation for getMiniModel() and getSummarizationModel().
- *
- *   - Anthropic: find "haiku"
- *   - Pi: find "mini" or "flash"
- *   - Otherwise: last model in the list
- *
- * Skips models denied by {@link isDeniedMiniModelId} for the connection's
- * auth flavor.
- */
-function findSmallModel(
-  connection: Pick<LlmConnection, 'models' | 'providerType' | 'piAuthProvider'>,
-): string | undefined {
-  if (!connection.models || connection.models.length === 0) return undefined;
-
-  const toId = (m: ModelDefinition | string) => typeof m === 'string' ? m : m.id;
-
-  const toSearchStr = (m: ModelDefinition | string) =>
-    typeof m === 'string' ? m.toLowerCase() : `${m.id} ${m.name} ${m.shortName}`.toLowerCase();
-
-  const isAllowedModel = (m: ModelDefinition | string): boolean =>
-    !isDeniedMiniModelId(toId(m), connection.piAuthProvider);
-
-  // Provider-aware keyword search
-  const keywords: string[] = [];
-
-  if (isAnthropicProvider(connection.providerType)) {
-    keywords.push('haiku');
-  } else if (isPiProvider(connection.providerType)) {
-    keywords.push('mini', 'flash');
-  } else {
-    // Aggregator providers (copilot, etc.) — try all common small-model keywords
-    keywords.push('mini', 'haiku', 'flash');
-  }
-
-  if (keywords.length > 0) {
-    const match = connection.models.find(m => {
-      if (!isAllowedModel(m)) return false;
-      const searchStr = toSearchStr(m);
-      return keywords.some(k => searchStr.includes(k));
-    });
-    if (match) {
-      return toId(match);
-    }
-  }
-
-  // Fallback: last allowed model in the list, otherwise final entry.
-  const fallback = [...connection.models].reverse().find(isAllowedModel);
-  return fallback ? toId(fallback) : toId(connection.models[connection.models.length - 1]!);
-}
 
 /**
  * Generate a URL-safe slug from a display name.
@@ -630,9 +547,6 @@ export const PI_PREFERRED_DEFAULTS: Record<string, string[]> = {
   // Pi 0.86.0 replaced the retired `deepseek-v4-flash` alias (and the experimental
   // vision variant) with `deepseek-flash`; stored ids migrate via DEPRECATED_MODEL_REPLACEMENTS.
   deepseek: ['deepseek-v4-pro', 'deepseek-flash'],
-  // Kimi has no mini/flash-named model, so findSmallModel falls back to the
-  // last entry of the connection's model list; keep the cheaper K2.6 second
-  // so 3-tier setups get a sensible summarizer default.
   moonshotai: ['kimi-k3', 'kimi-k2.6'],
   'moonshotai-cn': ['kimi-k3', 'kimi-k2.6'],
   'github-copilot': ['claude-sonnet-4-6', 'gpt-5', 'o4-mini', 'claude-haiku-4-5'],
@@ -1149,3 +1063,7 @@ export const PI_PREFERRED_MINI_MODELS: Record<string, string[]> = {
   'moonshotai-cn': ['kimi-k2.6'],
   'cloudflare-ai-gateway': ['claude-haiku-4-5', 'gpt-6-luna', 'gpt-5.6-luna'],
 };
+
+// Legacy callers outside the auxiliary route use the configured connection default.
+export function getMiniModel(c: {defaultModel?: string; models?: unknown[]}) { return c.defaultModel }
+export const getSummarizationModel = getMiniModel

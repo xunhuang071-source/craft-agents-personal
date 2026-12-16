@@ -68,8 +68,6 @@ registerBunOAuthFlows();
 import type { McpToolResult, ProxyToolDef } from '../../shared/src/mcp/mcp-pool.ts';
 import { createToolDiscovery, resolveToolDiscoveryMode, type ToolDiscoveryMode } from './tool-discovery.ts';
 import { resolvePiModel, isDeniedMiniModelId } from './model-resolution.ts';
-import { pickProviderAppropriateMiniModel } from './pick-mini-model.ts';
-import { queryMiniModel } from './mini-model-query.ts';
 import {
   CRAFT_PI_EPHEMERAL_QUERY_DEADLINE_MS,
   createCraftSettingsManager,
@@ -92,12 +90,11 @@ import {
 } from './custom-endpoint-models.ts';
 
 // Direct source imports from shared (bundled by bun build)
-import { handleLargeResponse, estimateTokens, tokenLimitFor, setLargeResultFilter } from '../../shared/src/utils/large-response.ts';
+import { handleLargeResponse, estimateTokens, tokenLimitFor } from '../../shared/src/utils/large-response.ts';
 import { getSessionPlansPath, getSessionPath } from '../../shared/src/sessions/storage.ts';
 import { buildCallLlmRequest } from '../../shared/src/agent/llm-tool.ts';
 import type { LLMQueryRequest, LLMQueryResult } from '../../shared/src/agent/llm-tool.ts';
 import { PI_TOOL_NAME_MAP, THINKING_TO_PI } from '../../shared/src/agent/backend/pi/constants.ts';
-import { getDefaultSummarizationModel } from '../../shared/src/config/models.ts';
 import { createWebFetchTool } from './tools/web-fetch.ts';
 import { resolveSearchProvider } from './tools/search/resolve-provider.ts';
 import { createSearchTool } from './tools/search/create-search-tool.ts';
@@ -109,8 +106,7 @@ import {
 } from './system-prompt-override.ts';
 import { readContextUsage, deferContextUsage } from './context-usage.ts';
 import { waitForCompaction, MANUAL_COMPACT_WAIT_MS, PROMPT_COMPACT_WAIT_MS } from './compaction-wait.ts';
-import type { PiCompactResult, PiContextUsagePayload, PiLargeResultGateRequest, PiLargeResultGateResponse } from '../../shared/src/agent/backend/pi/protocol.ts';
-import { createLargeResultGateClient } from './large-result-gate.ts';
+import type { PiCompactResult, PiContextUsagePayload } from '../../shared/src/agent/backend/pi/protocol.ts';
 import { adaptCredentialForPiSdk, type PiCredential } from './adapt-credential.ts';
 import { resolveCraftAgentDir } from './agent-dir.ts';
 import { toPiProviderId } from '../../shared/src/config/pi-provider-ids.ts';
@@ -165,8 +161,9 @@ type InboundMessage =
   | { type: 'register_tools'; tools: ProxyToolDef[] }
   | { type: 'tool_execute_response'; requestId: string; result: McpToolResult }
   | { type: 'pre_tool_use_response'; requestId: string; action: 'allow' | 'block' | 'modify'; input?: Record<string, unknown>; reason?: string }
-  | PiLargeResultGateResponse
   | { type: 'abort' }
+  | {type:'aux_query_result';id:string;result?:LLMQueryResult;error?:string}
+  | { type: 'aux_summary_result'; id:string; text:string|null }
   | { type: 'mini_completion'; id: string; prompt: string }
   | { type: 'llm_query'; id: string; request: LLMQueryRequest }
   | { type: 'cancel_ephemeral_query'; id: string }
@@ -248,6 +245,8 @@ type OutboundMessage =
   | OutboundPreToolUseReq
   | OutboundToolExecReq
   | OutboundSessionToolCompleted
+  | {type:'aux_query';id:string;request:LLMQueryRequest}
+  | {type:'aux_summary';id:string;prompt:string}
   | OutboundMiniResult
   | OutboundLlmQueryResult
   | OutboundEnsureSessionReadyResult
@@ -255,7 +254,6 @@ type OutboundMessage =
   | OutboundSetAutoCompactionResult
   | OutboundRuntimeConfigUpdateResult
   | OutboundSessionIdUpdate
-  | PiLargeResultGateRequest
   | OutboundError;
 
 // ============================================================
@@ -347,8 +345,6 @@ function debugLog(message: string): void {
 
 // Large tool results (decision model, toggle `largeResults`): handleLargeResponse asks the
 // main process for the parts the agent's intent needs before summarizing.
-const largeResultGate = createLargeResultGateClient(send);
-setLargeResultFilter(largeResultGate.filter);
 
 /** Find the most recent .jsonl session file in a directory. */
 function findMostRecentSessionFile(sessionDir: string): string | null {
@@ -1044,12 +1040,9 @@ async function queryLlm(
 
   debugLog('[queryLlm] Starting');
 
-  // Pick mini model. If the configured miniModel uses a different provider than
-  // what the user authenticated with (e.g. gemini-2.5-pro when only anthropic
-  // credentials exist), fall back to the default summarization model which uses
-  // the same provider family.
-  let model = request.model ?? initConfig.miniModel ?? getDefaultSummarizationModel();
 
+  const model = request.model ?? initConfig.model;
+  if (!model) throw Error('Missing auxiliary model');
   // Create authenticated runtime upfront — used by both the provider guard and the ephemeral session.
   const { modelRuntime, modelRegistry } = await createAuthenticatedRuntime();
   lifecycle.throwIfCancelled();
@@ -1067,15 +1060,7 @@ async function queryLlm(
     const resolvedProvider = (resolved as any)?.provider;
     const isCompatible = resolvedProvider === authProvider || resolvedProvider === 'custom-endpoint';
     if (!resolved || !isCompatible || isDeniedMiniModelId(model, piAuthProvider)) {
-      // Anthropic: keep Haiku (the cheap/fast mini). For every other provider
-      // Haiku is unresolvable, so walk PI_PREFERRED_DEFAULTS for a model that
-      // actually works under the user's auth.
-      const providerDefault = authProvider === 'anthropic'
-        ? undefined
-        : pickProviderAppropriateMiniModel(authProvider, modelRegistry, shouldPreferCustomEndpoint());
-      const fallback = providerDefault ?? getDefaultSummarizationModel();
-      debugLog(`[queryLlm] Model ${bareModel} incompatible with ${authProvider} (resolved: ${resolvedProvider}), falling back to ${fallback}`);
-      model = fallback;
+      throw Error('Selected model is not available on this connection');
     }
   }
 
@@ -1131,10 +1116,12 @@ async function queryLlm(
       try {
         await ephemeralSession.setModel(piModel);
       } catch {
+        throw Error('Unable to select auxiliary model');
         debugLog(`[queryLlm] Failed to set model on ephemeral session, proceeding with default`);
       }
       lifecycle.throwIfCancelled();
 
+      if (request.thinkingLevel) ephemeralSession.setThinkingLevel(THINKING_TO_PI[request.thinkingLevel]);
       debugLog(`[queryLlm] Created ephemeral session: ${ephemeralSession.sessionId}`);
 
       // Force the system prompt via the before_agent_start override registered
@@ -1195,19 +1182,20 @@ async function queryLlm(
     }
   };
 
-  return queryMiniModel({
-    model,
-    miniModel: initConfig.miniModel,
-    sessionModel: initConfig.model,
-    authProvider: piAuthProvider,
-    modelRegistry,
-    preferCustomEndpoint: shouldPreferCustomEndpoint(),
-    onFallback: (rejectedModel, retryModel) => {
-      debugLog(`[queryLlm] Model ${rejectedModel} unavailable, retrying with ${retryModel}`);
-    },
-  }, runQueryWithModel);
+  return {text:await runQueryWithModel(model),model};
 }
 
+const pendingAuxQueries = new Map<string,(result?:LLMQueryResult,error?:string)=>void>();
+const pendingSummaries = new Map<string,(s:string|null)=>void>();
+function runMiniCompletion(prompt:string):Promise<string|null> {
+  const id = nextLocalEphemeralQueryId('summary');
+  return new Promise(resolve => {
+    const finish = (text:string|null) => { clearTimeout(timer); pendingSummaries.delete(id); resolve(text) };
+    const timer = setTimeout(() => finish(null),120000);
+    pendingSummaries.set(id,finish);
+    send({type:'aux_summary',id,prompt});
+  });
+}
 function runEphemeralLlmQuery(
   id: string,
   request: LLMQueryRequest,
@@ -1224,23 +1212,14 @@ async function preExecuteCallLlm(input: Record<string, unknown>): Promise<LLMQue
     ? getSessionPath(initConfig.workspaceRootPath, initConfig.sessionId)
     : undefined;
   const request = await buildCallLlmRequest(input, { backendName: 'Pi', sessionPath });
-  return runEphemeralLlmQuery(nextLocalEphemeralQueryId('callback'), request);
+  const id = nextLocalEphemeralQueryId('callback');
+  return new Promise((resolve,reject)=>{
+    const finish=(result?:LLMQueryResult,error?:string)=>{clearTimeout(timer);pendingAuxQueries.delete(id);if(result)resolve(result);else reject(Error(error || 'No response'))};
+    const timer=setTimeout(()=>finish(undefined,'Auxiliary timeout'),120000);
+    pendingAuxQueries.set(id,finish);send({type:'aux_query',id,request});
+  });
 }
 
-async function runMiniCompletion(prompt: string): Promise<string | null> {
-  try {
-    const result = await runEphemeralLlmQuery(
-      nextLocalEphemeralQueryId('summary'),
-      { prompt },
-    );
-    const text = result.text || null;
-    debugLog(`[runMiniCompletion] Result: ${text ? `"${text.slice(0, 200)}"` : 'null'}`);
-    return text;
-  } catch (error) {
-    debugLog(`[runMiniCompletion] Failed: ${error instanceof Error ? error.message : String(error)}`);
-    return null;
-  }
-}
 
 // ============================================================
 // Event Handling
@@ -1916,14 +1895,14 @@ async function processMessage(msg: InboundMessage): Promise<void> {
       handlePreToolUseResponse(msg);
       break;
 
-    case 'large_result_gate_response':
-      largeResultGate.handleResponse(msg.requestId, msg.excerpt);
-      break;
 
     case 'abort':
       await handleAbort();
       break;
 
+    case 'aux_query_result': pendingAuxQueries.get(msg.id)?.(msg.result,msg.error); break;
+    case 'aux_summary_result':
+      pendingSummaries.get(msg.id)?.(msg.text); break;
     case 'mini_completion':
       await handleMiniCompletion(msg);
       break;

@@ -12,6 +12,7 @@
     "sync:craft-agent-bash-patterns": "bun run src/config/sync-craft-agent-bash-patterns.ts"
   },
   "exports": {
+    "./agent/auxiliary": "./src/agent/auxiliary.ts",
     ".": "./src/index.ts",
     "./agent": "./src/agent/index.ts",
     "./agent/connection-preflight": "./src/agent/connection-preflight.ts",
@@ -27,9 +28,6 @@
     "./docs/doc-links": "./src/docs/doc-links.ts",
     "./config/types": "./src/config/types.ts",
     "./credentials": "./src/credentials/index.ts",
-    "./decisions": "./src/decisions/index.ts",
-    "./decisions/types": "./src/decisions/types.ts",
-    "./decisions/settings": "./src/decisions/settings.ts",
     "./mcp": "./src/mcp/index.ts",
     "./prompts": "./src/prompts/index.ts",
     "./sessions": "./src/sessions/index.ts",

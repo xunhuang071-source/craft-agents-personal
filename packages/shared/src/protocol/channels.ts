@@ -332,21 +332,12 @@ export const RPC_CHANNELS = {
     GET_ENABLE_1M_CONTEXT: 'caching:getEnable1MContext',
     SET_ENABLE_1M_CONTEXT: 'caching:setEnable1MContext',
   },
+  auxiliary: { GET: 'auxiliary:get', SET: 'auxiliary:set', TEST: 'auxiliary:test' },
   rtk: {
     GET_ENABLED: 'rtk:getEnabled',
     SET_ENABLED: 'rtk:setEnabled',
     GET_STATUS: 'rtk:getStatus',
     GET_GAIN: 'rtk:getGain',
-  },
-  decisions: {
-    GET_SETTINGS: 'decisions:getSettings',
-    SET_SETTINGS: 'decisions:setSettings',
-    GET_STATUS: 'decisions:getStatus',
-    SET_API_KEY: 'decisions:setApiKey',
-    DELETE_API_KEY: 'decisions:deleteApiKey',
-    TEST: 'decisions:test',
-    PROBE_SERVER: 'decisions:probeServer',
-    GET_USAGE: 'decisions:getUsage',
   },
   badge: {
     REFRESH: 'badge:refresh',

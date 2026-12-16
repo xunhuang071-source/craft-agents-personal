@@ -63,6 +63,7 @@ export {
   resolveBackendContext,
   resolveSetupTestConnectionHint,
   createConfigFromConnection,
+  queryIsolated,
   createBackendFromConnection,
   createBackendFromResolvedContext,
   initializeBackendHostRuntime,

@@ -39,12 +39,8 @@ export interface RegexAutoLabelRule {
 }
 
 /**
- * Semantic auto-label rule: a yes/no question the decision model (Jev) answers
- * about the user message; the label is applied when the "yes" probability
- * reaches `threshold`. Only evaluated when the user enabled the decision model
- * (Settings > AI) — otherwise the rule is inert. Because label changes can fire
- * automations, the default threshold is deliberately high.
  */
+// Read historical rules without evaluating them.
 export interface SemanticAutoLabelRule {
   /** The yes/no question, e.g. "Is the user asking about billing or invoices?" (English works best) */
   semantic: string

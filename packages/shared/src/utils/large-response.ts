@@ -472,8 +472,6 @@ export interface FormatOptions {
   absolutePath: string;
   /** Summary from runMiniCompletion (if available) */
   summary?: string;
-  /** Parts kept by relevance to the agent's intent (host filter), instead of a summary */
-  excerpt?: LargeResultExcerpt & { intent: string };
   /** Fallback preview when no summary (first N chars of response) */
   preview?: string;
 }
@@ -483,7 +481,7 @@ export interface FormatOptions {
  * Includes file references for both Read/Grep and transform_data access.
  */
 export function formatLargeResponseMessage(opts: FormatOptions): string {
-  const { estimatedTokens, relativePath, absolutePath, summary, excerpt, preview } = opts;
+  const { estimatedTokens, relativePath, absolutePath, summary, preview } = opts;
 
   const fileRef = [
     `Full data saved to: ${absolutePath}`,
@@ -495,9 +493,6 @@ export function formatLargeResponseMessage(opts: FormatOptions): string {
     return `[Large response (~${estimatedTokens} tokens) summarized]\n\n${fileRef}\n\n${summary}`;
   }
 
-  if (excerpt) {
-    return `[Large response (~${estimatedTokens} tokens): ${excerpt.kept} of ${excerpt.total} parts kept as relevant to "${excerpt.intent.slice(0, 200)}"]\n\n${fileRef}\n\n${excerpt.text}`;
-  }
 
   if (preview) {
     return `[Response too large (~${estimatedTokens} tokens)]\n\n${fileRef}\n\nPreview:\n${preview}...`;
@@ -509,49 +504,6 @@ export function formatLargeResponseMessage(opts: FormatOptions): string {
 // ============================================================
 // High-level Pipeline (orchestrates save + summarize + format)
 // ============================================================
-
-/**
- * Optional host hook (decision model, toggle `largeResults`): instead of a summary, keep
- * the parts of a large result that the agent's stated intent needs. `null` means no answer
- * or no useful cut, and the result is summarized as before. Registered once per process by
- * the host (the Pi subprocess registers one that asks the main process); unset means
- * "always summarize".
- */
-export type LargeResultFilter = (input: {
-  text: string;
-  context: SummarizationContext;
-  /** Characters the kept parts may use. */
-  budgetChars: number;
-  /** Where the full result was saved. */
-  filePath: string;
-  /** Session the result belongs to (for the decision record). */
-  sessionId?: string;
-}) => Promise<LargeResultExcerpt | null>;
-
-export interface LargeResultExcerpt {
-  /** The kept parts in their original order, with the gaps marked. */
-  text: string;
-  kept: number;
-  total: number;
-}
-
-let largeResultFilter: LargeResultFilter | null = null;
-
-/** Install (or clear with `null`) the process-wide filter. */
-export function setLargeResultFilter(filter: LargeResultFilter | null): void {
-  largeResultFilter = filter;
-}
-
-/** Ask the installed filter; `null` without one or when it fails. Also answers for the Pi subprocess. */
-export async function askLargeResultFilter(input: Parameters<LargeResultFilter>[0]): Promise<LargeResultExcerpt | null> {
-  if (!largeResultFilter) return null;
-  try {
-    return await largeResultFilter(input);
-  } catch (error) {
-    debug('large-response', `Large-result filter failed, summarizing: ${error instanceof Error ? error.message : String(error)}`);
-    return null;
-  }
-}
 
 export interface HandleLargeResponseOptions {
   /** Full response text */
@@ -698,16 +650,8 @@ export async function handleLargeResponse(
 
   const { absolutePath, relativePath } = saveResult;
 
-  // 2. With the agent's stated intent, the host's filter may keep just the parts it needs
-  //    (no summarization call, at most half the per-result limit); otherwise summarize if
-  //    within limits and a callback is provided.
-  let excerpt: LargeResultExcerpt | null = null;
   let summary: string | undefined;
   if (summarize && estimatedTokens <= MAX_SUMMARIZATION_INPUT) {
-    if (context.intent) {
-      excerpt = await askLargeResultFilter({ text, context, budgetChars: tokenLimitFor(contextWindow) * 2, filePath: absolutePath, sessionId: basename(sessionPath) });
-    }
-    if (!excerpt) {
       try {
         const prompt = buildSummarizationPrompt(text, context);
         const result = await summarize(prompt);
@@ -717,17 +661,15 @@ export async function handleLargeResponse(
       } catch (error) {
         debug('large-response', `Summarization failed: ${error instanceof Error ? error.message : String(error)}`);
       }
-    }
   }
 
-  // 3. Format message
   const message = formatLargeResponseMessage({
     estimatedTokens,
     relativePath,
     absolutePath,
     summary,
-    excerpt: excerpt && context.intent ? { ...excerpt, intent: context.intent } : undefined,
-    preview: summary || excerpt ? undefined : text.substring(0, 2000),
+
+    preview: summary ? undefined : text.substring(0, 2000),
   });
 
   return { message, filePath: absolutePath, wasSummarized: !!summary };

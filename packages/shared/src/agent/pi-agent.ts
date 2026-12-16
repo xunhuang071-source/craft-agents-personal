@@ -31,6 +31,8 @@ import { getBackendRuntime } from './backend/internal/driver-types.ts';
 import { SourceActivationDrainController } from './source-activation-drain.ts';
 
 import type { PermissionMode } from './mode-manager.ts';
+import { catalog, routeAuxiliary, type Target } from './auxiliary.ts';
+import { getLlmConnections } from '../config/storage.ts';
 import type { ThinkingLevel } from './thinking-levels.ts';
 
 // Import models from centralized registry
@@ -42,8 +44,7 @@ import type { Workspace } from '../config/storage.ts';
 
 // Event adapter
 import { PiEventAdapter } from './backend/pi/event-adapter.ts';
-import type { PiCompactResult, PiLargeResultGateRequest, PiLargeResultGateResponse } from './backend/pi/protocol.ts';
-import { askLargeResultFilter } from '../utils/large-response.ts';
+import type { PiCompactResult } from './backend/pi/protocol.ts';
 import { EventQueue } from './backend/event-queue.ts';
 
 // System prompt for Craft Agent context
@@ -98,7 +99,6 @@ import { parseError, type AgentError } from './errors.ts';
 // Centralized PreToolUse pipeline
 import { runPreToolUseChecks, type PreToolUseCheckResult, type PreToolUseInput } from './core/pre-tool-use.ts';
 import type { PermissionRemember } from './core/permission-remember.ts';
-import { applyGuardedModeCheck, needsGuardedModeCheck } from './core/guarded-mode.ts';
 import { getRtkPath } from './core/rtk-detector.ts';
 import { getRtkEnabled, getRtkExcludeCommands, getBrowserToolEnabled, loadStoredConfig } from '../config/storage.ts';
 import type { RtkContext } from './core/rtk-rewrite.ts';
@@ -399,9 +399,6 @@ export class PiAgent extends BaseAgent {
     if (modelDef?.contextWindow) {
       this.adapter.setContextWindow(modelDef.contextWindow);
     }
-    if (config.miniModel) {
-      this.adapter.setMiniModel(config.miniModel);
-    }
 
     // Set session dir on adapter for concurrent-safe toolMetadataStore lookups
     if (config.session?.id && config.workspace.rootPath) {
@@ -630,14 +627,6 @@ export class PiAgent extends BaseAgent {
   private buildProxyToolDefs(): ProxyToolDef[] {
     let sessionToolDefs = getSessionToolProxyDefs();
     if (!getBrowserToolEnabled()) sessionToolDefs = sessionToolDefs.filter(d => d.name !== 'mcp__session__browser_tool');
-
-    // Patch call_llm description with provider-specific model hint
-    if (this.config.miniModel) {
-      const callLlmDef = sessionToolDefs.find(d => d.name === 'mcp__session__call_llm');
-      if (callLlmDef) {
-        callLlmDef.description += `\n\nDefault fast model for this session: ${this.config.miniModel}. Omit the model parameter to use it automatically.`;
-      }
-    }
 
     return [...sessionToolDefs, ...(this.mcpPool?.getProxyToolDefs() ?? [])];
   }
@@ -913,18 +902,6 @@ export class PiAgent extends BaseAgent {
     }
   }
 
-  /** Answer the subprocess with the large-result filter installed in this process (`null` without one). */
-  private async handleLargeResultGateRequest(msg: PiLargeResultGateRequest): Promise<void> {
-    const excerpt = await askLargeResultFilter({
-      text: msg.text,
-      context: { toolName: msg.toolName, intent: msg.intent },
-      budgetChars: msg.budgetChars,
-      filePath: msg.filePath,
-      sessionId: this.config.session?.id,
-    });
-    const response: PiLargeResultGateResponse = { type: 'large_result_gate_response', requestId: msg.requestId, excerpt };
-    this.send({ ...response });
-  }
 
   /**
    * Send a JSONL command to the subprocess stdin.
@@ -984,11 +961,17 @@ export class PiAgent extends BaseAgent {
         });
         break;
 
-      case 'large_result_gate_request':
-        // Subprocess asks whether a large tool result needs a summary (toggle `largeResults`)
-        void this.handleLargeResultGateRequest(msg as unknown as PiLargeResultGateRequest);
-        break;
 
+      case 'aux_query': {
+        const reply = (result?:LLMQueryResult,error?:string) => this.send({type:'aux_query_result',id:msg.id,result,error});
+        void this.queryLlm(msg.request as LLMQueryRequest).then(r=>reply(r),e=>reply(undefined,String(e))).catch(()=>{});
+        break;
+      }
+      case 'aux_summary': {
+        const reply = (text: string | null) => this.send({type:'aux_summary_result',id:msg.id,text});
+        void this.runMiniCompletion(String(msg.prompt)).then(reply, () => reply(null)).catch(() => {});
+        break;
+      }
       case 'tool_execute_request':
         // Subprocess wants main process to execute a proxy tool (MCP/API/session)
         this.handleToolExecuteRequest(msg as {
@@ -1370,11 +1353,6 @@ export class PiAgent extends BaseAgent {
       }
     }
 
-    // Guarded-mode risk check (decision model) on the final result, after any source activation;
-    // skipped without any await outside Guarded mode.
-    if (needsGuardedModeCheck(checkResult, { sessionId, toolName }, this.guardedModeCheck)) {
-      checkResult = await applyGuardedModeCheck(checkResult, buildCheckInput(), this.guardedModeCheck, { signal: turnSignal });
-    }
 
     switch (checkResult.type) {
       case 'allow':
@@ -1591,6 +1569,7 @@ export class PiAgent extends BaseAgent {
       // call_llm uses the shared pre-execution pipeline from BaseAgent
       if (toolName === 'call_llm') {
         try {
+          if (args.listModels === true) return {content: JSON.stringify(catalog(getLlmConnections())),isError:false};
           const result = await this.preExecuteCallLlm(args);
           return { content: result.text || '(Model returned empty response)', isError: false };
         } catch (error) {
@@ -2702,33 +2681,6 @@ export class PiAgent extends BaseAgent {
   // Mini Completion (for title generation + summarization)
   // ============================================================
 
-  /**
-   * Run a simple text completion via the subprocess.
-   * Sends a mini_completion request and waits for the result.
-   */
-  async runMiniCompletion(prompt: string): Promise<string | null> {
-    // If subprocess isn't running, spawn it
-    await this.ensureSubprocess();
-
-    const id = `mini-${++this.rpcIdCounter}`;
-    const resultPromise = new Promise<string | null>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        const pending = this.takePendingEphemeral(this.pendingMiniCompletions, id);
-        if (!pending) return;
-
-        this.debug(`[runMiniCompletion] Timed out after ${LLM_QUERY_TIMEOUT_MS / 1000}s`);
-        this.send({ type: 'cancel_ephemeral_query', id });
-        pending.resolve(null);
-      }, LLM_QUERY_TIMEOUT_MS);
-      this.pendingMiniCompletions.set(id, { resolve, reject, timeout });
-    });
-
-    this.send({ type: 'mini_completion', id, prompt });
-
-    const text = await resultPromise;
-    this.debug(`[runMiniCompletion] Result: ${text ? `"${text.slice(0, 200)}"` : 'null'}`);
-    return text;
-  }
 
   /**
    * Execute an LLM query via the subprocess.
@@ -2740,7 +2692,24 @@ export class PiAgent extends BaseAgent {
    * See packages/shared/CLAUDE.md → "queryLlm backend contract" and
    * packages/pi-agent-server/src/index.ts → handleLlmQuery for the invariant.
    */
+  runExternal?: (target: Target, req: LLMQueryRequest) => Promise<LLMQueryResult>;
+
+  async runMiniCompletion(prompt: string): Promise<string | null> {
+    try { return (await this.queryLlm({prompt})).text } catch { return null }
+  }
+
   async queryLlm(request: LLMQueryRequest): Promise<LLMQueryResult> {
+    const current = {connection: this.config.connectionSlug ?? '',model:this._model};
+    const settings = loadStoredConfig()?.auxiliaryModel ?? {thinking:'off' as const};
+    return routeAuxiliary(current,settings,request,async (target,thinkingLevel) => {
+      const req = {...request, ...target, thinkingLevel};
+      if (target.connection === current.connection) return this.queryExact(req);
+      if (!this.runExternal || !catalog(getLlmConnections()).some(c => c.connection === target.connection && c.model === target.model)) throw Error('Auxiliary connection or model unavailable');
+      return this.runExternal(target, req);
+    });
+  }
+
+  async queryExact(request: LLMQueryRequest): Promise<LLMQueryResult> {
     this.debug('[PiAgent.queryLlm] Starting');
 
     await this.ensureSubprocess();

@@ -1128,7 +1128,7 @@ const MAX_LABEL_DEPTH = 5;
  * Zod schema for auto-label rules. Two kinds share one object schema (a union
  * would collapse every field error into "Invalid input"):
  * - regex rules (`pattern`): non-empty pattern here, regex validity semantically below
- * - semantic rules (`semantic`): a yes/no question for the decision model, threshold in (0, 1]
+ * - semantic rules (`semantic`): a legacy condition, threshold in (0, 1]
  * A rule must carry exactly one of `pattern` / `semantic`.
  */
 const AutoLabelRuleSchema = z.object({
@@ -1143,7 +1143,7 @@ const AutoLabelRuleSchema = z.object({
   const hasPattern = rule.pattern !== undefined;
   const hasSemantic = rule.semantic !== undefined;
   if (!hasPattern && !hasSemantic) {
-    ctx.addIssue({ code: 'custom', path: ['pattern'], message: 'Auto-label rule needs a "pattern" (regex) or a "semantic" (yes/no question for the decision model)' });
+    ctx.addIssue({ code: 'custom', path: ['pattern'], message: 'Auto-label rule needs a "pattern" (regex) or a "semantic" (legacy condition)' });
   } else if (hasPattern && hasSemantic) {
     ctx.addIssue({ code: 'custom', path: ['semantic'], message: 'Auto-label rule must be either a regex rule ("pattern") or a semantic rule ("semantic"), not both' });
   }
@@ -1369,7 +1369,7 @@ export function validateLabelsContent(jsonString: string): ValidationResult {
               path: `${path}[${i}].autoRules[${j}]`,
               message: 'Auto-label rule must have a "pattern" (regex) or a "semantic" (yes/no question) field',
               severity: 'error',
-              suggestion: 'Add a regex pattern string, or a semantic question for the decision model, to the rule',
+              suggestion: 'Add a regex pattern string to the rule',
             });
           }
         }

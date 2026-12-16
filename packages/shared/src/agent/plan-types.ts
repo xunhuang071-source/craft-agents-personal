@@ -219,7 +219,7 @@ import { PERMISSION_MODE_CONFIG } from './mode-types.ts';
 export const PERMISSION_MODE_MESSAGES: Record<PermissionMode, string> = {
   'safe': `${PERMISSION_MODE_CONFIG['safe'].displayName} mode active. Read-only exploration enabled.`,
   'ask': `${PERMISSION_MODE_CONFIG['ask'].displayName} mode active. Prompts for dangerous operations.`,
-  'guarded': `${PERMISSION_MODE_CONFIG['guarded'].displayName} mode active. Operations run without prompts unless the decision model flags one as risky.`,
+  'guarded': 'Ask to Edit permissions apply.',
   'allow-all': `${PERMISSION_MODE_CONFIG['allow-all'].displayName} mode active. All operations permitted.`,
 };
 
@@ -227,6 +227,6 @@ export const PERMISSION_MODE_MESSAGES: Record<PermissionMode, string> = {
 export const PERMISSION_MODE_PROMPTS: Record<PermissionMode, string> = {
   'safe': `The user has switched to ${PERMISSION_MODE_CONFIG['safe'].displayName} mode (read-only). You can read files, search, and explore the codebase, but write operations (Bash, Write, Edit, API calls) are blocked. Focus on understanding and explaining rather than making changes.`,
   'ask': `The user has switched to ${PERMISSION_MODE_CONFIG['ask'].displayName} mode. Most operations are allowed, but dangerous bash commands will prompt for user approval. You have access to write operations.`,
-  'guarded': `The user has switched to ${PERMISSION_MODE_CONFIG['guarded'].displayName} mode. Operations run without prompts, like ${PERMISSION_MODE_CONFIG['allow-all'].displayName}, except that a command or tool call the decision model judges hard to undo, reaching outside the project, or reaching other people or services asks the user first. A denied call means the user declined it.`,
+  'guarded': 'Ask to Edit permissions apply.',
   'allow-all': `The user has switched to ${PERMISSION_MODE_CONFIG['allow-all'].displayName} mode. All operations are permitted without prompts. Use with care.`,
 };

@@ -22,11 +22,6 @@ import { z } from 'zod';
  * - guarded  -> guarded
  * - execute  -> allow-all
  *
- * `guarded` runs like Execute, except that a call the decision model flags as
- * risky becomes a permission prompt (`core/guarded-mode.ts`). It is offered only
- * while the decision layer's `guardedMode` feature is on; without an answer from
- * the model the call asks, as in Ask to Edit. Execute itself never asks the
- * model.
  */
 export type PermissionMode = 'safe' | 'ask' | 'guarded' | 'allow-all';
 
@@ -46,28 +41,21 @@ export const PERMISSION_MODE_ORDER: PermissionMode[] = ['safe', 'ask', 'guarded'
 export const DEFAULT_PERMISSION_MODES: PermissionMode[] = ['safe', 'ask', 'allow-all'];
 
 /**
- * Modes a picker offers, in {@link PERMISSION_MODE_ORDER}. `guarded` is included
- * while its feature is available, or when it is the current mode (so a session
- * left in Guarded mode still shows where it is and can switch away).
  */
 export function availablePermissionModes(guardedAvailable: boolean, current?: PermissionMode): PermissionMode[] {
-  return PERMISSION_MODE_ORDER.filter(mode => mode !== 'guarded' || guardedAvailable || current === 'guarded');
+  return [...DEFAULT_PERMISSION_MODES];
 }
 
 /**
- * Modes that run tool calls without Ask-mode prompts: Execute, and Guarded
- * (whose only prompts come from the decision model's risk check).
  */
 export function isAutonomousPermissionMode(mode: PermissionMode): boolean {
-  return mode === 'allow-all' || mode === 'guarded';
+  return mode === 'allow-all';
 }
 
 /**
- * Mode to run an approved plan in when leaving Explore: back to Guarded if the
- * session came from Guarded (its risk check keeps applying), otherwise Execute.
  */
 export function planExecutionMode(previous: PermissionMode | undefined): PermissionMode {
-  return previous === 'guarded' ? 'guarded' : 'allow-all';
+  return previous === 'guarded' ? 'ask' : 'allow-all';
 }
 
 /** Type guard for values that arrive untyped (RPC payloads, stored files). */
@@ -124,7 +112,7 @@ export function parsePermissionMode(mode: string): PermissionMode | null {
   if (normalized === 'safe') return 'safe';
   if (normalized === 'ask') return 'ask';
   if (normalized === 'allow-all') return 'allow-all';
-  if (normalized === 'guarded') return 'guarded';
+  if (normalized === 'guarded') return 'ask';
 
   if (normalized === 'explore') return 'safe';
   if (normalized === 'execute') return 'allow-all';

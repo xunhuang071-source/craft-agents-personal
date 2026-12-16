@@ -37,7 +37,7 @@ export type CredentialType =
   | 'messaging_bearer'   // Platform tokens (e.g., Telegram bot token)
   // Page publication admin token (keyed by workspaceId + pageId)
   | 'page_publish_token' // Secret capability that authorizes publication update/unpublish
-  // Decision layer (Jev / System One) API key, keyed by decision provider id via `name`
+  // Legacy identifier for one-time migration only
   | 'decision_api_key';
 
 /** Valid credential types for validation */

@@ -2,7 +2,6 @@ import { useTranslation } from 'react-i18next'
 import { ShieldAlert, Check, X, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import type { PermissionRisk } from '@craft-agent/core/types'
 import type { PermissionRequest as PermissionRequestType } from '../../../../../shared/types'
 import type { PermissionResponse } from './types'
 
@@ -25,18 +24,6 @@ interface PermissionRequestProps {
  */
 export function PermissionRequest({ request, onResponse, unstyled = false }: PermissionRequestProps) {
   const { t } = useTranslation()
-  // Decision-model risk badges (opt-in, informational). Literal keys keep the i18n coverage check effective.
-  const riskLabels: Record<PermissionRisk, string> = {
-    deletes: t('chat.permissionRisk.deletes'),
-    sends: t('chat.permissionRisk.sends'),
-    publishes: t('chat.permissionRisk.publishes'),
-    credentials: t('chat.permissionRisk.credentials'),
-    system: t('chat.permissionRisk.system'),
-    spends: t('chat.permissionRisk.spends'),
-  }
-
-  // Risks a newer server may send that this client has no label for are left out.
-  const risks = (request.risks ?? []).filter((risk) => Object.hasOwn(riskLabels, risk))
   const canRemember = request.canRemember !== false
 
   const handleAllow = () => {
@@ -73,15 +60,6 @@ export function PermissionRequest({ request, onResponse, unstyled = false }: Per
             <br />
             {request.description}
           </div>
-          {risks.length > 0 && (
-            <div className="flex flex-wrap gap-1" title={t('chat.permissionRiskHint')}>
-              {risks.map((risk) => (
-                <span key={risk} className="rounded-[4px] bg-destructive/10 px-1.5 py-0.5 text-[10px] font-medium text-destructive">
-                  {riskLabels[risk]}
-                </span>
-              ))}
-            </div>
-          )}
         </div>
 
         {/* Command preview */}
