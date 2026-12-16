@@ -1,0 +1,273 @@
+{
+  "schemaVersion": 1,
+  "version": "wallee-v1.15.0",
+  "repository": "https://github.com/xunhuang071-source/craft-agents-personal",
+  "platform": "darwin-arm64",
+  "applicationId": "com.lukilabs.craft-agent",
+  "upstream": {
+    "host": "v0.14.1",
+    "piSdk": "1.9.0"
+  },
+  "build": {
+    "bun": "1.3.9",
+    "esbuild": "0.25.12",
+    "oauthDefines": "empty; user credentials are never build inputs"
+  },
+  "expectedBuild": {
+    "mainSha256": "04b3db19672263c067914267aa23835f4171f3d45d9f285e0ce794b57c27181c",
+    "standardPiSha256": "b7087d825ddb2c0bd4997adf95a596836ffde75af1850eb4021002ec08cec798"
+  },
+  "frozen": {
+    "rendererTreeSha256": "e5c806647f043a857bfeaf128a2502d92887e41f6e06f2e71f3dac9118eb0f94",
+    "infoPlistSha256": "23f4b5895fbad9212625548867e7b120557536d2e56b24fe96a9ad65419b2dc1",
+    "files": {
+      "Contents/Resources/app/dist/bootstrap-preload.cjs": "04fe478f25a36f6ccf0dc0837c4fae0b136c190a334bb65547eadb5a503ffb31",
+      "Contents/Resources/app/dist/browser-toolbar-preload.cjs": "5778078b69762ac5edd8af94a820088c1ecfe02b4e26ace134ae6ea3d7a84049",
+      "Contents/Resources/app/dist/interceptor.cjs": "6be0e75c93561e565f96a36636a6cf6048206cdb1750e544544060a05015820c",
+      "Contents/Resources/app/dist/resources/docs/sources.md": "52fd72e595b7c3c4bd6d2cd9e9fd36d584154689076bceec45f619dca8713301",
+      "Contents/Resources/app/resources/pi-agent-server/image-resize-worker.js": "341aa0ee622c5a302b64745955bc9a25634348f72f45c5a4c203a77f1e320f9f",
+      "Contents/Resources/app/resources/pi-agent-server/photon_rs_bg.wasm": "10468181565c56004c867f3a4af96f89a0ef5a63a72f2b5fb12c1f1992a3615c",
+      "Contents/Resources/app/dist/browser-page-preload.cjs": "cd8aba8af8a80e17f6af3a4d1340031ad799a59ff80a919a8b0bd83a13ef07c1",
+      "Contents/Resources/app/resources/pi-agent-server/codemode-worker.js": "d9c19c6ee6734d4fc1f4b771afa7cc29dbf4012c8865e3745108587872970554",
+      "Contents/Resources/app/resources/pi-agent-server/quickjs.wasm": "d4c9375f2b1ca4dc95f72c8aa2982a7a9951ac8011490d79c6582df732b4bbd9",
+      "Contents/Resources/app/resources/pi-agent-server/docs/codemode.md": "1d1e02b12b830477b823ad922191a5b7e89e36979a893f9cb2c5cd8433de1200"
+    }
+  },
+  "frozenBaseAsset": {
+    "repository": "xunhuang071-source/craft-agents-personal",
+    "tag": "wallee-v1.14.0",
+    "asset": "Craft-Agents-wallee-v1.14.0-mac-arm64.zip",
+    "verification": "Verify SHA256SUMS and release-manifest.json before extracting the application."
+  },
+  "officialAutomaticUpdates": false,
+  "userProfileIncluded": false,
+  "rendererUpdate": {
+    "renderer": "pele@1.12.0",
+    "interactions": "one app-owned zoom/selection/annotation layer",
+    "baselineLock": "docs/personal/baselines/wallee-v1.0.0.json",
+    "scope": "Mermaid renderer, editor type detection, annotation overlay, host validation handler",
+    "retainedPiStaticCode": "Frozen Pi bundles retain upstream static validator code, but registered session tools proxy to the host Pele handler; both paths are integration-tested.",
+    "installedAutomatically": false,
+    "baselineAsset": {
+      "repository": "xunhuang071-source/craft-agents-personal",
+      "tag": "wallee-v1.0.0",
+      "asset": "Craft-Agents-wallee-v1.0.0-mac-arm64.zip",
+      "verification": "Use the SHA256SUMS and release-manifest.json attached to that release before using the extracted app as CRAFT_BASELINE_APP."
+    }
+  },
+  "previousAcceptance": {
+    "version": "wallee-v1.14.0",
+    "candidateVersion": "wallee-v1.14.0-rc.1",
+    "installedByUser": true,
+    "acceptedOn": "2026-12-16",
+    "manualReview": "Installed candidate and extracted release match in full. Archive repacked without resource forks and extended attributes. No rebuild or re-signing.",
+    "publicationAuthorizedByUser": true
+  },
+  "acceptance": {
+    "version": "wallee-v1.15.0",
+    "candidateVersion": "wallee-v1.15.0-rc.2",
+    "installedByUser": true,
+    "acceptedOn": "2026-12-16",
+    "manualReview": "Installed content verified on a copy without Finder metadata. Formal ZIP unchanged from rc.2.",
+    "publicationAuthorizedByUser": true
+  },
+  "piSdkUpgrade": {
+    "version": "1.4.0",
+    "baselineLock": "docs/personal/baselines/wallee-v1.1.0.json",
+    "baselineHostCommit": "5968bfa0",
+    "baselineEngineCommit": "cc919345430ae3846862470755b6daf202c48ae5",
+    "scope": "host Pi SDK bridge and two Pi bundles only; renderer/preloads/interceptor remain frozen",
+    "standardAdapterSource": "v0.15.1 / 2e3ba53f plus the installed 2026-10-25 workspace instruction isolation patch, now source-owned",
+    "installedAutomatically": false,
+    "releasedIn": "wallee-v1.2.0"
+  },
+  "fileLinkUpdate": {
+    "baselineLock": "docs/personal/baselines/wallee-v1.2.0-rc.1.json",
+    "scope": "Local file link recognition, Finder routing, directory/existence and line-reference handling",
+    "installedAutomatically": false,
+    "releasedIn": "wallee-v1.2.0"
+  },
+  "piOnly": {
+    "baselineLock": "docs/personal/baselines/wallee-v1.2.0.json",
+    "implementationCommit": "2f8349d8661407f7e0f5afa81b6d784a199e2680",
+    "buildScript": "scripts/personal-build-pi-only.mjs",
+    "managedEngineIncluded": false
+  },
+  "visualReview": {
+    "version": "0.2.0",
+    "feedbackSchemaVersion": 2,
+    "moduleManifestSha256": "6035673ab0d54456d372e714d1d14f73721f592ac4179291f1e5c96a9cf62363",
+    "buildScript": "scripts/personal-build-visual-review.mjs",
+    "styleBuildScript": "scripts/personal-build-visual-review-style.mjs",
+    "compiledSourceCommit": "921fe22dc7b04463997cf512842486e02715a6b1",
+    "releasedIn": "wallee-v1.12.0"
+  },
+  "publication": {
+    "visibility": "public",
+    "authorizedByUser": "2026-11-11",
+    "scope": "this repository, its release history and code-only distribution artifacts",
+    "officialActionsEnabled": false,
+    "userProfileIncluded": false,
+    "latestAuthorizedRelease": "wallee-v1.15.0"
+  },
+  "readingUpdate": {
+    "baselineVersion": "wallee-v1.4.0",
+    "scope": "inline Mermaid sizing and shared image/diagram preview gestures",
+    "renderer": "pele@1.12.0",
+    "installedAutomatically": false,
+    "buildScript": "scripts/personal-build-reading-candidate.mjs",
+    "compiledRendererSourceCommit": "2a1ec12c0c46a60fe848c8a23a0557c0d77365a9",
+    "releasedIn": "wallee-v1.4.1"
+  },
+  "sourceSyncUpdate": {
+    "baselineVersion": "wallee-v1.4.1",
+    "scopes": true,
+    "completeProxySnapshots": true,
+    "hotRemoval": true,
+    "branchForkLogicChanged": false,
+    "piSdk": "1.4.0",
+    "buildScript": "scripts/personal-build-source-sync-candidate.mjs",
+    "compiledSourceCommit": "b172d9363e11b3e002a3ba90de6673078587ae77",
+    "releasedIn": "wallee-v1.5.0"
+  },
+  "contextOpenaiUpdate": {
+    "baselineVersion": "wallee-v1.5.0",
+    "upstreamCommit": "4932ebb68db8",
+    "contextScanBounded": true,
+    "openaiSchemaPreserved": true,
+    "piSdk": "1.4.0",
+    "buildScript": "scripts/personal-build-context-openai-candidate.mjs",
+    "compiledSourceCommit": "6952a80044a8ce39d2b7eafe6c2635a7def1dfdd",
+    "releasedIn": "wallee-v1.5.1"
+  },
+  "oauthCardUpdate": {
+    "baselineVersion": "wallee-v1.5.1",
+    "scope": "renderer and bootstrap preload",
+    "sourceCommit": "029562a61cc16fc9c677c69ffc500c5835efb910",
+    "candidateVersion": "wallee-v1.5.2-rc.1"
+  },
+  "piCompactionUpdate": {
+    "sourceCommit": "129ad7775db3e9e8a8135acb69f85c39ac7b151d",
+    "candidateVersion": "wallee-v1.5.2-rc.2",
+    "piSdk": "1.4.0",
+    "usesConfiguredCompactionWindow": true
+  },
+  "piImageUpdate": {
+    "sourceCommit": "919422683b0caeae20ca80dea77cdcebc3f4682f",
+    "candidateVersion": "wallee-v1.5.3-rc.1"
+  },
+  "messageAdmissionUpdate": {
+    "sourceCommit": "12e6747476540f22d0b517d1d282272e59702b97",
+    "candidateVersion": "wallee-v1.5.4-rc.1"
+  },
+  "piSdkUpgrade170": {
+    "version": "1.7.0",
+    "candidateVersion": "wallee-v1.6.0-rc.1",
+    "baselineVersion": "wallee-v1.5.4",
+    "sourceCommit": "7953077029770afd732cf2d93466dea618ce9403",
+    "buildScript": "scripts/personal-build-pi-upgrade-candidate.mjs",
+    "specializedTestsPassed": 112,
+    "desktopStartupVerified": true,
+    "syntheticHistoryRoundTripVerified": true
+  },
+  "browserDockUpdate": {
+    "baselineVersion": "wallee-v1.6.0",
+    "upstreamPullRequest": 495,
+    "implementationCommit": "bedb671a61c84cb2d7d43d6912cae6bf6c0dbaf6",
+    "buildScript": "scripts/personal-build-browser-dock-candidate.mjs",
+    "releasedIn": "wallee-v1.7.0"
+  },
+  "browserPerformanceUpdate": {
+    "baselineVersion": "wallee-v1.7.0",
+    "candidateVersion": "wallee-v1.7.1-rc.2",
+    "compiledSourceCommit": "77c0cceb33bae7ba866959cbd214b95e285d731c",
+    "buildScript": "scripts/personal-build-browser-performance-candidate.mjs",
+    "releasedIn": "wallee-v1.7.1"
+  },
+  "browserSelectionUpdate": {
+    "baselineVersion": "wallee-v1.7.1",
+    "scope": "renderer",
+    "buildScript": "scripts/personal-build-browser-selection-candidate.mjs",
+    "releasedIn": "wallee-v1.8.0"
+  },
+  "chatSpellsUpdate": {
+    "baselineVersion": "wallee-v1.8.0-rc.3",
+    "scope": "renderer",
+    "candidateVersion": "wallee-v1.8.0-rc.4",
+    "compiledSourceCommit": "9b298659619b604775b51acdc9bd1877de808e04",
+    "buildScript": "scripts/personal-build-browser-selection-candidate.mjs",
+    "releasedIn": "wallee-v1.8.0"
+  },
+  "sessionGroupsUpdate": {
+    "baselineVersion": "wallee-v1.8.0",
+    "candidateBuildBaselineVersion": "wallee-v1.9.0-rc.2",
+    "candidateVersion": "wallee-v1.9.0-rc.4",
+    "scope": "main and renderer; the final detach fix changes only the renderer",
+    "compiledSourceCommit": "f004c0cd82d19d215efb64a39d2329972a771385",
+    "buildScript": "scripts/personal-build-session-groups-candidate.mjs",
+    "releasedIn": "wallee-v1.9.0"
+  },
+  "antigravityUpdate": {
+    "baselineVersion": "wallee-v1.9.0",
+    "candidateBuildBaselineVersion": "wallee-v1.10.0-rc.4",
+    "candidateVersion": "wallee-v1.10.0-rc.5",
+    "scope": "main and renderer since the previous formal release; the final MCP optimization rebuilds main only",
+    "baselineSourceCommit": "f5b055b62272a7282f587efe4fc74033b851d3f0",
+    "compiledSourceCommit": "c8dede6433bf93ca0d25d2a7adb4fb21eda635ec",
+    "buildScript": "scripts/personal-build-antigravity-candidate.mjs",
+    "releasedIn": "wallee-v1.10.0"
+  },
+  "piSdkUpgrade190": {
+    "version": "1.9.0",
+    "baselineLock": "docs/personal/baselines/wallee-v1.10.0.json",
+    "initialCandidate": "wallee-v1.11.0-rc.1",
+    "initialCandidateSourceCommit": "af19be1f3c13b14f8d51db9f0ef7daa74a074ade",
+    "toolDiscoveryDefault": "direct",
+    "releasedIn": "wallee-v1.11.0"
+  },
+  "sourceOAuthResumeUpdate": {
+    "baselineLock": "docs/personal/baselines/wallee-v1.11.0-rc.1.json",
+    "candidateVersion": "wallee-v1.11.0-rc.2",
+    "compiledSourceCommit": "54e7342b9e74cf38ae585a21d5e3660a01232e82",
+    "scope": "main and standard Pi; preserve the original conversation and refresh source tools before a single continuation",
+    "buildScript": "scripts/personal-build-pi-upgrade-candidate.mjs",
+    "releasedIn": "wallee-v1.11.0"
+  },
+  "visualReviewWorkbenchUpdate": {
+    "baselineVersion": "wallee-v1.11.0",
+    "candidateBuildBaselineVersion": "wallee-v1.12.0-rc.2",
+    "candidateVersion": "wallee-v1.12.0-rc.3",
+    "compiledSourceCommit": "921fe22dc7b04463997cf512842486e02715a6b1",
+    "scope": "main, renderer, browser page preload and bundled visual review; final candidate changes the workbench HTML and its manifest",
+    "releasedIn": "wallee-v1.12.0"
+  },
+  "antigravityReliabilityUpdate": {
+    "baselineVersion": "wallee-v1.12.0",
+    "candidateVersion": "wallee-v1.13.0-rc.1",
+    "scope": "main and renderer",
+    "compiledSourceCommit": "37088de417a34d1f0910e48569884931dd8440df",
+    "buildScript": "scripts/personal-build-antigravity-candidate.mjs",
+    "archiveSha256": "c37d29dfbf01ad3eaf77c64c841487bde859b3894b6c86c7805cfa740222d587",
+    "releasedIn": "wallee-v1.13.0"
+  },
+  "auxiliaryUpdate": {
+    "baselineVersion": "wallee-v1.13.0",
+    "scope": "main, renderer, bootstrap preload, standard Pi, auxiliary docs",
+    "compiledSourceCommit": "347d75c66dbd1a5f05edc0eb33809df9459a3a56",
+    "productSourceTree": "f174db7905821abc0dbd43ee9fd2d8cd656024e5",
+    "candidateVersion": "wallee-v1.14.0-rc.1",
+    "buildScript": "scripts/personal-build-auxiliary-candidate.mjs",
+    "archiveSha256": "5bb7d46b769b518ea9525f805def7c6e956005fadffcc9ad30854cea2ff2fa9a",
+    "releasedIn": "wallee-v1.14.0"
+  },
+  "notionFollowUpUpdate": {
+    "baselineVersion": "wallee-v1.14.0",
+    "scope": "renderer",
+    "compiledSourceCommit": "49413f71b0f75c8eeed4075ef6325a2476975da9",
+    "productSourceTree": "d623235f648b85330e0bb6dace957154912d09d2",
+    "candidateVersion": "wallee-v1.15.0-rc.2",
+    "buildScript": "scripts/personal-build-browser-selection-candidate.mjs",
+    "archiveSha256": "fccaa46b73e625de29b8382a03476daa4a324c57b310e5e0c27bd777f8b9a4c3",
+    "releasedIn": "wallee-v1.15.0"
+  }
+}

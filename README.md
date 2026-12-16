@@ -6,10 +6,10 @@
 
 ## 下载与安装
 
-**当前正式版 [wallee-v1.14.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.14.0)**
+**当前正式版 [wallee-v1.15.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.15.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.14.0/Craft-Agents-wallee-v1.14.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.14.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.15.0/Craft-Agents-wallee-v1.15.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.15.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。
@@ -17,6 +17,12 @@
 首次使用需配置自己的模型连接、订阅或 API 凭据。发行包不包含维护者的账户、密钥、对话、图片、工作区或技能集合。
 
 ## 主要功能
+
+### 圈选与追问
+
+- 在 Notion 里重新圈选文字时，新选区替换没有批注的临时引用。已保存的批注连续编号，保留圈选时的原文。
+- 在 Craft 对话和 Notion 里编辑追问时，点击空白处、重新圈选、切换会话或发送消息都会保存有效文字。按 Esc 取消本次编辑。
+- 有批注时跳过临时引用。没有批注且只有一条临时引用时，随消息发送该引用。会话服务确认接收后清空本次追问，提交失败时保留草稿。
 
 ### 辅助模型
 
