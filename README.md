@@ -6,10 +6,10 @@
 
 ## 下载与安装
 
-**当前正式版 [wallee-v1.13.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.13.0)**
+**当前正式版 [wallee-v1.14.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.14.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.13.0/Craft-Agents-wallee-v1.13.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.13.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.14.0/Craft-Agents-wallee-v1.14.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.14.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。
@@ -17,6 +17,14 @@
 首次使用需配置自己的模型连接、订阅或 API 凭据。发行包不包含维护者的账户、密钥、对话、图片、工作区或技能集合。
 
 ## 主要功能
+
+### 辅助模型
+
+在「设置 → AI → 辅助模型」选择已连接的模型和思考强度。默认跟随当前会话模型。可以用「测试」验证指定模型，测试失败时不会换用其他模型。
+
+- 会话标题、长工具结果摘要和子任务共用设置。修改后从下一次调用生效。跨连接调用会将相应内容发送到所选服务。
+- 默认调用失败时静默尝试主模型。主智能体明确指定模型时，失败信息交还主智能体。Antigravity 保持原有接入方式。
+- 已移除 Jev 决策层。首次启动会清除其专用配置、凭证和决策日志。旧 Guarded 会话按编辑前询问处理。回退到旧版本无法恢复已清理的数据。
 
 ### Antigravity 本机连接
 

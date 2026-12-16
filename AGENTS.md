@@ -28,6 +28,8 @@ For desktop UI changes, read [the personal UI design guide](docs/personal/UI-DES
 - Keep application identity and the existing user profile path. Do not silently change the default model or import a test profile.
 - Plan first; implement only after explicit user approval. Do not interrupt or replace the running application.
 
+- Accepted 2026-12-16: wallee-v1.14.0 ships the installed rc.1 app in a metadata-free ZIP. Preserve global auxiliary routing and the scoped legacy cleanup. See docs/personal/AUXILIARY-REVIEW.md.
+
 ## Version and release
 
 - The repository is https://github.com/xunhuang071-source/craft-agents-personal. On 2026-11-11 the user explicitly approved making this repository and its existing release history public, and publishing the accepted workbench build as wallee-v1.4.0. This does not authorize publishing other private repositories, workspaces, skills or user data. Host source is on main; historical managed engine source remains pinned on engine.

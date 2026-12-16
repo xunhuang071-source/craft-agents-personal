@@ -62,6 +62,10 @@ wallee-v1.5.4 沿用已安装的 wallee-v1.5.4-rc.1 原字节。先以 wallee-v1
 
 wallee-v1.6.0 以 wallee-v1.5.4 为基线，用 `scripts/personal-build-pi-upgrade-candidate.mjs` 构建。用户安装候选并确认会话正常后，正式版沿用候选 ZIP 原字节。正式组件锁为 `docs/personal/baselines/wallee-v1.6.0.json`。
 
+## 辅助模型（2026-12-16，正式版 1.14.0）
+
+已安装候选版与正式包的签名和完整清单匹配。使用 [组件锁](baselines/wallee-v1.14.0.json) 校验正式版。[复测记录](AUXILIARY-REVIEW.md) 列出源码提交与测试条件。保留旧凭证类型仅供首次启动清理。后续构建必须保留全局辅助模型设置与显式请求的失败语义。
+
 ## Antigravity 回复流与上下文（2026-12-15，正式版 1.13.0）
 
 以 `wallee-v1.12.0` 为基线重建主进程和界面。用户安装的应用与 `wallee-v1.13.0-rc.1` 文件清单逐项匹配，正式版沿用候选 ZIP 原字节。正式组件锁见 [wallee-v1.13.0.json](baselines/wallee-v1.13.0.json)。
