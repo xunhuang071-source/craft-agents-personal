@@ -495,7 +495,7 @@ app.whenReady().then(async () => {
       const id = windowManager?.getWorkspaceForWindow(event.sender.id)
       const workspace = id && getWorkspaceByNameOrId(id)
       if (!workspace || workspace.remoteServer || event.senderFrame !== event.sender.mainFrame) throw Error('Local workspace required')
-      return shutter(workspace.rootPath, request)
+      return shutter(workspace.rootPath, request, file => shell.showItemInFolder(file))
     })
     ipcMain.handle('browser-dock:open-target', (event, target: string, kind: 'url' | 'html') => {
       const host = windowManager?.getWindowByWebContentsId(event.sender.id)

@@ -136,6 +136,7 @@ export function ShutterLibrary({
     }
   }
   const titles: Record<string, string> = {
+    reveal: '在访达中显示',
     rename: '重命名笔记',
     renameGroup: '重命名分组',
     create: '新建分组',
@@ -211,13 +212,17 @@ export function ShutterLibrary({
                 </summary>
                 <div className="bg-background shadow-strong">
                   {(note
-                    ? ['rename', 'move', 'remove']
+                    ? ['reveal', 'rename', 'move', 'remove']
                     : ['renameGroup', 'removeGroup']
                   ).map((op) => (
                     <button
                       key={op}
                       onClick={(e) => {
                         e.currentTarget.closest('details')!.open = false
+                        if (op === 'reveal') {
+                          void api({ op, sid }).catch(() => toast.error('无法定位笔记，请检查文件是否仍在快门目录中'))
+                          return
+                        }
                         promptFor(op)
                       }}
                     >

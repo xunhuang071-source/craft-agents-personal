@@ -8,6 +8,10 @@
 - Release：正式程序 ZIP、SHA256SUMS、release-manifest.json、文件清单与安全审查报告。
 - 版本规则：wallee-v1.0.0；修复升补丁位，兼容新功能升次版本，不兼容变化单独说明。标签发布后不覆盖或移动。
 
+## 快门访达定位 1.17.1
+
+[正式组件锁](baselines/wallee-v1.17.1.json) 与已安装的 rc.1 对应。使用 1.17.0 基线和 scripts/personal-build-shutter-candidate.mjs。隔离测试脚本 personal-shutter-ui-test.py 支持 --finder 校验实际选中文件。
+
 ## 快门 1.17.0
 
 [组件锁](baselines/wallee-v1.17.0.json) 对应已安装的 rc.2。构建脚本 scripts/personal-build-shutter-candidate.mjs 使用 1.16.0 基线。组件差异校验使用 personal-audit-candidate.py 的 shutter 范围。隔离桌面测试入口为 scripts/personal-shutter-ui-test.py。回退时保留工作区的 shutter 目录。

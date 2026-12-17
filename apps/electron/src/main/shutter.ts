@@ -59,7 +59,7 @@ function save(n: Entry) {
     `<!-- shutter ${header} -->\n# ${meta.title}\n\n[${meta.source.replace(/[\[\]\\]/g, '\\$&')}](craftagents://allSessions/session/${encodeURIComponent(meta.sid)})\n\n${body}`,
   )
 }
-export function shutter(root: string, q: any) {
+export function shutter(root: string, q: any, reveal?: (path: string) => void) {
   const base = join(root, 'shutter')
   if (['list', 'marks'].includes(q.op) && !fs.existsSync(base))
     return { groups: [inbox], notes: [] }
@@ -195,6 +195,10 @@ export function shutter(root: string, q: any) {
     return 'saved'
   }
   if (!n) throw Error('Missing note')
+  if (q.op === 'reveal') {
+    if (!reveal || !fs.lstatSync(n.path).isFile()) throw Error('Cannot reveal note')
+    return reveal(n.path)
+  }
   if (q.op === 'read') return n.body
   if (q.op === 'move' && q.group !== n.group) move(n, q.group)
   if (q.op === 'rename' && name && name !== n.meta.title) {

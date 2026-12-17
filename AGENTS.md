@@ -38,6 +38,8 @@ For desktop UI changes, read [the personal UI design guide](docs/personal/UI-DES
 
 - Installed 2026-12-17: wallee-v1.17.0 matches Shutter rc.2. Preserve the main, renderer and bootstrap preload locks. Use scripts/personal-build-shutter-candidate.mjs with the immutable 1.16.0 baseline for reproduction.
 
+- Installed 2026-12-17: wallee-v1.17.1 matches Finder rc.1. Use the 1.17.1 component lock.
+
 ## Version and release
 
 - The repository is https://github.com/xunhuang071-source/craft-agents-personal. On 2026-11-11 the user explicitly approved making this repository and its existing release history public, and publishing the accepted workbench build as wallee-v1.4.0. This does not authorize publishing other private repositories, workspaces, skills or user data. Host source is on main; historical managed engine source remains pinned on engine.

@@ -105,6 +105,15 @@ with tempfile.TemporaryDirectory(prefix='craft-agy-ui-') as scratch:
     page.get_by_label('更多操作').click();page.get_by_text('移动到',exact=True).click();page.locator('form button').filter(has_text='我的书摘').last.click()
     page.wait_for_timeout(400)
     assert page.evaluate("async ()=> (await window.shutter({op:'list'})).notes[0].group")== '我的书摘'
+    page.get_by_label('更多操作').click();page.get_by_text('在访达中显示',exact=True).click()
+    page.wait_for_timeout(950)
+    assert page.locator('.shutter-book article').is_visible()
+    print('PASS reveal menu and preserved reading view')
+    if '--finder' in sys.argv:
+     result=subprocess.run(['osascript','-e','tell application "Finder" to get POSIX path of (item 1 of (selection as alias list))'],capture_output=True,text=True,timeout=8)
+     assert result.returncode==0 and pathlib.Path(result.stdout.strip()).samefile(work/'shutter'/'我的书摘'/'架构笔记.md'), 'Finder selection not verified'
+     print('PASS Finder selected moved and renamed Markdown')
+    page.bring_to_front()
     page.locator('.shutter-book header button').first.click()
     page.get_by_label('更多操作').click();page.get_by_text('删除分组',exact=True).click();page.get_by_role('button',name='删除',exact=True).last.click()
     page.wait_for_timeout(400)

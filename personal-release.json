@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "wallee-v1.17.0",
+  "version": "wallee-v1.17.1",
   "repository": "https://github.com/xunhuang071-source/craft-agents-personal",
   "platform": "darwin-arm64",
   "applicationId": "com.lukilabs.craft-agent",
@@ -14,11 +14,11 @@
     "oauthDefines": "empty; user credentials are never build inputs"
   },
   "expectedBuild": {
-    "mainSha256": "ece379b86c8027a8daca233fa892c93a6d83c8c2c5cdb96c83ab530ffc171a96",
+    "mainSha256": "8556a1c64959f5484388282805fa4d7a843e12efb22f7671ca9e2782653f6aad",
     "standardPiSha256": "b7087d825ddb2c0bd4997adf95a596836ffde75af1850eb4021002ec08cec798"
   },
   "frozen": {
-    "rendererTreeSha256": "801fb1332149bf9254bcbfe4788dc867486525d969337d9318915cd023248ec3",
+    "rendererTreeSha256": "e9bc751d2b3f4fb5f06c666240535e62709e15a8a2d12e346e50b55f788ded4b",
     "infoPlistSha256": "23f4b5895fbad9212625548867e7b120557536d2e56b24fe96a9ad65419b2dc1",
     "files": {
       "Contents/Resources/app/dist/bootstrap-preload.cjs": "ea7b30be10787dbbfe8a79b4896d40a3e36181c720d42ff43bc7a5fba19cbc5c",
@@ -56,19 +56,19 @@
     }
   },
   "previousAcceptance": {
-    "version": "wallee-v1.16.0",
-    "candidateVersion": "wallee-v1.16.0-rc.2",
-    "installedByUser": true,
-    "acceptedOn": "2026-12-17",
-    "manualReview": "Installed inventory and verified ZIP match rc.2. Published without rebuilding.",
-    "publicationAuthorizedByUser": true
-  },
-  "acceptance": {
     "version": "wallee-v1.17.0",
     "candidateVersion": "wallee-v1.17.0-rc.2",
     "installedByUser": true,
     "acceptedOn": "2026-12-17",
     "manualReview": "Installed application inventory matches rc.2. No rebuild or re-sign.",
+    "publicationAuthorizedByUser": false
+  },
+  "acceptance": {
+    "version": "wallee-v1.17.1",
+    "candidateVersion": "wallee-v1.17.1-rc.1",
+    "installedByUser": true,
+    "acceptedOn": "2026-12-17",
+    "manualReview": "Installed inventory matches Finder rc.1 without rebuild or re-sign.",
     "publicationAuthorizedByUser": false
   },
   "piSdkUpgrade": {
@@ -296,6 +296,12 @@
     "baselineVersion": "wallee-v1.16.0",
     "candidateVersion": "wallee-v1.17.0-rc.2",
     "scope": "main, bootstrap preload, renderer",
+    "buildScript": "scripts/personal-build-shutter-candidate.mjs"
+  },
+  "shutterFinderUpdate": {
+    "baselineVersion": "wallee-v1.17.0",
+    "candidateVersion": "wallee-v1.17.1-rc.1",
+    "scope": "main and renderer",
     "buildScript": "scripts/personal-build-shutter-candidate.mjs"
   }
 }
