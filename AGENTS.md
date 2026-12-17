@@ -36,6 +36,8 @@ For desktop UI changes, read [the personal UI design guide](docs/personal/UI-DES
 
 - Accepted 2026-12-17: wallee-v1.16.0 ships the installed rc.2 ZIP unchanged. Keep its renderer lock and stable spell slot IDs.
 
+- Installed 2026-12-17: wallee-v1.17.0 matches Shutter rc.2. Preserve the main, renderer and bootstrap preload locks. Use scripts/personal-build-shutter-candidate.mjs with the immutable 1.16.0 baseline for reproduction.
+
 ## Version and release
 
 - The repository is https://github.com/xunhuang071-source/craft-agents-personal. On 2026-11-11 the user explicitly approved making this repository and its existing release history public, and publishing the accepted workbench build as wallee-v1.4.0. This does not authorize publishing other private repositories, workspaces, skills or user data. Host source is on main; historical managed engine source remains pinned on engine.
@@ -55,4 +57,4 @@ For desktop UI changes, read [the personal UI design guide](docs/personal/UI-DES
 
 ## Existing local worktrees
 
-The current host and engine directories are linked worktrees sharing the WorkBuddy Git database. Do not reset other worktrees, edit shared remotes or global Git identity, push --all, or force-push. Push only explicit approved refs to this repository URL. Keep unrelated staged/unstaged files untouched.
+Use ~/.craft-agent/development/craft-agents-personal as the independent host repository. Check origin against personal-release.json. Legacy worktrees still share a separate Git database. Do not reset other worktrees, edit shared remotes or global Git identity, push --all, or force-push. Push only explicit approved refs to this repository URL. Keep unrelated staged/unstaged files untouched.

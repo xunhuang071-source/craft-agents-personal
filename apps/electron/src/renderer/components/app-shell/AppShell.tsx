@@ -1,3 +1,5 @@
+import { ShutterLibrary } from './ShutterLibrary'
+import { Camera as ShutterCamera } from 'lucide-react'
 import * as React from "react"
 import { useTranslation, Trans } from "react-i18next"
 import { useRef, useState, useEffect, useCallback, useMemo } from "react"
@@ -577,6 +579,7 @@ function AppShellContent({
   const effectiveSidebarAndNavigatorHidden = isSidebarAndNavigatorHidden || isAutoCompact || (browserDockOpen && !showDockNavigation)
 
   // What's New overlay
+  const [showShutter,setShowShutter] = React.useState(false)
   const [showWhatsNew, setShowWhatsNew] = React.useState(false)
   const [releaseNotesContent, setReleaseNotesContent] = React.useState('')
   const [hasUnseenReleaseNotes, setHasUnseenReleaseNotes] = React.useState(false)
@@ -2630,6 +2633,10 @@ function AppShellContent({
                       },
                     },
                     {
+                      id: 'nav:shutter', title: '快门', icon: ShutterCamera,
+                      variant: showShutter ? 'default' : 'ghost', onClick: () => setShowShutter(true),
+                    },
+                    {
                       id: "nav:projects",
                       title: t("sidebar.projects"),
                       label: String(projects.length),
@@ -3956,6 +3963,8 @@ function AppShellContent({
 
       {/* Messaging dialogs (pairing-code + WA connect) — driven by messagingDialogAtom.
           Mounted here so they survive context-menu / dropdown close. */}
+      <ShutterLibrary key={activeWorkspaceId} workspace={activeWorkspaceId} sessions={sessionMetaMap} projects={projectMenuOptions}
+        open={showShutter} close={()=>setShowShutter(false)} jump={id=>navigate(routes.view.allSessions(id))}/>
       <MessagingDialogHost />
 
       {/* Asks to update rtk when Token Optimization is on but the installed rtk corrupts output */}

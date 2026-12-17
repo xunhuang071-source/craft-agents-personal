@@ -1,3 +1,4 @@
+import { Lens, useShutter } from './Shutter'
 import { MermaidAnnotationContext } from '../annotations/MermaidAnnotationContext'
 import { captureMermaidSelection } from '../annotations/mermaid-annotations'
 import * as React from 'react'
@@ -1723,6 +1724,7 @@ export function ResponseCard({
   const [annotationOverlay, setAnnotationOverlay] = useState<{ rects: AnnotationOverlayRect[]; chips: AnnotationOverlayChip[] }>({ rects: [], chips: [] })
   const contentRef = useRef<HTMLDivElement>(null)
   const contentLayerRef = useRef<HTMLDivElement>(null)
+  const shutter = useShutter(sessionId, messageId, text, contentLayerRef)
   const lastPointerRef = useRef<PointerSnapshot | null>(null)
   const dragStartPointerRef = useRef<PointerSnapshot | null>(null)
   const selectionStartedInContentRef = useRef(false)
@@ -2435,6 +2437,11 @@ export function ResponseCard({
       draft={followUpDraft}
       onOutsidePress={editingChat ? dismissChat : undefined}
       onDraftChange={setFollowUpDraft}
+      onShutter={shutter.enabled && pendingSelection ? () => {
+        void shutter.capture(pendingSelection)
+        clearDomSelection()
+        closeSelectionMenu()
+      } : undefined}
       onOpenFollowUp={handleOpenFollowUpView}
       onCancel={() => {
         if (selectionMenuView === 'compact') { clearDomSelection(); closeSelectionMenu() }
@@ -2613,6 +2620,10 @@ export function ResponseCard({
                     <span>Markdown</span>
                   </button>
                 )}
+                {shutter.enabled && !isStreaming && <button onClick={() => void shutter.capture()} aria-pressed={shutter.saved}
+                  className="turn-action-btn flex items-center gap-1.5 transition-colors select-none text-muted-foreground hover:text-foreground focus:outline-none focus-visible:underline">
+                  <Lens saved={shutter.saved}/><span>{shutter.label}</span>
+                </button>}
               </div>
 
               {/* Right side */}

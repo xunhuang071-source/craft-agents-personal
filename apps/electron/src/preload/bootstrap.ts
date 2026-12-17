@@ -437,3 +437,4 @@ api.browserDock = {
 }
 
 contextBridge.exposeInMainWorld('electronAPI', api)
+contextBridge.exposeInMainWorld('shutter', (request: unknown) => ipcRenderer.invoke('personal:shutter', request))

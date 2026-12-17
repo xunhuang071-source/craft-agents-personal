@@ -376,6 +376,7 @@
       "name": "@craft-agent/ui",
       "version": "0.14.1",
       "dependencies": {
+        "turndown": "^7.2.0",
         "@craft-agent/core": "workspace:*",
         "@craft-agent/shared": "workspace:*",
         "@paper-design/shaders-react": "^0.0.69",

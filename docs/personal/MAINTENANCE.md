@@ -8,6 +8,10 @@
 - Release：正式程序 ZIP、SHA256SUMS、release-manifest.json、文件清单与安全审查报告。
 - 版本规则：wallee-v1.0.0；修复升补丁位，兼容新功能升次版本，不兼容变化单独说明。标签发布后不覆盖或移动。
 
+## 快门 1.17.0
+
+[组件锁](baselines/wallee-v1.17.0.json) 对应已安装的 rc.2。构建脚本 scripts/personal-build-shutter-candidate.mjs 使用 1.16.0 基线。组件差异校验使用 personal-audit-candidate.py 的 shutter 范围。隔离桌面测试入口为 scripts/personal-shutter-ui-test.py。回退时保留工作区的 shutter 目录。
+
 ## 聊天咒语管理 1.16.0
 
 [正式组件锁](baselines/wallee-v1.16.0.json) 对应已安装的 rc.2 原始 ZIP。基于 1.15.1 使用 `scripts/personal-build-browser-selection-candidate.mjs` 仅重建界面。8 项草稿测试通过。隔离应用验证了新增、置顶上限、取消调用、空列表及 30 条咒语滚动。旧数据按原位置分配编号，保存时写入置顶状态和稳定编号。旧版仅接受长度为三的列表，降级前请保留提示词副本。
@@ -30,9 +34,7 @@ Pi 1.9.0 候选沿用直调默认。Codemode 和原生工具搜索可单独试�
 
 ## 现有本机工作区
 
-本次主程序在 ~/.craft-agent/development/craft-antigravity-native，引擎在相邻 craft-antigravity-native-engine。二者是 ~/WorkBuddy/craft-agents-oss 的 linked worktree，不是独立克隆。不要改共享 remote 或重置旧 worktree；当前发布只通过明确的本仓库 URL 推送指定 refs。
-
-已有源树和 dependencies 可继续使用，不必复制一份来“备份”。以后新电脑可按下节正常克隆公开仓库。
+主程序使用 ~/.craft-agent/development/craft-agents-personal 独立仓库。先核实 origin 与 personal-release.json 中的个人仓库一致，再检查当前分支和工作区状态。旧开发工作树另有共享 Git 目录，保留未提交改动。
 
 ## 从公开仓库重新准备
 

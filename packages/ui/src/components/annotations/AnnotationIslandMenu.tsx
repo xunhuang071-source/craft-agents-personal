@@ -1,7 +1,7 @@
 import * as React from 'react'
 import { OverlayPortalContext, OVERLAY_ANNOTATION_ESCAPE } from '../../lib/overlay-portal-context'
 import * as ReactDOM from 'react-dom'
-import { CornerDownRight } from 'lucide-react'
+import { Camera, CornerDownRight } from 'lucide-react'
 import {
   Island,
   IslandContentView,
@@ -29,6 +29,7 @@ export interface AnnotationIslandMenuProps {
   draft: string
   followUpContext?: React.ReactNode
   onDraftChange: (next: string) => void
+  onShutter?: () => void
   onOpenFollowUp: () => void
   onOutsidePress?: () => void
   onCancel: () => void
@@ -54,6 +55,7 @@ export function AnnotationIslandMenu({
   draft,
   followUpContext,
   onDraftChange,
+  onShutter,
   onOpenFollowUp,
   onOutsidePress,
   onCancel,
@@ -147,6 +149,9 @@ export function AnnotationIslandMenu({
               <CornerDownRight className="h-3.5 w-3.5" />
               <span>{t('chat.followUp')}</span>
             </button>
+            {onShutter && <button type="button" onClick={onShutter} className="h-[30px] px-2.5 rounded-[8px] text-[13px] font-medium inline-flex items-center gap-1.5 text-foreground/85 hover:text-foreground hover:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-ring">
+              <Camera className="size-3.5"/>{t('shutter.label',{defaultValue:'快门'})}
+            </button>}
           </div>
         </IslandContentView>
 

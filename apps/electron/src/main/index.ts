@@ -1,3 +1,4 @@
+import { shutter } from './shutter'
 // Load user's shell environment first (before other imports that may use env)
 // This ensures tools like Homebrew, nvm, etc. are available to the agent
 import { loadShellEnv } from './shell-env'
@@ -490,6 +491,12 @@ app.whenReady().then(async () => {
     browserPaneManager.readVisualReviewFeedback = async (url, id) => await visualReviewHost?.readFeedback(url, id) ?? null
     browserPaneManager.registerToolbarIpc()
     browserPaneManager.registerCapabilityIpc()
+    ipcMain.handle('personal:shutter', (event, request) => {
+      const id = windowManager?.getWorkspaceForWindow(event.sender.id)
+      const workspace = id && getWorkspaceByNameOrId(id)
+      if (!workspace || workspace.remoteServer || event.senderFrame !== event.sender.mainFrame) throw Error('Local workspace required')
+      return shutter(workspace.rootPath, request)
+    })
     ipcMain.handle('browser-dock:open-target', (event, target: string, kind: 'url' | 'html') => {
       const host = windowManager?.getWindowByWebContentsId(event.sender.id)
       const workspaceId = windowManager?.getWorkspaceForWindow(event.sender.id)

@@ -1,0 +1,19 @@
+::highlight(shutter) {
+  background-color: rgba(245, 183, 45, 0.29);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shutter-flash {
+    animation: shutter-pop 0.25s ease-out;
+  }
+  @keyframes shutter-pop {
+    0% {
+      transform: scale(0.2);
+    }
+    45% {
+      transform: scale(1.6);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+}
