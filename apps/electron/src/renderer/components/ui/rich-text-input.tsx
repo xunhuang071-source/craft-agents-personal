@@ -235,7 +235,7 @@ function getTextFromElement(element: HTMLElement, spellRanges?: ChatSpellRange[]
         processNode(child, false)
       })
       const slot = el.dataset.chatSpell
-      if (isTopLevel && slot !== undefined && /^[0-2]$/.test(slot)) {
+      if (isTopLevel && slot !== undefined && /^\d+$/.test(slot) && Number.isSafeInteger(Number(slot))) {
         spellRanges?.push({ slot: Number(slot), start: spellStart, end: text.length })
       }
     }

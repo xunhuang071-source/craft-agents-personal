@@ -1,12 +1,16 @@
 import { atom } from 'jotai'
 import { get, getKeyString, KEYS, setRaw } from '@/lib/local-storage'
 
+export const PIN_LIMIT = 3
+
 export interface ChatSpell {
+  slot: number
+  pinned: boolean
   name: string
   prompt: string
 }
 
-const defaults: ChatSpell[] = [
+const defaults = [
   { name: 'grill me', prompt: '' },
   { name: '电梯时刻', prompt: '' },
   { name: 'MECE', prompt: '' },
@@ -14,12 +18,19 @@ const defaults: ChatSpell[] = [
 
 function readSpells(): ChatSpell[] {
   const value = get<unknown>(KEYS.chatSpells, defaults)
-  if (!Array.isArray(value) || value.length !== defaults.length) return defaults
-  return defaults.map((fallback, index) => {
-    const spell = value[index]
-    return typeof spell?.name === 'string' && typeof spell?.prompt === 'string'
-      ? { name: spell.name, prompt: spell.prompt }
-      : fallback
+  const entries = Array.isArray(value) ? value : defaults
+  const legacy = entries.every(item => item?.pinned === undefined)
+  const slots = new Set<number>()
+  let pins = 0
+  return entries.flatMap((item, index) => {
+    const spell = typeof item?.name === 'string' && typeof item.prompt === 'string' ? item : defaults[index]
+    if (!spell) return []
+    let slot = Number.isSafeInteger(item?.slot) && item.slot >= 0 ? item.slot : index
+    while (slots.has(slot)) slot = slot === Number.MAX_SAFE_INTEGER ? 0 : slot + 1
+    slots.add(slot)
+    const pinned = pins < PIN_LIMIT && (legacy || item?.pinned === true)
+    if (pinned) pins++
+    return [{ slot, pinned, name: spell.name, prompt: spell.prompt }]
   })
 }
 

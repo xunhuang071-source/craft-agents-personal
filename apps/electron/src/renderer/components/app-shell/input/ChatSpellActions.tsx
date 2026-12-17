@@ -1,8 +1,8 @@
 import * as React from 'react'
-import { WandSparkles } from 'lucide-react'
+import { WandSparkles, Settings, Pin, Trash2, Plus } from 'lucide-react'
 import { useAtom } from 'jotai'
 import { useTranslation } from 'react-i18next'
-import { chatSpellsAtom, type ChatSpell } from '@/atoms/chat-spells'
+import { chatSpellsAtom, PIN_LIMIT, type ChatSpell } from '@/atoms/chat-spells'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -21,35 +21,42 @@ export function ChatSpellActions({ activeSlots, onToggle }: {
   const [spells, saveSpells] = useAtom(chatSpellsAtom)
   const [draft, setDraft] = React.useState<ChatSpell[] | null>(null)
   const [saveFailed, setSaveFailed] = React.useState(false)
-  const [showNames, setShowNames] = React.useState(false)
-  const regionRef = React.useRef<HTMLDivElement>(null)
-  const namesRef = React.useRef<HTMLDivElement>(null)
+  const [menuOpen, setMenuOpen] = React.useState(false)
+  const listRef = React.useRef<HTMLDivElement>(null)
   const wandRef = React.useRef<HTMLButtonElement>(null)
   const skipMenuFocus = React.useRef(false)
-  const namedSpells = spells.map((spell, slot) => ({ ...spell, slot, active: activeSlots.includes(slot) }))
-    .filter(spell => spell.name.trim() || spell.active)
-  const hasMenu = !showNames && namedSpells.some(spell => spell.active || spell.prompt.trim())
+  const namedSpells = spells.map((spell, index) => ({
+    ...spell, active: activeSlots.includes(spell.slot),
+    name: spell.name.trim() || t('chatSpells.slot', { number: index + 1 }),
+  }))
+  const pinned = namedSpells.filter(spell => spell.pinned)
+  const more = namedSpells.filter(spell => !spell.pinned)
+  const hasMenu = more.length > 0
+  const full = (draft?.filter(spell => spell.pinned).length ?? 0) >= PIN_LIMIT
 
-  React.useLayoutEffect(() => {
-    const region = regionRef.current
-    const names = namesRef.current
-    if (!region || !names) return
+  function addSpell() {
+    if (!draft) return
+    // Never reuse a deleted index that could still identify a block in another session.
+    const slot = Date.now() * 1024 + Math.floor(Math.random() * 1024)
+    setDraft([...draft, { slot, name: '', prompt: '', pinned: false }])
+    requestAnimationFrame(() => {
+      const list = listRef.current
+      if (!list) return
+      list.scrollTop = list.scrollHeight
+      list.querySelectorAll('input')[draft.length]?.focus()
+    })
+  }
 
-    // Reserve 30 pixels for the wand and 8 pixels for the gap.
-    const update = () => setShowNames(names.getBoundingClientRect().width + 38 <= region.getBoundingClientRect().width)
-    const observer = new ResizeObserver(update)
-    observer.observe(region)
-    observer.observe(names)
-    update()
-    return () => observer.disconnect()
-  }, [])
+  React.useEffect(() => {
+    if (!hasMenu) setMenuOpen(false)
+  }, [hasMenu])
 
   function openEditor() {
     setSaveFailed(false)
     setDraft(spells)
   }
 
-  function changeSpell(slot: number, field: keyof ChatSpell, value: string) {
+  function changeSpell(slot: number, field: 'name' | 'prompt' | 'pinned', value: string | boolean) {
     setDraft(current => current?.map((spell, index) => index === slot ? { ...spell, [field]: value } : spell) ?? null)
   }
 
@@ -74,65 +81,65 @@ export function ChatSpellActions({ activeSlots, onToggle }: {
       aria-label={t(hasMenu ? 'chatSpells.menu' : 'chatSpells.edit')}
       title={t(hasMenu ? 'chatSpells.menu' : 'chatSpells.edit')}
       onClick={hasMenu ? undefined : openEditor}
-      className={cn(badgeClass, activeSlots.length ? activeBadge : idleBadge, 'flex w-[30px] items-center justify-center px-0')}
+      className={cn(badgeClass, activeSlots.length ? activeBadge : idleBadge, 'flex shrink-0 w-[30px] items-center justify-center px-0')}
     >
       <WandSparkles className="size-3.5" aria-hidden="true" />
     </button>
   )
 
   return (
-    <div ref={regionRef} className="relative flex h-[30px] min-w-[30px] flex-1 justify-end">
-      {/* Measure the equal-width buttons even when the available space only fits the menu. */}
-      <div
-        ref={namesRef}
-        aria-hidden={!showNames}
-        className={cn('absolute right-[38px] grid w-max grid-flow-col auto-cols-fr items-center gap-2', !showNames && 'invisible pointer-events-none')}
-      >
-        {namedSpells.map(({ name, prompt, slot, active }) => {
-          const label = name.trim() || t('chatSpells.slot', { number: slot + 1 })
+    <div className="flex h-[30px] min-w-[30px] flex-1 items-center justify-end gap-2">
+      {pinned.length > 0 && <div className="grid min-w-0 grid-flow-col auto-cols-fr gap-2 overflow-hidden p-0.5">
+        {pinned.map(({ name, prompt, slot, active }) => {
+          const label = name
           const unavailable = !active && !prompt.trim()
           return (
             <button
               key={slot}
               type="button"
-              title={unavailable ? t('chatSpells.emptyPrompt') : label}
+              title={unavailable ? `${label} · ${t('chatSpells.emptyPrompt')}` : label}
               aria-disabled={unavailable}
               aria-pressed={active}
-              tabIndex={showNames ? undefined : -1}
-              className={cn(badgeClass, active ? activeBadge : idleBadge, 'whitespace-nowrap text-center aria-disabled:opacity-50')}
+              className={cn(badgeClass, active ? activeBadge : idleBadge, 'min-w-0 max-w-36 truncate text-center aria-disabled:opacity-50')}
               onClick={() => { if (!unavailable) onToggle(slot, prompt) }}
             >
               {label}
             </button>
           )
         })}
-      </div>
+      </div>}
       {hasMenu ? (
-        <DropdownMenu modal={false}>
+        <DropdownMenu modal={false} open={menuOpen} onOpenChange={setMenuOpen}>
           <DropdownMenuTrigger asChild>{wand}</DropdownMenuTrigger>
-          <DropdownMenuContent side="top" align="end" onCloseAutoFocus={event => {
+          <DropdownMenuContent side="top" align="end" className="flex w-60 max-w-[90vw] flex-col overflow-hidden"
+            onKeyDownCapture={event => {
+              if (event.key === 'Escape') setMenuOpen(false)
+            }}
+            onCloseAutoFocus={event => {
             if (skipMenuFocus.current) event.preventDefault()
             skipMenuFocus.current = false
           }}>
-            {namedSpells.map(({ name, prompt, slot, active }) => (
-              <DropdownMenuCheckboxItem
-                key={slot}
-                checked={active}
-                disabled={!active && !prompt.trim()}
-                className={cn('max-w-64 [overflow-wrap:anywhere]', active && 'text-accent')}
-                onSelect={() => {
-                  skipMenuFocus.current = true
-                  onToggle(slot, prompt)
-                }}
-              >
-                {name.trim() || t('chatSpells.slot', { number: slot + 1 })}
-              </DropdownMenuCheckboxItem>
-            ))}
-            <DropdownMenuSeparator />
-            <DropdownMenuItem onSelect={() => {
+            <div className="min-h-0 max-h-72 overflow-y-auto">
+              {more.map(({ name, prompt, slot, active }) => (
+                <DropdownMenuCheckboxItem
+                  key={slot}
+                  checked={active}
+                  disabled={!active && !prompt.trim()}
+                  title={name} className={cn(active && 'text-accent')}
+                  onSelect={() => {
+                    skipMenuFocus.current = true
+                    onToggle(slot, prompt)
+                  }}
+                >
+                  <span className="truncate">{name}</span>
+                </DropdownMenuCheckboxItem>
+              ))}
+            </div>
+            <DropdownMenuSeparator className="shrink-0" />
+            <DropdownMenuItem className="size-7 shrink-0 self-end justify-center p-0" title={t('chatSpells.manage')} aria-label={t('chatSpells.manage')} onSelect={() => {
               skipMenuFocus.current = true
               openEditor()
-            }}>{t('chatSpells.edit')}</DropdownMenuItem>
+            }}><Settings className="size-3.5" /></DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       ) : wand}
@@ -148,12 +155,26 @@ export function ChatSpellActions({ activeSlots, onToggle }: {
             </DialogTitle>
           </DialogHeader>
           <form className="flex min-h-0 flex-col" onSubmit={save}>
-            <div className="grid max-h-[62dvh] gap-3 overflow-y-auto bg-muted/20 px-5 py-4">
+            <div ref={listRef} className="grid max-h-[62dvh] gap-3 overflow-y-auto bg-muted/20 px-5 py-4">
               {draft?.map((spell, slot) => (
-                <SettingsCard key={slot} className="overflow-visible">
+                <SettingsCard key={spell.slot} className="overflow-visible">
                   <SettingsCardContent>
                     <fieldset className="min-w-0 space-y-3">
                       <legend className="sr-only">{t('chatSpells.slot', { number: slot + 1 })}</legend>
+                      <div className="flex items-center justify-end gap-1">
+                        <span title={t(!spell.pinned && full ? 'chatSpells.limit' : spell.pinned ? 'chatSpells.unpin' : 'chatSpells.pin')}>
+                          <button type="button" aria-label={t(spell.pinned ? 'chatSpells.unpin' : 'chatSpells.pin')} aria-pressed={spell.pinned}
+                            disabled={!spell.pinned && full} onClick={() => changeSpell(slot, 'pinned', !spell.pinned)}
+                            className="grid size-7 place-items-center rounded-md hover:bg-foreground/5 aria-pressed:text-accent disabled:pointer-events-none disabled:opacity-30">
+                            <Pin className={cn('size-3.5', spell.pinned && 'fill-current')} />
+                          </button>
+                        </span>
+                        <button type="button" title={t('chatSpells.remove')} aria-label={t('chatSpells.remove')}
+                          className="grid size-7 place-items-center rounded-md hover:bg-foreground/5 hover:text-destructive"
+                          onClick={() => setDraft(draft.filter(item => item.slot !== spell.slot))}>
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </div>
                       <SettingsInput label={t('chatSpells.name')} value={spell.name} onChange={value => changeSpell(slot, 'name', value)} />
                       <SettingsTextarea label={t('chatSpells.prompt')} rows={3} className="[&_textarea]:min-h-[76px]" value={spell.prompt} onChange={value => changeSpell(slot, 'prompt', value)} />
                     </fieldset>
@@ -162,6 +183,7 @@ export function ChatSpellActions({ activeSlots, onToggle }: {
               ))}
             </div>
             <DialogFooter className="border-t border-border/50 bg-background px-5 py-3">
+              <Button type="button" variant="ghost" className="mr-auto" onClick={addSpell}><Plus className="size-4" />{t('chatSpells.add')}</Button>
               {saveFailed && <p role="alert" className="mr-auto self-center text-sm text-destructive">{t('chatSpells.saveFailed')}</p>}
               <Button type="button" variant="outline" onClick={() => setDraft(null)}>{t('common.cancel')}</Button>
               <Button type="submit">{t('common.save')}</Button>

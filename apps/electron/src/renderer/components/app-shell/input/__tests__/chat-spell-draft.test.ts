@@ -60,3 +60,12 @@ describe('chat spell drafts', () => {
     expect(toggleChatSpell(before, 0, ' \n ')).toBe(before)
   })
 })
+
+test('restores and toggles spells beyond the original three slots', () => {
+  const slot = 1832000000000001
+  const saved = toggleChatSpell(draft('body'), slot, 'fourth')
+  const blocks = restoreChatSpellBlocks(saved, saved.text)
+  expect(blocks).toEqual(saved.blocks)
+  expect(toggleChatSpell({ ...saved, blocks }, slot, 'fourth')).toEqual(draft('body'))
+  expect(restoreChatSpellBlocks({ ...saved, blocks: [{ ...blocks[0], slot: 2 ** 53 }] }, saved.text)).toEqual([])
+})

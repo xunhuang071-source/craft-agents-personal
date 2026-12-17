@@ -80,7 +80,7 @@ export function restoreChatSpellBlocks(saved: ChatSpellDraft | null, text: strin
   let previousEnd = 0
   const slots = new Set<number>()
   return saved.blocks.filter(block => {
-    if (!block || !Number.isInteger(block.slot) || block.slot < 0 || block.slot > 2 || slots.has(block.slot) ||
+    if (!block || !Number.isSafeInteger(block.slot) || block.slot < 0 || slots.has(block.slot) ||
         !Number.isInteger(block.start) || !Number.isInteger(block.end) || block.start < previousEnd ||
         block.end < block.start || block.end > text.length || typeof block.original !== 'string') return false
     previousEnd = block.end
