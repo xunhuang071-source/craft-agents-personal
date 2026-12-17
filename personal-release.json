@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "wallee-v1.15.1",
+  "version": "wallee-v1.16.0",
   "repository": "https://github.com/xunhuang071-source/craft-agents-personal",
   "platform": "darwin-arm64",
   "applicationId": "com.lukilabs.craft-agent",
@@ -18,7 +18,7 @@
     "standardPiSha256": "b7087d825ddb2c0bd4997adf95a596836ffde75af1850eb4021002ec08cec798"
   },
   "frozen": {
-    "rendererTreeSha256": "dd33164e518f2072be0fc0809546bccd86a1c88661cb7fd3675c2080bba5baf5",
+    "rendererTreeSha256": "6e173ff34641fbba4df607653a5f2c54faacf31220807cfbc611f0befe44ed62",
     "infoPlistSha256": "23f4b5895fbad9212625548867e7b120557536d2e56b24fe96a9ad65419b2dc1",
     "files": {
       "Contents/Resources/app/dist/bootstrap-preload.cjs": "04fe478f25a36f6ccf0dc0837c4fae0b136c190a334bb65547eadb5a503ffb31",
@@ -56,19 +56,19 @@
     }
   },
   "previousAcceptance": {
-    "version": "wallee-v1.15.0",
-    "candidateVersion": "wallee-v1.15.0-rc.2",
-    "installedByUser": true,
-    "acceptedOn": "2026-12-16",
-    "manualReview": "Installed content verified on a copy without Finder metadata. Formal ZIP unchanged from rc.2.",
-    "publicationAuthorizedByUser": true
-  },
-  "acceptance": {
     "version": "wallee-v1.15.1",
     "candidateVersion": "wallee-v1.15.1-rc.1",
     "installedByUser": true,
     "acceptedOn": "2026-12-16",
     "manualReview": "Installed content matched after omitting Finder metadata on a separate copy. Unchanged rc.1 ZIP.",
+    "publicationAuthorizedByUser": true
+  },
+  "acceptance": {
+    "version": "wallee-v1.16.0",
+    "candidateVersion": "wallee-v1.16.0-rc.2",
+    "installedByUser": true,
+    "acceptedOn": "2026-12-17",
+    "manualReview": "Installed inventory and verified ZIP match rc.2. Published without rebuilding.",
     "publicationAuthorizedByUser": true
   },
   "piSdkUpgrade": {
@@ -108,7 +108,7 @@
     "scope": "this repository, its release history and code-only distribution artifacts",
     "officialActionsEnabled": false,
     "userProfileIncluded": false,
-    "latestAuthorizedRelease": "wallee-v1.15.1"
+    "latestAuthorizedRelease": "wallee-v1.16.0"
   },
   "readingUpdate": {
     "baselineVersion": "wallee-v1.4.0",
@@ -280,5 +280,16 @@
     "archiveSha256": "db52a73ecdc063f100f52e72aa96737605ef07e1aedac1e0fbb274d57f11264a",
     "releasedIn": "wallee-v1.15.1",
     "publicBaseVersion": "wallee-v1.14.0"
+  },
+  "spellLibraryUpdate": {
+    "baselineVersion": "wallee-v1.15.1",
+    "scope": "renderer",
+    "compiledSourceCommit": "8c48ae8b5e79403a7e652cbb3f1089a4807a6c77",
+    "productSourceTree": "d576e0b3b705ab7521e152505e143ca0f1d48b30",
+    "candidateVersion": "wallee-v1.16.0-rc.2",
+    "buildScript": "scripts/personal-build-browser-selection-candidate.mjs",
+    "archiveSha256": "2acd249b35726f921b59edb748bc5702d89176c39609f6cc415eb949040c9d05",
+    "releasedIn": "wallee-v1.16.0",
+    "publicBaseVersion": "wallee-v1.15.1"
   }
 }

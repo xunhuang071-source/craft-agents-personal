@@ -6,10 +6,10 @@
 
 ## 下载与安装
 
-**当前正式版 [wallee-v1.15.1](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.15.1)**
+**当前正式版 [wallee-v1.16.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.16.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.15.1/Craft-Agents-wallee-v1.15.1-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.15.1/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.16.0/Craft-Agents-wallee-v1.16.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.16.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。
@@ -44,7 +44,7 @@ Antigravity 的正文和工具进度逐步显示。模型菜单显示会话上�
 
 ### 聊天咒语
 
-在聊天输入框上方配置三条常用提示词。点击名称即可插入，也可以在同一条草稿中组合使用。插入的内容显示为可编辑的咒语块，切回会话或重开应用后随草稿恢复。发送时按草稿顺序保存为普通段落。
+点击魔法棒管理咒语，可将最多三条常用提示词置顶到输入框上方。其余咒语从魔法棒列表调用，点击右下角的齿轮即可编辑。点击名称即可插入，也可以在同一条草稿中组合使用。插入的内容显示为可编辑的咒语块，切回会话或重开应用后随草稿恢复。发送时按草稿顺序保存为普通段落。
 
 ### 右侧浏览器与视觉批注
 
