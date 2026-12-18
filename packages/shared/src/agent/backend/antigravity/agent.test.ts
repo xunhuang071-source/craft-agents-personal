@@ -120,3 +120,34 @@ test('a failed read does not satisfy the data source guide requirement', async (
     expect(result.content).toContain('You must read the source guide');
   });
 });
+
+import { mergeSessionScopedToolCallbacks, unregisterSessionScopedToolCallbacks } from '../../session-scoped-tool-callback-registry.ts';
+
+test('ACP discovers and reports to current owner only, preserving queue and permissions', async () => {
+  await testSource(async ({ agent }) => {
+    const sid = agent['_sessionId'];
+    const name = 'mcp__session__send_agent_message';
+    const reports: string[] = [];
+    let groupOwnerId: string | undefined = 'owner';
+    mergeSessionScopedToolCallbacks(sid, {
+      getSessionInfoFn: () => ({ id: sid, name: 'Neon', status: 'todo', labels: [], permissionMode: 'allow-all', createdAt: 0, isActive: true, groupOwnerId }),
+      sendAgentMessageFn: async (id, message) => { reports.push(id + message); return { delivery: 'queued' }; },
+    });
+    try {
+      const send = (sessionId: string) => agent['executeCraftTool'](callTool, { name, arguments: { sessionId, message: 'review complete' } });
+      expect((await agent['executeCraftTool']('mcp__search_tools', { query: 'send_agent_message' })).content).toContain(name);
+      expect((await send('owner')).content).toContain('queued');
+      expect(reports[0]).toContain('review complete');
+      expect(reports[0]).toContain(sid);
+      expect((await send('unrelated')).isError).toBe(true);
+      groupOwnerId = undefined;
+      expect((await send('owner')).isError).toBe(true);
+      groupOwnerId = 'new-owner';
+      expect((await send('owner')).isError).toBe(true);
+      expect((await send('new-owner')).isError).toBe(false);
+      agent.setPermissionMode('safe');
+      expect((await send('new-owner')).isError).toBe(true);
+      expect(reports.length).toBe(2);
+    } finally { unregisterSessionScopedToolCallbacks(sid); }
+  });
+});

@@ -8,6 +8,7 @@ import { basename, dirname, join } from 'path'
 import { existsSync } from 'fs'
 import { readFile, writeFile, mkdir } from 'fs/promises'
 import { randomUUID } from 'node:crypto'
+import { childTarget } from './child-target'
 import { type AgentEvent, type ChatOptions, getPermissionMode, setPermissionMode, clampPermissionMode, planExecutionMode, parsePermissionMode, hydratePreviousPermissionMode, getPermissionModeDiagnostics, type PermissionMode, unregisterSessionScopedToolCallbacks, mergeSessionScopedToolCallbacks, AbortReason, type AuthRequest, type AuthResult, type CredentialAuthRequest, type BrowserPaneFns, generateConversationSummary, resolveKeepBackgroundTasksAlive } from '@craft-agent/shared/agent'
 import {
   resolveSessionConnection,
@@ -4642,8 +4643,8 @@ export class SessionManager implements ISessionManager {
             name: session.name ?? session.id,
             labels: session.labels ?? [],
             status: this.sessionGroupView(session).sessionStatus ?? 'todo',
-            ...(session.workspace.id === managed.workspace.id && { childSessions: this.sessionGroupChildren(session).map(child => ({
-              id: child.id, name: child.name ?? child.id, isProcessing: child.isProcessing,
+            ...(session.workspace.id === managed.workspace.id && { groupOwnerId: this.sessionGroupOwner(session)?.id, childSessions: this.sessionGroupChildren(session).map(child => ({
+              id: child.id, name: child.name ?? child.id, isProcessing: child.isProcessing, model: child.model, llmConnection: child.llmConnection,
             })) }),
             permissionMode: session.permissionMode ?? 'ask',
             createdAt: session.createdAt ?? 0,
@@ -5242,6 +5243,20 @@ export class SessionManager implements ISessionManager {
     message: string,
     attachments?: Array<{ path: string; name?: string }>,
   ): Promise<{ delivery: MessageAdmission }> {
+    const child = sessionId.startsWith('child:')
+      ? childTarget(this.sessionGroupChildren(sender), sessionId.slice(6)) : undefined
+    if (child) sessionId = child.id
+    const owner = this.sessionGroupOwner(sender)
+    const target = this.sessions.get(sessionId)
+    const returning = owner?.id === sessionId
+    const grouped = target?.sessionGroupId === sender.id
+    const checkGroup = () => {
+      if ((returning || sender.parentSessionId === sessionId) && this.sessionGroupOwner(sender)?.id !== sessionId)
+        throw new Error('This session no longer belongs to that parent.')
+      if ((child || grouped || target?.parentSessionId === sender.id) && (!target || this.sessionGroupOwner(target) !== sender))
+        throw new Error('Child moved or detached. Refresh get_session_info().')
+    }
+    checkGroup()
     // Build FileAttachment[] from paths (same pattern as spawn_session)
     let fileAttachments: FileAttachment[] | undefined
     if (attachments?.length) {
@@ -5267,6 +5282,7 @@ export class SessionManager implements ISessionManager {
     // steered it into the running one), never after the target's turn: the sender's own turn
     // must not wait for it (craft-agents-oss#1132). An unknown session rejects, which
     // propagates to the tool handler's catch.
+    checkGroup()
     const { outcome } = await this.admitMessage(sessionId, message, fileAttachments)
     return { delivery: outcome }
   }
@@ -6770,7 +6786,7 @@ export class SessionManager implements ISessionManager {
       const turnContext: string[] = []
       const childCount = this.sessionGroupChildren(managed).length
       if (childCount) {
-        turnContext.push(`<system-reminder>This session has ${childCount} grouped child session(s). Use get_session_info only if you need their details.</system-reminder>`)
+        turnContext.push(`<system-reminder>Children: ${childCount}. Reuse via send_agent_message sessionId="child:<id or model>". For details use get_session_info(), never list_sessions for children.</system-reminder>`)
       }
       // A /compact turn takes no turn context, so the notice waits for the next real turn.
       if (managed.wasInterrupted && !isCompactCommand) {

@@ -9,7 +9,7 @@ export interface SendAgentMessageArgs {
 }
 
 export async function handleSendAgentMessage(
-  ctx: SessionToolContext,
+  ctx: Pick<SessionToolContext, 'sessionId' | 'getSessionInfo' | 'sendAgentMessage'>,
   args: SendAgentMessageArgs
 ): Promise<ToolResult> {
   if (!ctx.sendAgentMessage) {

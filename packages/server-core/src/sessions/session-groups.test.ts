@@ -93,3 +93,17 @@ describe('Personal session groups', () => {
     expect(view('independent').id).toBe('independent')
   })
 })
+
+it('routes follow-ups and replies using current membership', async () => {
+  const { manager, add } = fixture()
+  const main = add('main')
+  const child = add('child', { model: 'gemini-4-neon', sessionGroupId: 'main', parentSessionId: 'main' })
+  const accepted: string[] = []
+  Object.assign(manager, { admitMessage: async (id: string) => { accepted.push(id); return { outcome: 'queued' } } })
+  await manager['deliverAgentMessage'](main, 'child:Neon', 'B')
+  await manager['deliverAgentMessage'](child, 'main', 'report')
+  await manager.setSessionGroup('child', null)
+  await expect(manager['deliverAgentMessage'](main, 'child:Neon', 'C')).rejects.toThrow()
+  await expect(manager['deliverAgentMessage'](child, 'main', 'stale')).rejects.toThrow()
+  expect(accepted).toEqual(['child','main'])
+})

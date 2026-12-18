@@ -752,7 +752,8 @@ export interface McpSourceToolCallbacks {
 
 // ============================================================
 export interface SessionInfo {
-  childSessions?: Array<{ id: string; name: string; isProcessing: boolean }>
+  groupOwnerId?: string
+  childSessions?: Array<{ id: string; name: string; isProcessing: boolean; model?: string; llmConnection?: string }>
   id: string;
   name: string;
   labels: string[];

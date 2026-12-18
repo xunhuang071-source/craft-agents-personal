@@ -644,7 +644,7 @@ A published page is unpublished first (best effort); the result reports publicCo
 
   get_session_info: `Get metadata about the current session or a specific session by ID.
 
-Returns labels, status, name, permission mode, projectId (if the session is bound to a project), workingDirectory, and other details.
+Returns current grouped children with IDs, models and connections, labels, status, name, permission mode, projectId (if the session is bound to a project), workingDirectory, and other details.
 Call with no arguments to introspect your own session state.`,
 
   list_sessions: `List sessions in the workspace. Returns total count + paginated results.
@@ -670,7 +670,7 @@ Never guess or claim "the app restarted" — report exactly what this tool retur
   send_agent_message: `Send a message to another session. The message is delivered with your session ID so the target can reply back.
 
 Use this to coordinate with spawned sessions, send follow-up instructions, or relay information between sessions.
-Use list_sessions to find session IDs, or use the sessionId returned by spawn_session.
+For grouped children prefer child:<id> or child:<model> as sessionId. get_session_info without arguments returns current children. Use list_sessions only for unrelated sessions.
 
 The target session receives your message with a sender envelope containing your session ID, so it can use send_agent_message to reply.`,
 

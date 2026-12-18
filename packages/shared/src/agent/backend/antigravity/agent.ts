@@ -9,6 +9,7 @@ import { getBrowserToolEnabled } from '../../../config/storage.ts';
 import type { ProxyToolDef } from '../../../mcp/mcp-pool.ts';
 import { getSessionScopedToolCallbacks } from '../../session-scoped-tools.ts';
 import { executeBrowserToolCommand } from '../../browser-tool-runtime.ts';
+import { handleSendAgentMessage } from '@craft-agent/session-tools-core';
 import { getSessionToolProxyDefs } from '../pi/session-tool-defs.ts';
 import { runPreToolUseChecks } from '../../core/pre-tool-use.ts';
 import { getSessionDataPath, getSessionPlansPath } from '../../../sessions/storage.ts';
@@ -144,9 +145,12 @@ export class AntigravityAgent extends BaseAgent {
     const sourceContext = this.sourceManager.formatSourceState();
     const plansFolderPath = getSessionPlansPath(this.config.workspace.rootPath, this._sessionId);
     const volatileParts = this.promptBuilder.buildVolatileContextParts({ plansFolderPath }, sourceContext);
+    const owner = getSessionScopedToolCallbacks(this._sessionId)?.getSessionInfoFn?.()?.groupOwnerId;
+    const replyHint = owner && this.getPermissionMode() !== 'safe'
+      ? `Current parent: ${owner}. For requested reports use mcp__session__send_agent_message with sessionId and message.` : '';
     const toolHints = antigravityTurnToolHints(this.getCurrentTurnUserMessage() ?? message, this.listLiveTools(), this.getAllSources());
     const content: AntigravityContent[] = [{
-      type: 'text', text: [message, ...volatileParts, toolHints].filter(Boolean).join('\n\n'),
+      type: 'text', text: [message, ...volatileParts, toolHints, replyHint].filter(Boolean).join('\n\n'),
     }];
     for (const attachment of attachments ?? []) {
       const path = attachment.storedPath || attachment.path;
@@ -227,9 +231,14 @@ export class AntigravityAgent extends BaseAgent {
 
   private listLiveTools(): ProxyToolDef[] {
     const tools = this.config.mcpPool?.getProxyToolDefs(this.getActiveSourceSlugs()) ?? [];
-    if (!getBrowserToolEnabled()) return tools;
-    const browser = getSessionToolProxyDefs().find(tool => tool.name === 'mcp__session__browser_tool');
-    return browser ? [...tools, browser] : tools;
+    const callbacks = getSessionScopedToolCallbacks(this._sessionId);
+    const sessionTools = getSessionToolProxyDefs().filter(tool => {
+      if (tool.name === 'mcp__session__browser_tool') return getBrowserToolEnabled();
+      if (tool.name === 'mcp__session__get_session_info') return !!callbacks?.getSessionInfoFn;
+      return tool.name === 'mcp__session__send_agent_message' && !!callbacks?.sendAgentMessageFn &&
+        !!callbacks.getSessionInfoFn && this.getPermissionMode() !== 'safe';
+    });
+    return [...tools, ...sessionTools];
   }
 
   private async executeCraftTool(name: string, input: Record<string, unknown>): Promise<{ content: string; isError: boolean }> {
@@ -263,6 +272,25 @@ export class AntigravityAgent extends BaseAgent {
     } else if (result.type === 'modify') input = result.input;
     else if (result.type !== 'allow') return result.type === 'block' ? { content: result.reason, isError: true } : denied;
     if (!available() || this.getPermissionMode() !== context.permissionMode) return denied;
+    if (name === 'mcp__session__get_session_info' || name === 'mcp__session__send_agent_message') {
+      const callbacks = getSessionScopedToolCallbacks(this._sessionId);
+      const info = callbacks?.getSessionInfoFn?.();
+      if (!info) return denied;
+      if (name === 'mcp__session__get_session_info') {
+        if (input.sessionId !== undefined && input.sessionId !== this._sessionId) return denied;
+        return { content: JSON.stringify(info), isError: false };
+      }
+      const id = input.sessionId;
+      if (typeof id !== 'string' || !id.trim() || typeof input.message !== 'string' || !callbacks?.sendAgentMessageFn || this.getPermissionMode() === 'safe') return denied;
+      if (input.attachments !== undefined && (!Array.isArray(input.attachments) || input.attachments.some(a =>
+        !a || typeof a.path !== 'string' || (a.name !== undefined && typeof a.name !== 'string')))) return denied;
+      const isChild = info.childSessions?.some(c => c.id === id);
+      if (id !== info.groupOwnerId && !isChild && !id.startsWith('child:'))
+        return { content: 'Target outside current group. Check get_session_info().', isError: true };
+      const result = await handleSendAgentMessage({ sessionId: this._sessionId, getSessionInfo: () => info,
+        sendAgentMessage: callbacks.sendAgentMessageFn }, { sessionId: id, message: input.message, attachments: input.attachments });
+      return { content: result.content.map(c => c.type === 'text' ? c.text : '').join('\n'), isError: !!result.isError };
+    }
     if (name === 'mcp__session__browser_tool') {
       const fns = getSessionScopedToolCallbacks(this._sessionId)?.browserPaneFns;
       if (!fns || !(typeof input.command === 'string' || (Array.isArray(input.command) && input.command.every(arg => typeof arg === 'string')))) return denied;

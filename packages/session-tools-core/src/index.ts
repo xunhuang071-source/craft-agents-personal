@@ -333,3 +333,5 @@ export {
   isPathWithinDirectory,
   isPathWithinDirectoryForCreation,
 } from './runtime/path-security.ts';
+
+export { handleSendAgentMessage } from './handlers/send-agent-message.ts';
