@@ -8,6 +8,10 @@
 - Release：正式程序 ZIP、SHA256SUMS、release-manifest.json、文件清单与安全审查报告。
 - 版本规则：wallee-v1.0.0；修复升补丁位，兼容新功能升次版本，不兼容变化单独说明。标签发布后不覆盖或移动。
 
+## Notion 与子会话协作 1.19.0
+
+[1.19.0 组件锁](baselines/wallee-v1.19.0.json) 与 [1.18.0 中间基线](baselines/wallee-v1.18.0.json) 记录实际构建提交。1.18.0 使用 1.17.1 与 personal-build-group-replies-candidate.mjs 构建。1.19.0 需要单独安装锁定的 Notion 客户端依赖，见[构建与离线基准](NOTION-ON-DEMAND.md)。默认仅对 Notion 启用 Pi 按需搜索。已验收应用不重新签名。
+
 ## 快门访达定位 1.17.1
 
 [正式组件锁](baselines/wallee-v1.17.1.json) 与已安装的 rc.1 对应。使用 1.17.0 基线和 scripts/personal-build-shutter-candidate.mjs。隔离测试脚本 personal-shutter-ui-test.py 支持 --finder 校验实际选中文件。
