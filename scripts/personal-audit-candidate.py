@@ -8,7 +8,7 @@ p.add_argument('--app', required=True)
 p.add_argument('--baseline-inventory', required=True)
 p.add_argument('--inventory', required=True)
 p.add_argument('--out', required=True)
-p.add_argument('--scope', choices=['shutter', 'auxiliary', 'diagram', 'pi-sdk', 'finder-links', 'visual-review', 'visual-review-workbench', 'visual-review-style', 'diagram-reading', 'source-sync', 'context-openai', 'pi-compaction', 'oauth-card', 'pi-images', 'session-messages', 'pi-upgrade', 'browser-dock', 'browser-performance', 'browser-selection', 'session-groups', 'session-groups-renderer'], default='diagram')
+p.add_argument('--scope', choices=['notion', 'shutter', 'auxiliary', 'diagram', 'pi-sdk', 'finder-links', 'visual-review', 'visual-review-workbench', 'visual-review-style', 'diagram-reading', 'source-sync', 'context-openai', 'pi-compaction', 'oauth-card', 'pi-images', 'session-messages', 'pi-upgrade', 'browser-dock', 'browser-performance', 'browser-selection', 'session-groups', 'session-groups-renderer'], default='diagram')
 a = p.parse_args()
 base, app, out = Path(a.base_app), Path(a.app), Path(a.out)
 old = {e['path']: e for e in json.loads(Path(a.baseline_inventory).read_text())['entries']}
@@ -74,7 +74,7 @@ def allowed(rel):
             'Contents/Resources/app/resources/pi-agent-server/image-resize-worker.js',
             'Contents/Resources/app/resources/pi-agent-server/photon_rs_bg.wasm',
         })
-    if a.scope == 'pi-compaction':
+    if a.scope in {'notion', 'pi-compaction'}:
         return common or rel == 'Contents/Resources/app/resources/pi-agent-server/index.js'
     if a.scope == 'source-sync':
         return common or rel in {'Contents/Resources/app/resources/pi-agent-server/index.js', 'Contents/Resources/app/dist/resources/docs/sources.md'}

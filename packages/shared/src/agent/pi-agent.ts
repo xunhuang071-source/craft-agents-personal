@@ -1,3 +1,4 @@
+import { notionRequested } from '../mcp/notion-pages.ts';
 /**
  * Pi Backend (Subprocess RPC Client)
  *
@@ -628,7 +629,7 @@ export class PiAgent extends BaseAgent {
     let sessionToolDefs = getSessionToolProxyDefs();
     if (!getBrowserToolEnabled()) sessionToolDefs = sessionToolDefs.filter(d => d.name !== 'mcp__session__browser_tool');
 
-    return [...sessionToolDefs, ...(this.mcpPool?.getProxyToolDefs() ?? [])];
+    return [...sessionToolDefs, ...(this.mcpPool?.getProxyToolDefs() ?? []).filter(d => notionRequested(d.name,this.getCurrentTurnUserMessage?.() ?? ''))];
   }
 
   /** Every message is the complete tool set, including when the last source is disabled. */
@@ -1517,6 +1518,7 @@ export class PiAgent extends BaseAgent {
 
     // MCP source tools — route through centralized pool
     if (this.mcpPool?.isProxyTool(toolName)) {
+      if (!notionRequested(toolName,this.getCurrentTurnUserMessage?.() ?? '',args)) return {content:'Requires an explicit request for Notion background, memory or skills.',isError:true};
       return this.mcpPool.callTool(toolName, args, { intent, includeStructured });
     }
 
@@ -2104,6 +2106,7 @@ export class PiAgent extends BaseAgent {
         }
       }
 
+      this.syncProxyTools();
       if (compactMatch) {
         if (compactEpoch !== this.compactionEpoch) throw new Error('Compaction aborted');
         const customInstructions = compactMatch[1]?.trim() || undefined;

@@ -20,6 +20,8 @@ import {
   type PoolClient,
   type PoolRequestOptions,
 } from './client.ts';
+import { NotionPages, readingDef } from './notion-pages';
+import { notionTransport } from './notion-v2/index';
 import { ApiSourcePoolClient } from './api-source-pool-client.ts';
 import { proxyToolName } from './proxy-tool-name.ts';
 import type { SdkMcpServerConfig } from '../agent/backend/types.ts';
@@ -211,6 +213,7 @@ export class McpClientPool {
   private toolCache = new Map<string, Tool[]>();
 
   /** What each MCP server offers beyond tools, recorded at connect (keyed by source slug) */
+  private readonly notionPages = new NotionPages();
   private features = new Map<string, McpSourceFeatures>();
 
   /** In-flight feature probes (keyed by source slug); they run after the connection is usable. */
@@ -352,7 +355,8 @@ export class McpClientPool {
       this.debug(`Unknown MCP server type for ${slug}: ${(config as { type: string }).type}`);
       return;
     }
-    await this.registerClient(slug, new CraftMcpClient(clientConfig));
+    const official = slug === 'notion' && clientConfig.transport === 'http' && clientConfig.url === 'https://mcp.notion.com/mcp';
+    await this.registerClient(slug, official ? notionTransport(clientConfig) : new CraftMcpClient(clientConfig));
     this.activeConfigs.set(slug, config);
   }
 
@@ -382,7 +386,7 @@ export class McpClientPool {
     if (this.clients.has(slug)) {
       const oldConfig = this.activeConfigs.get(slug);
       if (!oldConfig || !mcpConfigChanged(oldConfig, config)) return;
-      this.debug(`Config changed for ${slug}, reconnecting with fresh credentials`);
+      this.debug(`Config changed or catalog expired for ${slug}, reconnecting with fresh credentials`);
       await this.disconnect(slug);
     }
 
@@ -393,6 +397,7 @@ export class McpClientPool {
    * Disconnect a source and remove its tools from the pool.
    */
   async disconnect(slug: string): Promise<void> {
+    if (slug === 'notion') this.notionPages.clear();
     const client = this.clients.get(slug);
     if (client) {
       await client.close().catch(() => {});
@@ -413,6 +418,7 @@ export class McpClientPool {
    * Disconnect all sources and clear all state.
    */
   async disconnectAll(): Promise<void> {
+    this.notionPages.clear();
     const closePromises = Array.from(this.clients.values()).map(c => c.close().catch(() => {}));
     await Promise.all(closePromises);
     this.clients.clear();
@@ -477,8 +483,11 @@ export class McpClientPool {
         toConnect.push({ slug, connectFn: () => this.connect(slug, config) });
       } else {
         const oldConfig = this.activeConfigs.get(slug);
-        if (oldConfig && mcpConfigChanged(oldConfig, config)) {
-          this.debug(`Config changed for ${slug}, reconnecting with fresh credentials`);
+        const existing = this.clients.get(slug);
+        const expired = slug === 'notion' && existing && 'catalogExpired' in existing &&
+          typeof existing.catalogExpired === 'function' && existing.catalogExpired();
+        if (expired || (oldConfig && mcpConfigChanged(oldConfig, config))) {
+          this.debug(`Config changed or catalog expired for ${slug}, reconnecting with fresh credentials`);
           await this.disconnect(slug);
           toConnect.push({ slug, connectFn: () => this.connect(slug, config) });
         }
@@ -573,7 +582,7 @@ export class McpClientPool {
       }
     }
 
-    return defs;
+    return defs.map(readingDef);
   }
 
   // ============================================================
@@ -605,7 +614,7 @@ export class McpClientPool {
     }
 
     try {
-      const result = await client.callTool(originalName, args, options) as {
+      const result = await (slug === 'notion' ? this.notionPages.run(client,originalName,args,options) : client.callTool(originalName, args, options)) as {
         content?: Array<{ type: string; text?: unknown; data?: string; mimeType?: string }>;
         isError?: boolean;
         structuredContent?: Record<string, unknown>;

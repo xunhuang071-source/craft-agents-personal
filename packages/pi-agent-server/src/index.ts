@@ -302,7 +302,11 @@ const pendingSessionToolCalls = new Map<string, { toolName: string; arguments: R
 // Proxy tool definitions from main process
 let proxyToolDefs: ProxyToolDef[] = [];
 let registeredProxyToolDefs: ProxyToolDef[] = [];
-const discoveryMode = resolveToolDiscoveryMode();
+const configuredDiscovery = resolveToolDiscoveryMode();
+function discoveryForSnapshot() {
+  return configuredDiscovery === 'direct' && proxyToolDefs.some(d => d.name.startsWith('mcp__notion__')) ? 'search' : configuredDiscovery;
+}
+let discoveryMode = discoveryForSnapshot();
 let toolDiscovery: ReturnType<typeof createToolDiscovery> | undefined;
 
 function isEnabledSourceRead(name: string): boolean {
@@ -665,6 +669,7 @@ async function ensureSession(): Promise<AgentSession> {
     createLsToolDefinition(cwd),
   ];
   const sessionProxyDefs = proxyToolDefs;
+  discoveryMode = discoveryForSnapshot();
   const proxyTools = buildProxyTools(discoveryMode);
   toolDiscovery = discoveryMode === 'direct' ? undefined : createToolDiscovery(discoveryMode, isEnabledSourceRead);
   const localTools = [...builtinDefs, ...webTools];
@@ -962,7 +967,8 @@ function buildProxyTools(mode: ToolDiscoveryMode): ToolDefinition<any, any>[] {
 
   return proxyToolDefs.map<ToolDefinition<any, any>>(def => {
     const source = def.name.split('__')[1]!;
-    const deferred = mode !== 'direct' && isEnabledSourceRead(def.name);
+    const deferred = (mode === 'search' && def.name.startsWith('mcp__notion__')) ||
+      (configuredDiscovery !== 'direct' && isEnabledSourceRead(def.name));
     return {
       name: def.name,
       label: def.name
@@ -1457,11 +1463,11 @@ async function refreshProxyTools(timeoutMs: number): Promise<AgentSession> {
       }
     }
     if (piSession !== activeSession) throw new Error('Pi session changed during tool refresh');
-    if (toolDiscovery) {
+    if (toolDiscovery && discoveryForSnapshot() === discoveryMode) {
       toolDiscovery.sync(wrapToolsWithHooks(buildProxyTools(discoveryMode)));
       registeredProxyToolDefs = proxyToolDefs;
       toolsChanged = false;
-    } else if (activateProxySubset(activeSession, registeredProxyToolDefs, proxyToolDefs)) {
+    } else if (!toolDiscovery && discoveryForSnapshot() === discoveryMode && activateProxySubset(activeSession, registeredProxyToolDefs, proxyToolDefs)) {
       toolsChanged = false;
       debugLog('Updated active proxy tools without rebuilding the session');
     } else {

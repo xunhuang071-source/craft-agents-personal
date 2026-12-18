@@ -1,3 +1,4 @@
+import { notionRequested } from '../../../mcp/notion-pages.ts';
 import type { AgentEvent, ContextUsageSnapshot } from '@craft-agent/core/types';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
@@ -238,7 +239,7 @@ export class AntigravityAgent extends BaseAgent {
       return tool.name === 'mcp__session__send_agent_message' && !!callbacks?.sendAgentMessageFn &&
         !!callbacks.getSessionInfoFn && this.getPermissionMode() !== 'safe';
     });
-    return [...tools, ...sessionTools];
+    return [...tools.filter(d => notionRequested(d.name,this.getCurrentTurnUserMessage() ?? '')), ...sessionTools];
   }
 
   private async executeCraftTool(name: string, input: Record<string, unknown>): Promise<{ content: string; isError: boolean }> {
@@ -297,6 +298,7 @@ export class AntigravityAgent extends BaseAgent {
       const browser = await executeBrowserToolCommand({ command: input.command, fns, sessionId: this._sessionId });
       return { content: browser.output, isError: false };
     }
+    if (!notionRequested(name,this.getCurrentTurnUserMessage() ?? '',input)) return denied;
     return this.config.mcpPool?.callTool(name, input) ?? denied;
   }
 

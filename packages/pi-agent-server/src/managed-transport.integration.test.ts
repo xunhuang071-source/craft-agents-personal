@@ -499,3 +499,36 @@ integration('packaged tool search loads a read for direct execution', async () =
   expect(fixture.messages.filter(row => row.type === 'tool_execute_request').map(row => row.toolName)).toEqual([discoveryRead.name]);
   expect(fixture.messages.filter(row => row.type === 'error')).toHaveLength(0);
 }, 25000);
+
+integration('Notion first request budget and write discovery with original approval', async () => {
+  const control = process.env.CRAFT_NOTION_CONTROL === '1'
+  const tools = ['fetch','update-page','search','get-context','get-enabled-skills','query-data-sources','create-pages','get-comments','create-comment','get-file-content','get-version-changes','get-self','calendar-list-events','get-teams','list-pages','get-async-task'].map(name => ({
+    name: 'mcp__notion__notion-' + name, description: `Notion ${name}`, readOnly: !/update|create/.test(name),
+    inputSchema: { type:'object', properties:{id:{type:'string'}} },
+  }))
+  const target = tools[1]!.name
+  let step = 0
+  const fixture = await startFixture((_r, body) => {
+    const names = body.tools.map((t: Row) => t.name)
+    if (step++ === 0) {
+      const relevant = body.tools.filter((t: Row) => t.name.startsWith('mcp__notion__') || t.name === 'tool_search')
+      console.log('NOTION_BUDGET',JSON.stringify(relevant))
+      expect(names).toContain(discoveryRead.name)
+      if(control) { expect(relevant.length).toBe(tools.length); return sse({text:'baseline'}) }
+      expect(names).not.toContain(target)
+      expect(relevant.length).toBe(1)
+      return sse({tool:{name:'tool_search',id:'lookup',input:{query:target,limit:1}}})
+    }
+    if(step === 2) {
+      expect(names).toContain(target)
+      expect(names).not.toContain(tools[3]!.name)
+      return sse({tool:{name:target,id:'update',input:{id:'fixture'}}})
+    }
+    return sse({text:'done'})
+  },{managed:false})
+  fixture.send({type:'register_tools',tools:[...tools, discoveryRead]})
+  fixture.send({type:'prompt',id:'notion-budget',message:'edit fixture',systemPrompt:'offline test'})
+  await until(()=>fixture.messages.some(r=>r.type==='event' && r.event?.type==='agent_end'),'Notion end')
+  expect(fixture.messages.filter(r=>r.type==='tool_execute_request').map(r=>r.toolName)).toEqual(control?[]:[target])
+  if(!control) expect(fixture.messages.some(r=>r.type==='pre_tool_use_request' && r.toolName===target)).toBe(true)
+},25000)
