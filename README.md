@@ -6,10 +6,10 @@
 
 ## 下载与安装
 
-**当前正式版 [wallee-v1.16.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.16.0)**
+**当前正式版 [wallee-v1.17.1](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.17.1)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.16.0/Craft-Agents-wallee-v1.16.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.16.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.17.1/Craft-Agents-wallee-v1.17.1-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.17.1/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。
@@ -18,7 +18,7 @@
 
 ## 快门书摘
 
-在回答中选中文字或点击回答下方的快门，可按会话保存 Markdown 笔记。在技能下方打开快门，浏览项目分组和摘录。
+在回答中选中文字或点击回答下方的快门，可按会话保存 Markdown 笔记。在技能下方打开快门，浏览项目分组和摘录。笔记右上角的「在访达中显示」可定位对应的 Markdown 文件。
 
 ## 主要功能
 

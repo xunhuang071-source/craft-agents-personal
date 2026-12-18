@@ -69,7 +69,7 @@
     "installedByUser": true,
     "acceptedOn": "2026-12-17",
     "manualReview": "Installed inventory matches Finder rc.1 without rebuild or re-sign.",
-    "publicationAuthorizedByUser": false
+    "publicationAuthorizedByUser": true
   },
   "piSdkUpgrade": {
     "version": "1.4.0",
@@ -108,7 +108,8 @@
     "scope": "this repository, its release history and code-only distribution artifacts",
     "officialActionsEnabled": false,
     "userProfileIncluded": false,
-    "latestAuthorizedRelease": "wallee-v1.16.0"
+    "latestAuthorizedRelease": "wallee-v1.17.1",
+    "latestAuthorizationDate": "2026-12-18"
   },
   "readingUpdate": {
     "baselineVersion": "wallee-v1.4.0",
