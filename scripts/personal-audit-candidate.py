@@ -114,6 +114,8 @@ patterns = {
 # slug inside markdown-it-task-lists, not a provider credential. No bundle/test
 # directory is exempted; changing this source map invalidates the review.
 review = {
+    ('Contents/Resources/app/dist/renderer/assets/styled-dropdown-CubmZhvM.js.map', '75ee51a2dd47ffa436a23404a7a680f59e5bd90658d1e2c81d49adc4758bc950', 'provider-key', '943b839ecafef60eae285966eb79ba49213426741320e3866181a28b2c7b394d'):
+    'Verified markdown-it-task-lists documentation URL in the frozen wallee-v1.17.1 source map',
     ('Contents/Resources/app/dist/renderer/assets/styled-dropdown-DngMknKW.js.map',
      'e773fc3e599ba0a194de2c8ba216901371f207ba8a27ae610dd5183dfd3994f5',
      'provider-key',
