@@ -472,7 +472,7 @@ export function registerLlmConnectionsHandlers(server: RpcServer, deps: HandlerD
       createdAt: existing?.createdAt ?? Date.now(),
       localCliVersion: version,
       hiddenFromNewSessions: existing?.hiddenFromNewSessions,
-      midStreamBehavior: 'queue',
+      midStreamBehavior: existing?.midStreamBehavior ?? 'steer',
       models: models.map(model => ({ ...model, shortName: model.name, description: '', provider: 'pi',
         contextWindow: 0, supportsImages: true })),
       defaultModel: models.find(model => model.id === existing?.defaultModel)?.id ?? models[0]!.id,

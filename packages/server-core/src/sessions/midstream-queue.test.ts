@@ -152,6 +152,7 @@ describe('mid-stream queue runtime invariants', () => {
     for (const [id, event] of [
       ['auto-compact', { type: 'info', message: 'Compacted Conversation', compactionTrigger: 'auto' }],
       ['failed-compact', { type: 'compaction_failed' }],
+      ['unconfirmed-compact', { type: 'compaction_unconfirmed' }],
     ] as const) {
       const managed = buildSession(id)
       await saveSession({ id: managed.id, workspaceRootPath: tmpRoot, createdAt: 1, lastUsedAt: 1, messages: [], tokenUsage: { inputTokens: 0, outputTokens: 0, totalTokens: 0, contextTokens: 0, costUsd: 0 } } as any)

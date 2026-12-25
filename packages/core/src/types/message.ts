@@ -595,6 +595,7 @@ export type AgentEvent =
   | { type: 'usage_update'; usage: Pick<AgentEventUsage, 'inputTokens' | 'contextWindow'> }
   | { type: 'context_usage'; contextUsage: ContextUsageSnapshot }
   | { type: 'compaction_failed' }
+  | { type: 'compaction_unconfirmed' }
   | { type: 'steer_undelivered'; message: string; messageId?: string };
 
 /**

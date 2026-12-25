@@ -209,3 +209,50 @@ test('background task listing is limited to the current session and its own chil
     } finally {unregisterSessionScopedToolCallbacks(sid);}
   });
 });
+
+test('reconnect before delivery only, never replay an uncertain prompt', async () => {
+  await testSource(async ({agent}) => {
+    let opens=0, prompts=0;
+    const fake={choices:()=>[],choose:async()=>{},close:async()=>{},prompt:async()=>{prompts++; throw Error('connection closed after submit');}};
+    agent['openProviderSession']=async()=>{ if (++opens===1) throw Error('CLI closed'); return fake as never; };
+    agent['queue']=undefined;
+    const events=await Array.fromAsync(agent.chat('test'));
+    expect(opens).toBe(2); expect(prompts).toBe(1);
+    expect(events.filter(e=>e.type==='error')).toHaveLength(1);
+    expect(events.filter(e=>e.type==='complete')).toHaveLength(1);
+  });
+});
+
+test('a CLI usage report does not certify manual compression',async()=>{
+  await testSource(async ({agent})=>{
+    agent['queue']=undefined;
+    agent['openProviderSession']=async()=>({choices:()=>[],choose:async()=>{},close:async()=>{},prompt:async()=>{
+      agent['receiveUpdate']({sessionUpdate:'usage_update',used:23000,size:100000});
+      return {stopReason:'end_turn'};
+    }} as never);
+    const events=await Array.fromAsync(agent.chat('/compact'));
+    expect(events.some(e=>e.type==='context_usage' && e.contextUsage.usedTokens===23000)).toBe(true);
+    expect(events.filter(e=>e.type==='compaction_unconfirmed')).toHaveLength(1);
+    expect(events.some(e=>e.type==='compaction_failed')).toBe(false);
+  });
+});
+
+test('source activation must recheck its guide and disabled tools cannot run',async()=>{
+  await testSource(async ({agent,guide,callSource})=>{
+    const config={slug:'fixture',name:'Fixture',enabled:true};
+    agent.setAllSources([{config} as never]);
+    await agent.setSourceServers({}, {}, []);
+    let attempts=0;
+    agent.onSourceActivationRequest=async slug=>{
+      attempts++;
+      await agent.setSourceServers({fixture:{type:'http',url:'http://localhost:1'}},{},[slug]);
+      return true;
+    };
+    agent['setCurrentTurnUserMessage']('no explicit source');
+    expect((await callSource()).isError).toBe(true); expect(attempts).toBe(0);
+    agent['setCurrentTurnUserMessage']('read fixture');
+    expect((await callSource()).isError).toBe(true); expect(attempts).toBe(1);
+    agent['receiveUpdate']({sessionUpdate:'tool_call',kind:'read',toolCallId:'read',rawInput:{Path:guide},status:'completed'});
+    expect((await callSource()).content).toBe('Fixture data');
+  });
+});

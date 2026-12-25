@@ -3078,9 +3078,10 @@ export class SessionManager implements ISessionManager {
         throw new Error(`Invalid branch request: message ${options.branchFromMessageId} not found in source session`)
       }
 
-      // New branches always use strict provider-level SDK fork semantics.
-      // Seeded mode remains only for legacy sessions created before strict fork was enforced.
-      const branchContextStrategy: 'sdk-fork' | 'seeded-fresh-session' = 'sdk-fork'
+      // agy advertises fork, but has no verified turn anchor for Craft message IDs.
+      // Never give the child the parent's later history via a full native fork.
+      const branchContextStrategy: 'sdk-fork' | 'seeded-fresh-session' =
+        sourceProviderType === 'antigravity_acp' ? 'seeded-fresh-session' : 'sdk-fork'
 
       const branchFromSdkSessionId = branchContextStrategy === 'sdk-fork'
         ? (sourceManaged?.sdkSessionId || sourceSession.sdkSessionId)
@@ -3807,7 +3808,10 @@ export class SessionManager implements ISessionManager {
         if (managed.branchContextStrategy !== 'seeded-fresh-session') return []
         if (managed.branchSeedApplied) return []
 
-        const seedMessages = managed.messages
+        const acpBranch = connection?.providerType === 'antigravity_acp'
+        const cutoff = acpBranch ? managed.messages.findIndex(m => m.id === managed.branchFromMessageId) : -1
+        if (acpBranch && cutoff < 0 && managed.branchFromMessageId) throw new Error('无法定位原分支消息，已停止加载历史。')
+        const seedMessages = (cutoff >= 0 ? managed.messages.slice(0, cutoff + 1) : managed.messages)
           .filter(m => m.role === 'user' || m.role === 'assistant')
           .filter(m => !m.isIntermediate)
 
@@ -6513,7 +6517,8 @@ export class SessionManager implements ISessionManager {
       // A manual compaction owns the turn: nothing consumes steers, so queue for
       // replay after `complete` instead of steering (OSS #1058). Not an interruption.
       const compactionInFlight = agent?.isCompactionInFlight?.() === true
-      const attemptedSteer = !behindQueuedMessages && shouldAttemptMidStreamSteer(behavior, textOnly, agent)
+      const acpQueueOnly = connection?.providerType === 'antigravity_acp' && (!message.trim() || /^\s*\/|\[skill:/.test(message))
+      const attemptedSteer = !behindQueuedMessages && !acpQueueOnly && shouldAttemptMidStreamSteer(behavior, textOnly, agent)
       const steered = attemptedSteer && agent
         ? agent.redirect(message, { messageId: userMessage.id })
         : false
@@ -9296,10 +9301,11 @@ export class SessionManager implements ISessionManager {
         break
       }
 
+      case 'compaction_unconfirmed':
       case 'compaction_failed':
         delete managed.pendingPlanExecution
         await clearStoredPendingPlanExecution(managed.workspace.rootPath, sessionId)
-        sessionLog.info(`Session ${sessionId}: compaction failed, cleared pending plan execution`)
+        sessionLog.info(`Session ${sessionId}: ${event.type}, cleared pending plan execution`)
         break
 
       case 'complete':

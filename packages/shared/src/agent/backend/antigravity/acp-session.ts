@@ -25,6 +25,7 @@ export type AntigravityContent =
 
 export interface AntigravitySessionConfig {
   cwd: string;
+  signal?: AbortSignal;
   appVersion: string;
   executable?: string;
   environment?: NodeJS.ProcessEnv;
@@ -43,6 +44,17 @@ export class AntigravitySession {
   private requests = new AbortController();
   private configOptions: ConfigOption[] = [];
   private images = true;
+  private supportsFollowUp = false;
+  private followUp?: Promise<{ stopReason: string } | Error>;
+  get canFollowUp() { return this.supportsFollowUp && !!this.activeTurn && !this.followUp && !this.cancelling && !this.closing && !this.failure; }
+  follow(message: string): boolean {
+    if (!this.canFollowUp || !message.trim()) return false;
+    // Keep both requests in this turn. Replaying on a lost reply could duplicate a write.
+    this.followUp = this.transport.request<{stopReason: string}>('session/prompt', {
+      sessionId: this.id, prompt: [{ type: 'text', text: message }],
+    }, 0).catch(error => error instanceof Error ? error : new Error(String(error)));
+    return true;
+  }
   get failure() { return this.transport.failure; }
   private _id?: string;
   private activeTurn?: Promise<{ stopReason: string }>;
@@ -59,13 +71,19 @@ export class AntigravitySession {
   static async open(config: AntigravitySessionConfig): Promise<AntigravitySession> {
     const executable = config.executable ?? findAntigravityCli();
     if (!executable) throw new Error('Install the official Antigravity CLI and sign in with agy.');
+    config.signal?.throwIfAborted();
     const session = new AntigravitySession(config, executable);
+    const abort = () => { void session.transport.close(); };
+    config.signal?.addEventListener('abort', abort, {once:true});
     try {
       await session.initialize();
+      config.signal?.throwIfAborted();
       return session;
     } catch (error) {
       await session.close();
       throw error;
+    } finally {
+      config.signal?.removeEventListener('abort', abort);
     }
   }
 
@@ -97,21 +115,26 @@ export class AntigravitySession {
     if (!this.images && prompt.some(block => block.type === 'image')) throw new Error('当前 CLI 不支持图片附件');
     this.activeTurn = this.transport.request('session/prompt', { sessionId: this.id, prompt }, 0);
     try {
-      return await this.activeTurn;
+      const initial = await this.activeTurn;
+      if (!this.followUp) return initial;
+      const follow = await this.followUp;
+      if (follow instanceof Error) throw new Error(`追加消息送达状态未确认，请核对后再继续。${follow.message}`);
+      return initial.stopReason === 'end_turn' ? follow : initial;
     } finally {
       this.activeTurn = undefined;
+      this.followUp = undefined;
     }
   }
 
   cancel(): Promise<void> {
     const turn = this.activeTurn;
     if (!turn || !this._id) return Promise.resolve();
-    return this.cancelling ??= this.cancelTurn(this._id, turn).finally(() => {
+    return this.cancelling ??= this.cancelTurn(this._id, Promise.all([turn, this.followUp])).finally(() => {
       this.cancelling = undefined;
     });
   }
 
-  private async cancelTurn(sessionId: string, turn: Promise<{ stopReason: string }>): Promise<void> {
+  private async cancelTurn(sessionId: string, turn: Promise<unknown>): Promise<void> {
     this.requests.abort();
     if (!this.closing) this.requests = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -146,7 +169,7 @@ export class AntigravitySession {
   }
 
   private async initialize(): Promise<void> {
-    const info = await this.transport.request<{ protocolVersion: number; agentCapabilities?: { loadSession?: boolean; sessionCapabilities?: { resume?: unknown }; promptCapabilities?: { image?: boolean }; _meta?: { antigravity?: { systemPrompt?: { append?: boolean } } } } }>('initialize', {
+    const info = await this.transport.request<{ protocolVersion: number; agentInfo?: { name?: string; version?: string }; agentCapabilities?: { loadSession?: boolean; sessionCapabilities?: { resume?: unknown }; promptCapabilities?: { image?: boolean }; _meta?: { antigravity?: { systemPrompt?: { append?: boolean } } } } }>('initialize', {
       protocolVersion: 1,
       clientInfo: { name: 'craft-agents', title: 'Craft Agents', version: this.config.appVersion },
       clientCapabilities: {},
@@ -154,6 +177,9 @@ export class AntigravitySession {
     if (info?.protocolVersion !== 1) throw new Error('Unsupported Antigravity ACP version.');
     const { cwd, previousSessionId, mcpServers, additionalDirectories, systemPrompt } = this.config;
     const caps = info.agentCapabilities;
+    const version = /^1\.(\d+)\.(\d+)/.exec(info.agentInfo?.version ?? '');
+    this.supportsFollowUp = info.agentInfo?.name === 'Antigravity ACP Server' && !!version &&
+      (Number(version[1]) > 6 || (Number(version[1]) === 6 && Number(version[2]) >= 4));
     this.images = caps?.promptCapabilities?.image !== false;
     const restore = caps?.sessionCapabilities?.resume || !caps?.loadSession ? 'session/resume' : 'session/load';
     const result = await this.transport.request<SessionResponse>(previousSessionId ? restore : 'session/new', {

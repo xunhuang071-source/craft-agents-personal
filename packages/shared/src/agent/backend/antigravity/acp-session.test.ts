@@ -21,13 +21,14 @@ const options = [{id:'model',category:'model',currentValue:'a',options:[{name:'A
 for await (const line of createInterface({input:process.stdin})) {
   const {id,method,params} = JSON.parse(line);
   switch (method) {
-    case 'initialize': send({id,result:{protocolVersion:1}}); break;
+    case 'initialize': send({id,result:{protocolVersion:1,agentInfo:{name:'Antigravity ACP Server',version:'1.6.4'}}}); break;
     case 'session/new': send({id,result:{sessionId:'created',configOptions:options}}); break;
     case 'session/resume': send({id,result:{configOptions:options}}); break;
     case 'session/set_config_option':
       options[0].currentValue = params.value; send({id,result:{configOptions:options}}); break;
     case 'session/prompt':
       if (params.prompt[0]?.text === 'hold') { waiting = id; break; }
+      if(waiting){send({id:waiting,result:{stopReason:'end_turn'}});waiting=undefined;}
       send({method:'session/update',params:{sessionId:params.sessionId,update:{sessionUpdate:'agent_message_chunk',content:{type:'text',text:'收到'}}}});
       send({id,result:{stopReason:'end_turn'}}); break;
     case 'session/cancel':
@@ -63,3 +64,26 @@ test('restores a session and streams the next reply after an interrupted turn', 
     await resumed.close();
   }
 });
+
+test('one follow-up joins a live turn; further messages stay queued', async()=>{
+  const cli=await fakeCli(); const updates:unknown[]=[];
+  const session=await AntigravitySession.open({...cli,appVersion:'test',onUpdate:u=>updates.push(u)});
+  try {
+    expect(session.canFollowUp).toBe(false);
+    const turn=session.prompt([{type:'text', text:'hold'}]);
+    expect(session.follow('correct')).toBe(true);
+    expect(session.follow('queue')).toBe(false);
+    expect((await turn).stopReason).toBe('end_turn');
+    expect(updates).toHaveLength(1);
+    expect(session.canFollowUp).toBe(false);
+  } finally {await session.close();}
+});
+
+test('abort a stalled handshake without waiting for the full initialization timeout',async()=>{
+  const cli=await fakeCli();
+  await writeFile(cli.executable,'#!/usr/bin/env node\nprocess.stdin.resume();\n');
+  const signal=new AbortController();
+  const open=AntigravitySession.open({...cli,appVersion:'test',signal:signal.signal});
+  setTimeout(()=>signal.abort(),60);
+  await expect(open).rejects.toThrow();
+},3000);
