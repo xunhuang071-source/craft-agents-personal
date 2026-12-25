@@ -1,3 +1,4 @@
+import { decodeReference,refLabel } from '@craft-agent/shared/mentions'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { coerceInputText } from '@/lib/input-text'
@@ -424,6 +425,8 @@ function textToHTML(
       tooltip = match.id
     }
 
+    const ref=decodeReference(match.fullMatch)
+    if(ref){label='@'+refLabel(ref);tooltip=ref.kind==='model'?'调整思考强度':'预览与选择对话内容'}
     // Render badge with data-mention-text storing the original text
     const badgeHtml = renderBadgeHTML(match.type, label, skill, source, workspaceId, tooltip)
     // Add data-mention-text attribute to store original text for extraction
@@ -488,7 +491,7 @@ function editorHTML(
 
 function getMentionSignature(text: string, skillSlugs: string[], sourceSlugs: string[]): string {
   const matches = findMentionMatches(text, skillSlugs, sourceSlugs)
-  return matches.map(m => `${m.type}:${m.id}:${m.startIndex}`).join('|')
+  return matches.map(m => `${m.type}:${m.fullMatch}:${m.startIndex}`).join('|')
 }
 
 // ============================================================================

@@ -1,3 +1,6 @@
+import { useAtomValue } from 'jotai'
+import { sessionMetaMapAtom } from '@/atoms/sessions'
+import { projectsAtom } from '@/atoms/projects'
 import * as React from 'react'
 import { useTranslation } from "react-i18next"
 import { AnimatePresence, motion } from 'motion/react'
@@ -968,12 +971,41 @@ export function FreeFormInput({
     // Skills also don't need special handling beyond text insertion.
   }, [optimisticSourceSlugs, onSourcesChange])
 
-  // Inline mention hook (for skills, sources, and files)
+  const sessionIndex=useAtomValue(sessionMetaMapAtom)
+  const projects=useAtomValue(projectsAtom)
+  const referenceItems=React.useMemo(()=>{
+    const items:MentionItem[]=[]
+    const names=new Map<string,number>()
+    for(const c of getVisiblePickerConnections(allConnections,true)){
+      if(c.isAuthenticated===false)continue
+      for(const m of c.models?.length?c.models:c.defaultModel?[c.defaultModel]:[]){
+        const id=typeof m==='string'?m:m.id
+        const label=stripPiPrefixForDisplay(typeof m==='string'?m:m.name||m.id)
+        const levels=typeof m!=='string'&&m.supportsThinking===false?[]:THINKING_LEVELS.map(x=>x.id).filter(l=>!(typeof m!=='string'&&m.thinkingAlwaysOn&&l==='off'))
+        items.push({type:'model',id:JSON.stringify([c.slug,id]),label,levels,description:c.name,refData:{kind:'model',label,id,connection:c.slug},priority:3})
+        names.set(label,(names.get(label)??0)+1)
+      }
+    }
+    for(const item of items)if((names.get(item.label)??0)>1){item.label+=` · ${item.description}`;if(item.refData)item.refData.label=item.label}
+    const current=sessionIndex.get(sessionId??'')
+    for(const row of sessionIndex.values()){
+      const parent=row.sessionGroupId||row.parentSessionId
+      if(!workspaceId||row.workspaceId!==workspaceId||row.id===sessionId||row.hidden||row.taskDraft||row.isArchived||(parent&&sessionIndex.get(parent)?.isArchived))continue
+      const label=(row.name||row.preview||row.id).replace(/[\x00-\x1f]/g,' ').slice(0,180)
+      const project=projects.find(p=>p.config.id===row.projectId)?.config.name
+      const group=current?.sessionGroupId||current?.parentSessionId||sessionId
+      const description=[label,project,row.model,row.lastMessageAt?new Date(row.lastMessageAt).toLocaleString():'',row.id].filter(Boolean).join(' · ')
+      items.push({type:'conversation',id:row.id,label,description,recent:row.lastMessageAt,priority:group&&(group===parent||group===row.id)?12:row.projectId&&current?.projectId===row.projectId?6:0,
+        status:appShellCtx?.pendingPermissions?.get(row.id)?.length?'等待确认':row.isProcessing?'运行中':'空闲',refData:{kind:'conversation',id:row.id,label}})
+    }
+    return items
+  },[allConnections,sessionIndex,projects,sessionId,workspaceId,appShellCtx?.pendingPermissions])
+
   const inlineMention = useInlineMention({
     inputRef: richInputRef,
     skills,
     sources,
-    basePath: workingDirectory,
+    extra: referenceItems,
     onSelect: handleMentionSelect,
     // Use workspace slug (not UUID) for SDK skill qualification
     workspaceId: workspaceSlug,

@@ -208,3 +208,4 @@ export function resolveFileMentions(text: string, workingDirectory: string): str
       return `[Mentioned folder: ${name} (at ${resolved})]`
     })
 }
+export * from './collaboration.ts'

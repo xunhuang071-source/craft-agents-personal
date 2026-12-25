@@ -1,3 +1,4 @@
+import { references, decodeReference, refLabel } from '@craft-agent/shared/mentions'
 /**
  * Utilities for parsing [bracket] mentions from chat messages
  *
@@ -111,6 +112,9 @@ export function findMentionMatches(
     })
   }
 
+  for(const {ref,raw,start} of references(text)){
+    if(!matches.some(m=>m.startIndex<start+raw.length&&m.startIndex+m.fullMatch.length>start))matches.push({type:ref.kind,id:ref.id,fullMatch:raw,startIndex:start})
+  }
   // Sort by position
   return matches.sort((a, b) => a.startIndex - b.startIndex)
 }
@@ -252,8 +256,8 @@ export function extractBadges(
     }
 
     return {
-      type: match.type as 'source' | 'skill' | 'file' | 'folder',
-      label,
+      type: match.type==='model'||match.type==='conversation'?'context' as const:match.type as 'source' | 'skill' | 'file' | 'folder',
+      label: decodeReference(rawText)?refLabel(decodeReference(rawText)!):label,
       rawText,
       iconDataUrl,
       filePath,
