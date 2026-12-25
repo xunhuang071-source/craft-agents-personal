@@ -57,10 +57,12 @@ export interface InlineMentionMenuProps {
 
 const MENU_CONTAINER_STYLE = 'overflow-hidden rounded-[8px] bg-background text-foreground shadow-modal-small'
 const MENU_LIST_STYLE = 'max-h-[240px] overflow-y-auto py-1'
-const MENU_ITEM_STYLE = 'flex cursor-pointer select-none items-center gap-3 rounded-[6px] mx-1 px-2 py-1.5 text-[13px]'
+const MENU_ITEM_STYLE =
+  'flex cursor-pointer select-none items-center gap-3 rounded-[6px] mx-1 px-2 py-1.5 text-[13px]'
 const MENU_ITEM_SELECTED = 'bg-foreground/5'
 // Type badge shown to the right of each item label (e.g. "Skill", "Source")
-const MENU_TYPE_BADGE = 'rounded-[4px] shadow-minimal bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground shrink-0'
+const MENU_TYPE_BADGE =
+  'rounded-[4px] shadow-minimal bg-background px-1.5 py-0.5 text-[10px] text-muted-foreground shrink-0'
 export function isValidMentionTrigger(textBeforeCursor: string, atPosition: number): boolean {
   if (atPosition < 0) return false
   if (atPosition === 0) return true
@@ -89,36 +91,75 @@ export function InlineMentionMenu({
   const menuRef = React.useRef<HTMLDivElement>(null)
   const listRef = React.useRef<HTMLDivElement>(null)
   const [selectedIndex, setSelectedIndex] = React.useState(0)
-  const [tab,setTab] = React.useState<Tab>('all')
-  const [,refresh] = React.useReducer(n=>n+1,0)
+  const focusOwner = React.useRef<HTMLElement | null>(null)
+  React.useEffect(() => {
+    if (open) focusOwner.current = document.activeElement as HTMLElement
+  }, [open])
+  const [tab, setTab] = React.useState<Tab>('all')
+  const [, refresh] = React.useReducer((n) => n + 1, 0)
   const key = `craft.mentions.usage.${workspaceId}`
   let usage: Usage = {}
-  try { usage = JSON.parse(localStorage.getItem(key) || '{}') ?? {} } catch {}
-  const flatItems = open ? rank(sections.flatMap(s=>s.items),tab,filter,usage) : []
-  const pick = (item:MentionItem) => {
-    const id=`${item.type}:${item.id}`
-    usage[id]={n:(usage[id]?.n??0)+1,at:Date.now()}
-    try {localStorage.setItem(key,JSON.stringify(Object.fromEntries(Object.entries(usage).sort((a,b)=>b[1].at-a[1].at).slice(0,300))))}catch{}
-    const ref=item.refData
-    onSelect(ref?.kind==='model'?{...item,refData:{...ref,level:preferred(item)}}:item)
+  if (open)
+    try {
+      usage = JSON.parse(localStorage.getItem(key) || '{}') ?? {}
+    } catch {}
+  const flatItems = open
+    ? rank(
+        sections.flatMap((s) => s.items),
+        tab,
+        filter,
+        usage,
+      )
+    : []
+  const pick = (item: MentionItem) => {
+    const id = `${item.type}:${item.id}`
+    usage[id] = { n: (usage[id]?.n ?? 0) + 1, at: Date.now() }
+    try {
+      localStorage.setItem(
+        key,
+        JSON.stringify(
+          Object.fromEntries(
+            Object.entries(usage)
+              .sort((a, b) => b[1].at - a[1].at)
+              .slice(0, 300),
+          ),
+        ),
+      )
+    } catch {}
+    const ref = item.refData
+    onSelect(ref?.kind === 'model' ? { ...item, refData: { ...ref, level: preferred(item) } } : item)
     onOpenChange(false)
   }
-  React.useEffect(()=>{if(!open)setTab('all')},[open])
-  React.useEffect(()=>setSelectedIndex(0),[filter,tab,open])
-  React.useEffect(()=>{
-    if(!open)return
-    const handle=(e:KeyboardEvent)=>{
-      if(e.isComposing||e.keyCode===229||e.target instanceof HTMLSelectElement||e.altKey||e.metaKey||e.ctrlKey)return
-      if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Enter','Tab','Escape'].includes(e.key))return
-      e.preventDefault();e.stopPropagation()
-      const step=e.key==='ArrowLeft'||e.key==='ArrowUp'?-1:1
-      if(e.key==='Escape')onOpenChange(false)
-      else if(e.key==='ArrowLeft'||e.key==='ArrowRight')setTab(tabs[(tabs.indexOf(tab)+step+tabs.length)%tabs.length])
-      else if(flatItems.length && e.key.startsWith('Arrow'))setSelectedIndex((selectedIndex+step+flatItems.length)%flatItems.length)
-      else if(flatItems[selectedIndex])pick(flatItems[selectedIndex])
+  React.useEffect(() => {
+    if (!open) setTab('all')
+  }, [open])
+  React.useEffect(() => setSelectedIndex(0), [filter, tab, open])
+  React.useEffect(() => {
+    if (!open) return
+    const handle = (e: KeyboardEvent) => {
+      if (
+        e.isComposing ||
+        e.keyCode === 229 ||
+        e.target instanceof HTMLSelectElement ||
+        e.altKey ||
+        e.metaKey ||
+        e.ctrlKey
+      )
+        return
+      if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Enter', 'Tab', 'Escape'].includes(e.key))
+        return
+      e.preventDefault()
+      e.stopPropagation()
+      const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 1
+      if (e.key === 'Escape') onOpenChange(false)
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight')
+        setTab(tabs[(tabs.indexOf(tab) + step + tabs.length) % tabs.length])
+      else if (flatItems.length && e.key.startsWith('Arrow'))
+        setSelectedIndex((selectedIndex + step + flatItems.length) % flatItems.length)
+      else if (flatItems[selectedIndex]) pick(flatItems[selectedIndex])
     }
-    document.addEventListener('keydown',handle,true)
-    return ()=>document.removeEventListener('keydown',handle,true)
+    document.addEventListener('keydown', handle, true)
+    return () => document.removeEventListener('keydown', handle, true)
   })
   // Close on click outside
   React.useEffect(() => {
@@ -146,9 +187,7 @@ export function InlineMentionMenu({
   if (!open) return null
 
   // Calculate bottom position from window height (menu appears above cursor)
-  const bottomPosition = typeof window !== 'undefined'
-    ? window.innerHeight - Math.round(position.y) + 8
-    : 0
+  const bottomPosition = typeof window !== 'undefined' ? window.innerHeight - Math.round(position.y) + 8 : 0
 
   return (
     <div
@@ -156,36 +195,109 @@ export function InlineMentionMenu({
       data-inline-menu
       className={cn('fixed z-dropdown', MENU_CONTAINER_STYLE, className)}
       style={{
-        left: Math.max(4,Math.min(window.innerWidth-maxWidth-4,Math.round(position.x)-10)),
-        bottom: Math.max(4,Math.min(window.innerHeight-300,bottomPosition)),
+        left: Math.max(4, Math.min(window.innerWidth - maxWidth - 4, Math.round(position.x) - 10)),
+        bottom: Math.max(4, Math.min(window.innerHeight - 300, bottomPosition)),
         width: maxWidth,
         maxWidth,
       }}
     >
-      <div role="tablist" className="flex items-center px-1.5 py-1 border-b border-foreground/10" onMouseDown={e=>e.preventDefault()}>
-        {tabs.map(id=><button type="button" key={id} role="tab" aria-selected={id===tab} onClick={()=>setTab(id)} className={cn('flex-1 rounded-[5px] text-[12px] py-1 whitespace-nowrap',tab===id?'bg-foreground/10 text-foreground font-medium':'text-muted-foreground hover:bg-foreground/5')}>{titles[id]}</button>)}
+      <div
+        role="tablist"
+        className="flex items-center px-1.5 py-1 border-b border-foreground/10"
+        onMouseDown={(e) => e.preventDefault()}
+      >
+        {tabs.map((id) => (
+          <button
+            type="button"
+            key={id}
+            role="tab"
+            aria-selected={id === tab}
+            onClick={() => setTab(id)}
+            className={cn(
+              'flex-1 rounded-[5px] text-[12px] py-1 whitespace-nowrap',
+              tab === id
+                ? 'bg-foreground/10 text-foreground font-medium'
+                : 'text-muted-foreground hover:bg-foreground/5',
+            )}
+          >
+            {titles[id]}
+          </button>
+        ))}
       </div>
       <div ref={listRef} className={MENU_LIST_STYLE} role="listbox">
-        {!flatItems.length && <div className="px-3 py-2 text-xs text-muted-foreground">{t('chat.noResults')}</div>}
-        {flatItems.map((item,i)=><div role="option" key={item.type+item.id} data-selected={i===selectedIndex} aria-selected={i===selectedIndex} title={item.description||item.label}
-          onMouseDown={e=>{if(!(e.target instanceof HTMLSelectElement))e.preventDefault()}} onMouseEnter={()=>setSelectedIndex(i)} onClick={()=>pick(item)} className={cn(MENU_ITEM_STYLE,i===selectedIndex&&MENU_ITEM_SELECTED)}>
-          <div className="flex flex-1 min-w-0 items-center gap-2.5">
-            {item.skill?<SkillAvatar skill={item.skill} size="sm" workspaceId={workspaceId}/>:item.source?<SourceAvatar source={item.source} size="sm"/>:item.type==='model'?<Bot size={15} className="shrink-0"/>:<MessagesSquare size={15} className="shrink-0"/>}
-            <span className="truncate">{item.label}</span>
+        {!flatItems.length && (
+          <div className="px-3 py-2 text-xs text-muted-foreground">{t('chat.noResults')}</div>
+        )}
+        {flatItems.map((item, i) => (
+          <div
+            role="option"
+            key={item.type + item.id}
+            data-selected={i === selectedIndex}
+            aria-selected={i === selectedIndex}
+            title={item.description || item.label}
+            onMouseDown={(e) => {
+              if (!(e.target instanceof HTMLSelectElement)) e.preventDefault()
+            }}
+            onMouseEnter={() => setSelectedIndex(i)}
+            onClick={() => pick(item)}
+            className={cn(MENU_ITEM_STYLE, i === selectedIndex && MENU_ITEM_SELECTED)}
+          >
+            <div className="flex flex-1 min-w-0 items-center gap-2.5">
+              {item.skill ? (
+                <SkillAvatar skill={item.skill} size="sm" workspaceId={workspaceId} />
+              ) : item.source ? (
+                <SourceAvatar source={item.source} size="sm" />
+              ) : item.type === 'model' ? (
+                <Bot size={15} className="shrink-0" />
+              ) : (
+                <MessagesSquare size={15} className="shrink-0" />
+              )}
+              <span className="truncate">{item.label}</span>
+            </div>
+            {tab === 'model' ? (
+              item.levels?.length ? (
+                <select
+                  className={MENU_TYPE_BADGE}
+                  aria-label="思考强度"
+                  value={preferred(item)}
+                  onClick={(e) => e.stopPropagation()}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onChange={(e) => {
+                    remember(item.id, e.target.value)
+                    refresh()
+                    focusOwner.current?.focus()
+                  }}
+                >
+                  {item.levels.map((level) => (
+                    <option key={level} value={level}>
+                      {level}
+                    </option>
+                  ))}
+                </select>
+              ) : null
+            ) : (
+              <span className={MENU_TYPE_BADGE}>
+                {tab === 'conversation' ? item.status : titles[item.type]}
+              </span>
+            )}
           </div>
-          {tab==='model'?item.levels?.length?<select className={MENU_TYPE_BADGE} aria-label="思考强度" value={preferred(item)} onClick={e=>e.stopPropagation()} onMouseDown={e=>e.stopPropagation()} onChange={e=>{remember(item.id,e.target.value);refresh();e.target.blur();(document.querySelector('[data-mention-owner=active]') as HTMLElement|null)?.focus()}}>
-            {item.levels.map(level=><option key={level} value={level}>{level}</option>)}</select>:null:
-            <span className={MENU_TYPE_BADGE}>{tab==='conversation'?item.status:titles[item.type]}</span>}
-        </div>)}
+        ))}
       </div>
     </div>
   )
 }
-export function remember(id:string,level:string){try{localStorage.setItem('craft.mention.level.'+id,level)}catch{}}
-function preferred(item:MentionItem){
-  if(!item.levels?.length)return undefined
-  let level='';try{level=localStorage.getItem('craft.mention.level.'+item.id)||''}catch{}
-  return item.levels.includes(level)?level:item.levels.includes('medium')?'medium':item.levels[0]
+export function remember(id: string, level: string) {
+  try {
+    localStorage.setItem('craft.mention.level.' + id, level)
+  } catch {}
+}
+function preferred(item: MentionItem) {
+  if (!item.levels?.length) return undefined
+  let level = ''
+  try {
+    level = localStorage.getItem('craft.mention.level.' + item.id) || ''
+  } catch {}
+  return item.levels.includes(level) ? level : item.levels.includes('medium') ? 'medium' : item.levels[0]
 }
 export interface MentionInputElement {
   getBoundingClientRect: () => DOMRect
@@ -228,9 +340,9 @@ export function useInlineMention({
 }: UseInlineMentionOptions): UseInlineMentionReturn {
   const [isOpen, setIsOpen] = React.useState(false)
   const [filter, setFilter] = React.useState('')
-  const [position,setPosition]=React.useState({x:0,y:0})
-  const [atStart,setAtStart]=React.useState(-1)
-  const currentInputRef=React.useRef({value:'',cursorPosition:0})
+  const [position, setPosition] = React.useState({ x: 0, y: 0 })
+  const [atStart, setAtStart] = React.useState(-1)
+  const currentInputRef = React.useRef({ value: '', cursorPosition: 0 })
   const sections = React.useMemo((): MentionSection[] => {
     const result: MentionSection[] = []
 
@@ -239,7 +351,7 @@ export function useInlineMention({
       result.push({
         id: 'skills',
         label: 'Skills',
-        items: skills.map(skill => ({
+        items: skills.map((skill) => ({
           id: skill.slug,
           type: 'skill' as const,
           label: skill.metadata.name,
@@ -255,8 +367,8 @@ export function useInlineMention({
         id: 'sources',
         label: 'Sources',
         items: sources
-          .filter(source => source.config.slug && source.config.name)
-          .map(source => ({
+          .filter((source) => source.config.slug && source.config.name)
+          .map((source) => ({
             id: source.config.slug,
             type: 'source' as const,
             label: source.config.name,
@@ -266,58 +378,76 @@ export function useInlineMention({
       })
     }
 
-    if(extra)result.unshift({id:'references',label:'References',items:extra})
+    if (extra) result.unshift({ id: 'references', label: 'References', items: extra })
     return result
-  },[skills,sources,extra])
-  const close=React.useCallback(()=>{setIsOpen(false);setFilter('');setAtStart(-1)},[])
-  const handleInputChange=React.useCallback((value:string,cursorPosition:number)=>{
-    currentInputRef.current={value,cursorPosition}
-    const prefix=value.slice(0,cursorPosition), start=prefix.lastIndexOf('@'), q=prefix.slice(start+1)
-    if(!isValidMentionTrigger(prefix,start)||q.length>100||/[\n\r[\]@]/.test(q)){close();return}
-    setAtStart(start);setFilter(q);setIsOpen(true)
-    const rect=inputRef.current?.getCaretRect?.()??inputRef.current?.getBoundingClientRect()
-    if(rect)setPosition({x:rect.x,y:rect.y})
-  },[inputRef,close])
-  const handleSelect = React.useCallback((item: MentionItem): { value: string; cursorPosition: number } => {
-    let result = ''
-    let newCursorPosition = 0
+  }, [skills, sources, extra])
+  const close = React.useCallback(() => {
+    setIsOpen(false)
+    setFilter('')
+    setAtStart(-1)
+  }, [])
+  const handleInputChange = React.useCallback(
+    (value: string, cursorPosition: number) => {
+      currentInputRef.current = { value, cursorPosition }
+      const prefix = value.slice(0, cursorPosition),
+        start = prefix.lastIndexOf('@'),
+        q = prefix.slice(start + 1)
+      if (!isValidMentionTrigger(prefix, start) || q.length > 100 || /[\n\r[\]@]/.test(q)) {
+        close()
+        return
+      }
+      setAtStart(start)
+      setFilter(q)
+      setIsOpen(true)
+      const rect = inputRef.current?.getCaretRect?.() ?? inputRef.current?.getBoundingClientRect()
+      if (rect) setPosition({ x: rect.x, y: rect.y })
+    },
+    [inputRef, close],
+  )
+  const handleSelect = React.useCallback(
+    (item: MentionItem): { value: string; cursorPosition: number } => {
+      let result = ''
+      let newCursorPosition = 0
 
-    if (atStart >= 0) {
-      const { value: currentValue, cursorPosition } = currentInputRef.current
-      const before = currentValue.slice(0, atStart)
-      const after = currentValue.slice(cursorPosition)
+      if (atStart >= 0) {
+        const { value: currentValue, cursorPosition } = currentInputRef.current
+        const before = currentValue.slice(0, atStart)
+        const after = currentValue.slice(cursorPosition)
 
-      const buildMentionText = (kind: 'skill' | 'source' | 'file' | 'folder', value: string): string =>
-        '[' + kind + ':' + value + '] '
+        const buildMentionText = (kind: 'skill' | 'source' | 'file' | 'folder', value: string): string =>
+          '[' + kind + ':' + value + '] '
 
-      // Build the mention text based on type using bracket syntax.
-      // Skills use fully-qualified names (workspaceId:slug) because the SDK's
-      // Skill tool requires this format to resolve workspace-scoped skills.
-      let mentionText: string
-      if (item.refData) mentionText=encodeReference(item.refData)+' '
-      else if (item.type === 'skill') {
-        // Plugin name depends on which tier the skill came from:
-        //   workspace → workspaceId, project/global → ".agents"
-        const pluginName = item.skill?.source === 'workspace' ? workspaceId : AGENTS_PLUGIN_NAME
-        const qualifiedName = pluginName ? `${pluginName}:${item.id}` : item.id
-        mentionText = buildMentionText('skill', qualifiedName)
-      } else if (item.type === 'source') {
-        mentionText = buildMentionText('source', item.id)
-      } else if (item.type === 'file') {
-        // Use relative path for file mentions
-        mentionText = buildMentionText('file', item.file?.relativePath || item.id)
-      } else if (item.type === 'folder') {
-        mentionText = buildMentionText('folder', item.file?.relativePath || item.id)
-      } else {
-        mentionText = buildMentionText('skill', item.id)
+        // Build the mention text based on type using bracket syntax.
+        // Skills use fully-qualified names (workspaceId:slug) because the SDK's
+        // Skill tool requires this format to resolve workspace-scoped skills.
+        let mentionText: string
+        if (item.refData) mentionText = encodeReference(item.refData) + ' '
+        else if (item.type === 'skill') {
+          // Plugin name depends on which tier the skill came from:
+          //   workspace → workspaceId, project/global → ".agents"
+          const pluginName = item.skill?.source === 'workspace' ? workspaceId : AGENTS_PLUGIN_NAME
+          const qualifiedName = pluginName ? `${pluginName}:${item.id}` : item.id
+          mentionText = buildMentionText('skill', qualifiedName)
+        } else if (item.type === 'source') {
+          mentionText = buildMentionText('source', item.id)
+        } else if (item.type === 'file') {
+          // Use relative path for file mentions
+          mentionText = buildMentionText('file', item.file?.relativePath || item.id)
+        } else if (item.type === 'folder') {
+          mentionText = buildMentionText('folder', item.file?.relativePath || item.id)
+        } else {
+          mentionText = buildMentionText('skill', item.id)
+        }
+
+        result = before + mentionText + after
+        newCursorPosition = before.length + mentionText.length
       }
 
-      result = before + mentionText + after
-      newCursorPosition = before.length + mentionText.length
-    }
-
-    onSelect(item);close()
-    return {value:result,cursorPosition:newCursorPosition}
-  },[onSelect,atStart,workspaceId,close])
-  return {isOpen,filter,position,sections,isSearching:false,handleInputChange,close,handleSelect}
+      onSelect(item)
+      close()
+      return { value: result, cursorPosition: newCursorPosition }
+    },
+    [onSelect, atStart, workspaceId, close],
+  )
+  return { isOpen, filter, position, sections, isSearching: false, handleInputChange, close, handleSelect }
 }

@@ -1,3 +1,5 @@
+import { ReferenceEditor } from '@/components/ui/reference-editor'
+import { decodeReference, encodeReference, references, type Reference } from '@craft-agent/shared/mentions'
 import { useAtomValue } from 'jotai'
 import { sessionMetaMapAtom } from '@/atoms/sessions'
 import { projectsAtom } from '@/atoms/projects'
@@ -971,6 +973,10 @@ export function FreeFormInput({
     // Skills also don't need special handling beyond text insertion.
   }, [optimisticSourceSlugs, onSourcesChange])
 
+  const selectedRefs=React.useRef(new Set<string>())
+  const [mentionError,setMentionError]=React.useState('')
+  const [editingRef,editRef]=React.useState<{value:Reference;raw:string;at:number}>()
+  React.useEffect(()=>{editRef(undefined);selectedRefs.current.clear();setMentionError('')},[sessionId])
   const sessionIndex=useAtomValue(sessionMetaMapAtom)
   const projects=useAtomValue(projectsAtom)
   const referenceItems=React.useMemo(()=>{
@@ -981,7 +987,7 @@ export function FreeFormInput({
       for(const m of c.models?.length?c.models:c.defaultModel?[c.defaultModel]:[]){
         const id=typeof m==='string'?m:m.id
         const label=stripPiPrefixForDisplay(typeof m==='string'?m:m.name||m.id)
-        const levels=typeof m!=='string'&&m.supportsThinking===false?[]:THINKING_LEVELS.map(x=>x.id).filter(l=>!(typeof m!=='string'&&m.thinkingAlwaysOn&&l==='off'))
+        const levels=typeof m!=='string'&&m.supportsThinking===false?[]:THINKING_LEVELS.map(x=>x.id).filter(l=>typeof m==='string'||((!m.thinkingLevels||m.thinkingLevels.includes(l))&&!(m.thinkingAlwaysOn&&l==='off')))
         items.push({type:'model',id:JSON.stringify([c.slug,id]),label,levels,description:c.name,refData:{kind:'model',label,id,connection:c.slug},priority:3})
         names.set(label,(names.get(label)??0)+1)
       }
@@ -1011,6 +1017,10 @@ export function FreeFormInput({
     workspaceId: workspaceSlug,
   })
 
+  const editItem=editingRef&&referenceItems.find(item=>{
+    const a=item.refData,b=editingRef.value
+    return a?.kind===b.kind&&a.id===b.id&&(a.kind!=='model'||(b.kind==='model'&&a.connection===b.connection))
+  })
   // Inline label menu hook (for #labels)
   const handleLabelSelect = React.useCallback((labelId: string) => {
     onLabelAdd?.(labelId)
@@ -1276,6 +1286,12 @@ export function FreeFormInput({
     // Tutorial may disable sending to guide user through specific steps
     if (disableSend) return false
 
+    for(const {ref,raw} of references(input)){
+      const item=referenceItems.find(it=>it.refData?.kind===ref.kind&&it.refData.id===ref.id&&(ref.kind!=='model'||(it.refData.kind==='model'&&it.refData.connection===ref.connection)))
+      if(!item){setMentionError('引用目标已失效，请删除标签后重新选择');return false}
+      if(!selectedRefs.current.has(raw)) {setMentionError('请点击从草稿或剪贴板恢复的引用标签，核对后点确定');return false}
+    }
+    setMentionError('')
     // Parse all @mentions (skills, sources, folders)
     const skillSlugs = skills.map(s => s.slug)
     const sourceSlugs = sources.map(s => s.config.slug)
@@ -1307,6 +1323,7 @@ export function FreeFormInput({
       submitting.current = false
     }
     if (inputRef.current !== input || attachmentsRef.current !== attachmentSnapshot) return true
+    selectedRefs.current.clear()
     setInput('', [])
     setAttachments([])
     // Clear draft immediately (cancel any pending debounced sync)
@@ -1321,7 +1338,7 @@ export function FreeFormInput({
     })
 
     return true
-  }, [attachments, followUpItems, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, skills, sources, optimisticSourceSlugs, onSourcesChange, setInput])
+  }, [referenceItems, attachments, followUpItems, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, skills, sources, optimisticSourceSlugs, onSourcesChange, setInput])
 
   // Listen for craft:submit-input events (simulate pressing the Send button)
   React.useEffect(() => {
@@ -1537,6 +1554,8 @@ export function FreeFormInput({
 
   // Handle inline mention selection (inserts appropriate mention text)
   const handleInlineMentionSelect = React.useCallback((item: MentionItem) => {
+    if(item.refData) selectedRefs.current.add(encodeReference(item.refData))
+    setMentionError('')
     const { value: newValue, cursorPosition } = inlineMention.handleSelect(item)
     setInput(newValue)
     syncToParent(newValue)
@@ -1641,7 +1660,16 @@ export function FreeFormInput({
           position={inlineSlash.position}
         />
 
-        {/* Inline Mention Autocomplete (skills, sources, files) */}
+        {editItem&&editingRef&&<ReferenceEditor item={editItem} value={editingRef.value} close={()=>editRef(undefined)} save={next=>{
+          const {raw,at}=editingRef
+          if(input.slice(at,at+raw.length)===raw){
+            selectedRefs.current.add(encodeReference(next));setMentionError('')
+            const changed=input.slice(0,at)+encodeReference(next)+input.slice(at+raw.length)
+            setInput(changed);syncToParent(changed)
+          }
+          editRef(undefined)
+        }}/>}
+        {/* Inline mention autocomplete */}
         <InlineMentionMenu
           open={inlineMention.isOpen}
           onOpenChange={(open) => !open && inlineMention.close()}
@@ -1799,11 +1827,19 @@ export function FreeFormInput({
           )}
         </AnimatePresence>
 
+        {mentionError&&<div role="alert" className="px-4 pt-2 text-xs text-destructive">{mentionError}</div>}
         {/* Rich Text Input with inline mention badges */}
         {/* In compact mode, hide input while the agent is processing — until the
             user clicks / hovers the collapsed bar to expand it back. */}
         {!isCollapsedInCompact && (
-        <RichTextInput
+        <div className="contents" onClickCapture={e=>{
+          const badge=(e.target as Element).closest<HTMLElement>('[data-mention-text]')
+          const raw=badge?.dataset.mentionText, value=raw&&decodeReference(raw)
+          if(!value||!badge||!raw)return
+          const i=Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-mention-text]')).filter(el=>el.dataset.mentionText===raw).indexOf(badge)
+          const found=references(input).filter(x=>x.raw===raw)[i]
+          if(found){e.stopPropagation();inlineMention.close();editRef({value,raw,at:found.start})}
+        }}><RichTextInput
           ref={richInputRef}
           value={input}
           spellRanges={spellBlocks}
@@ -1827,7 +1863,7 @@ export function FreeFormInput({
           className="pl-5 pr-4 pt-4 pb-3 min-h-[88px]"
           data-tutorial="chat-input"
           spellCheck={spellCheck}
-        />
+        /></div>
         )}
 
         </div>

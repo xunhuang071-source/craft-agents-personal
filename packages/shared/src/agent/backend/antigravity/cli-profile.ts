@@ -40,7 +40,7 @@ export async function antigravityEnvironment(): Promise<NodeJS.ProcessEnv> {
 
 export async function inspectAntigravity(appVersion: string): Promise<{
   version: string;
-  models: Array<{ id: string; name: string }>;
+  models: Array<{ id: string; name: string; thinkingLevels?: string[] }>;
 }> {
   const executable = findAntigravityCli();
   if (!executable) throw new Error('Install the official Antigravity CLI first.');
@@ -56,10 +56,19 @@ export async function inspectAntigravity(appVersion: string): Promise<{
   try {
     const session = await AntigravitySession.open({ appVersion, cwd, executable, environment, profileDirectory: antigravityProfileDirectory });
     try {
-      return {
-        version,
-        models: session.choices('model').map(model => ({ id: model.value, name: model.name })),
-      };
+      const models = [];
+      const started = Date.now();
+      for (const model of session.choices('model')) {
+        let thinkingLevels: string[] | undefined;
+        if (Date.now() - started < 6000) {
+          try {
+            await session.choose('model', model.value);
+            thinkingLevels = session.choices('thought_level').map(x => x.value);
+          } catch { /* An unavailable option must not hide the remaining catalog. */ }
+        }
+        models.push({ id: model.value, name: model.name, thinkingLevels });
+      }
+      return { version, models };
     } finally {
       await session.close();
     }

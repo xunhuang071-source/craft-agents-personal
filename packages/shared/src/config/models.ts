@@ -127,6 +127,7 @@ export interface ModelDefinition {
   contextWindow: number;
   /** Whether this model supports thinking/reasoning effort. Defaults to true when undefined. */
   supportsThinking?: boolean;
+  thinkingLevels?: string[];
   /** Explicit per-model image input capability hint, primarily for custom endpoints. */
   supportsImages?: boolean;
   /** Explicit output limit reported by a managed/custom provider. */
