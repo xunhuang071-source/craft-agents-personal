@@ -6,14 +6,14 @@
 
 ## 本版更新
 
-Notion 工具按需加载，支持按原文定位、扩展章节和写入前检查。子会话可以在分组内继续接收任务，Antigravity ACP 可向当前主会话回传。详见[版本日志](docs/personal/CHANGELOG.md)。
+输入 `@` 可选择模型、技能、数据源或未归档对话。模型标签用于新建子会话，对话标签默认只读，也可明确选择发送任务。支持本地化思考强度菜单和同批子任务回传。本版包含 Pi 1.11.0 与 Antigravity ACP 增强。详见[版本日志](docs/personal/CHANGELOG.md)。
 
 ## 下载与安装
 
-**当前正式版 [wallee-v1.19.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.19.0)**
+**当前正式版 [wallee-v1.21.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.21.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.19.0/Craft-Agents-wallee-v1.19.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.19.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.21.0/Craft-Agents-wallee-v1.21.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.21.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。

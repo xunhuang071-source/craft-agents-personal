@@ -8,6 +8,10 @@
 - Release：正式程序 ZIP、SHA256SUMS、release-manifest.json、文件清单与安全审查报告。
 - 版本规则：wallee-v1.0.0；修复升补丁位，兼容新功能升次版本，不兼容变化单独说明。标签发布后不覆盖或移动。
 
+## wallee-v1.21.0（2026-12-25）
+
+[正式组件锁](baselines/wallee-v1.21.0.json) 对应已安装的 RC5 原始 ZIP。以 1.20.0 RC4 为基础，按 [RC4 锁](candidates/wallee-v1.21.0-rc.4.json) 构建主程序和界面。再以 RC4 应用和该锁作为构建脚本的基线与第四个参数，生成[仅更新界面的 RC5](candidates/wallee-v1.21.0-rc.5.json)。发布附件的文件清单保留候选标识，差异报告对比 RC4 与 RC5。此前预发布版保留，上一正式版为 1.19.0。
+
 ## Notion 与子会话协作 1.19.0
 
 [1.19.0 组件锁](baselines/wallee-v1.19.0.json) 与 [1.18.0 中间基线](baselines/wallee-v1.18.0.json) 记录实际构建提交。1.18.0 使用 1.17.1 与 personal-build-group-replies-candidate.mjs 构建。1.19.0 需要单独安装锁定的 Notion 客户端依赖，见[构建与离线基准](NOTION-ON-DEMAND.md)。默认仅对 Notion 启用 Pi 按需搜索。已验收应用不重新签名。

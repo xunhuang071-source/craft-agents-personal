@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "wallee-v1.20.0-rc.4",
+  "version": "wallee-v1.21.0",
   "repository": "https://github.com/xunhuang071-source/craft-agents-personal",
   "platform": "darwin-arm64",
   "applicationId": "com.lukilabs.craft-agent",
@@ -14,11 +14,11 @@
     "oauthDefines": "empty; user credentials are never build inputs"
   },
   "expectedBuild": {
-    "mainSha256": "5b0dd2c02ce792c790347484bddee124ecc01205cf4098ae4de7e89c1f9ffa0e",
+    "mainSha256": "915db526050b090235c49cfdacbef1175c1d83ccdb0fa9e97a831e37bacf6261",
     "standardPiSha256": "b63249da7b4aa6686da066c3504430a8590902ebfa2c1997192101311e81aac4"
   },
   "frozen": {
-    "rendererTreeSha256": "e9bc751d2b3f4fb5f06c666240535e62709e15a8a2d12e346e50b55f788ded4b",
+    "rendererTreeSha256": "e559884f4ca37527c66948b3b7478ba61ca5fee30e9c6863597b62358d11e704",
     "infoPlistSha256": "23f4b5895fbad9212625548867e7b120557536d2e56b24fe96a9ad65419b2dc1",
     "files": {
       "Contents/Resources/app/dist/bootstrap-preload.cjs": "ea7b30be10787dbbfe8a79b4896d40a3e36181c720d42ff43bc7a5fba19cbc5c",
@@ -56,16 +56,6 @@
     }
   },
   "previousAcceptance": {
-    "version": "wallee-v1.19.0",
-    "candidateVersion": "wallee-v1.19.0-rc.1",
-    "installedByUser": true,
-    "acceptedOn": "2026-12-18",
-    "manualReview": "Installed application verified against candidate inventory.",
-    "publicationAuthorizedByUser": true,
-    "sourceCommit": "062f9cb6f3fe7d5a194bda51f23446aa3f1216eb",
-    "distribution": "macOS arm64 ZIP"
-  },
-  "acceptance": {
     "version": "wallee-v1.20.0-rc.4",
     "installedByUser": true,
     "manualReview": "in progress",
@@ -73,6 +63,16 @@
     "sourceCommit": "ef768f27a090f3a537e67cc257d28c46dee75a82",
     "installedInventoryVerifiedOn": "2026-12-25",
     "channel": "prerelease"
+  },
+  "acceptance": {
+    "version": "wallee-v1.21.0",
+    "candidateVersion": "wallee-v1.21.0-rc.5",
+    "installedByUser": true,
+    "acceptedOn": "2026-12-25",
+    "manualReview": "Accepted, installed inventory matches the verified candidate archive.",
+    "publicationAuthorizedByUser": true,
+    "sourceCommit": "33d683fdd26515819ae68d1ba89339cec27eae09",
+    "distribution": "macOS arm64 ZIP"
   },
   "piSdkUpgrade": {
     "version": "1.4.0",
@@ -111,7 +111,7 @@
     "scope": "this repository, its release history and code-only distribution artifacts",
     "officialActionsEnabled": false,
     "userProfileIncluded": false,
-    "latestAuthorizedRelease": "wallee-v1.20.0-rc.4",
+    "latestAuthorizedRelease": "wallee-v1.21.0",
     "latestAuthorizationDate": "2026-12-25"
   },
   "readingUpdate": {
@@ -320,5 +320,14 @@
     "equivalentSourceCommit": "ef768f27a090f3a537e67cc257d28c46dee75a82",
     "buildScript": "scripts/personal-build-pi-upgrade-candidate.mjs",
     "archiveSha256": "d8f641d29f1418fb74b8cfb115961280d046ce81dbedbc85d9a93f0a180c42a2"
+  },
+  "mentionUpdate": {
+    "baselineVersion": "wallee-v1.20.0-rc.4",
+    "mainSourceCommit": "7e332e422d66820cbd395654c7fe0d0654b45368",
+    "rendererSourceCommit": "33d683fdd26515819ae68d1ba89339cec27eae09",
+    "candidateVersion": "wallee-v1.21.0-rc.5",
+    "archiveSha256": "7c2fb77f140f789e38166b6f98f6ad35973278bf9caa5c18c9a9c45f5b6899db",
+    "buildScript": "scripts/personal-build-mentions-candidate.mjs",
+    "releasedIn": "wallee-v1.21.0"
   }
 }
