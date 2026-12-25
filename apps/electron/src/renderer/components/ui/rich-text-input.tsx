@@ -1,9 +1,9 @@
-import { decodeReference,refLabel } from '@craft-agent/shared/mentions'
+import { decodeReference } from '@craft-agent/shared/mentions'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { coerceInputText } from '@/lib/input-text'
 import { cn } from '@/lib/utils'
-import { findMentionMatches, parseMentions, type MentionMatch } from '@/lib/mentions'
+import { formattedReference, findMentionMatches, parseMentions, type MentionMatch } from '@/lib/mentions'
 import {
   loadSourceIcon,
   loadSkillIcon,
@@ -426,7 +426,7 @@ function textToHTML(
     }
 
     const ref=decodeReference(match.fullMatch)
-    if(ref){label='@'+refLabel(ref);tooltip=ref.kind==='model'?'调整思考强度':'预览与选择对话内容'}
+    if(ref){label='@'+formattedReference(match.fullMatch);tooltip=ref.kind==='model'?'调整思考强度':'预览与选择对话内容'}
     // Render badge with data-mention-text storing the original text
     const badgeHtml = renderBadgeHTML(match.type, label, skill, source, workspaceId, tooltip)
     // Add data-mention-text attribute to store original text for extraction

@@ -975,7 +975,7 @@ export function FreeFormInput({
 
   const selectedRefs = React.useRef(new Set<string>())
   const [mentionError, setMentionError] = React.useState('')
-  const [editingRef, editRef] = React.useState<{ value: Reference; raw: string; at: number }>()
+  const [editingRef, editRef] = React.useState<{ value: Reference; raw: string; at: number; anchor: DOMRect }>()
   React.useEffect(() => {
     editRef(undefined)
     selectedRefs.current.clear()
@@ -1736,7 +1736,7 @@ export function FreeFormInput({
           position={inlineSlash.position}
         />
 
-        {editItem&&editingRef&&<ReferenceEditor item={editItem} value={editingRef.value} close={()=>editRef(undefined)} save={next=>{
+        {editItem&&editingRef&&<ReferenceEditor anchor={editingRef.anchor} item={editItem} value={editingRef.value} close={()=>editRef(undefined)} save={next=>{
           const {raw,at}=editingRef
           if(input.slice(at,at+raw.length)===raw){
             selectedRefs.current.add(encodeReference(next));setMentionError('')
@@ -1914,7 +1914,7 @@ export function FreeFormInput({
           if(!value||!badge||!raw)return
           const i=Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-mention-text]')).filter(el=>el.dataset.mentionText===raw).indexOf(badge)
           const found=references(input).filter(x=>x.raw===raw)[i]
-          if(found){e.stopPropagation();inlineMention.close();editRef({value,raw,at:found.start})}
+          if(found){e.stopPropagation();inlineMention.close();editRef({value,raw,at:found.start,anchor:badge.getBoundingClientRect()})}
         }}><RichTextInput
           ref={richInputRef}
           value={input}

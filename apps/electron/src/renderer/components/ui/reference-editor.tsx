@@ -1,3 +1,4 @@
+import { MentionEffort } from './mention-effort'
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { type Reference, encodeReference } from '@craft-agent/shared/mentions'
@@ -14,10 +15,12 @@ function paths(nodes: FileNode[], prefix = ''): string[] {
 }
 export function ReferenceEditor({
   item,
+  anchor,
   value,
   close,
   save,
 }: {
+  anchor?: DOMRect
   item: MentionItem
   value: Reference
   close: () => void
@@ -32,6 +35,7 @@ export function ReferenceEditor({
     [state, status] = React.useState('正在读取…')
   const dialog = React.useRef<HTMLDialogElement>(null)
   React.useEffect(() => {
+    if (value.kind === 'model' && item.levels?.length && anchor) return
     const el = dialog.current!
     el.showModal()
     let live = true
@@ -71,6 +75,20 @@ export function ReferenceEditor({
   const [problem, showProblem] = React.useState('')
   const [count, more] = React.useState(40)
   const button = 'text-xs px-2 py-1.5 rounded-md bg-foreground/5 hover:bg-foreground/10'
+  if (draft.kind === 'model' && item.levels?.length && anchor) {
+    return (
+      <MentionEffort
+        levels={item.levels}
+        value={draft.level}
+        anchor={anchor}
+        dismiss={close}
+        select={(level) => {
+          remember(item.id, level)
+          save({ ...draft, label: item.label, level })
+        }}
+      />
+    )
+  }
   return createPortal(
     <dialog
       ref={dialog}
@@ -80,21 +98,7 @@ export function ReferenceEditor({
     >
       <div className="font-medium truncate mb-3">{item.label}</div>
       {draft.kind === 'model' ? (
-        <div className="flex gap-1 flex-wrap">
-          {item.levels?.length
-            ? item.levels.map((level) => (
-                <button
-                  type="button"
-                  key={level}
-                  aria-pressed={draft.level === level}
-                  className={button + ' aria-pressed:ring-1'}
-                  onClick={() => set({ ...draft, level })}
-                >
-                  {level}
-                </button>
-              ))
-            : '当前模型不支持调整思考强度'}
-        </div>
+        <div>当前模型不支持调整思考强度</div>
       ) : state ? (
         <p>{state}</p>
       ) : (

@@ -1,3 +1,5 @@
+import i18n from 'i18next'
+import { THINKING_LEVELS } from '@craft-agent/shared/agent/thinking-levels'
 import { references, decodeReference, refLabel } from '@craft-agent/shared/mentions'
 /**
  * Utilities for parsing [bracket] mentions from chat messages
@@ -30,6 +32,16 @@ const WS_ID_CHARS = '[\\w .-]'
 // ============================================================================
 // Types
 // ============================================================================
+
+export function formattedReference(raw:string){
+  const ref=decodeReference(raw)
+  if(!ref)return undefined
+  if(ref.kind==='model'&&ref.level){
+    const option=THINKING_LEVELS.find(l=>l.id===ref.level)
+    if(option&&i18n.isInitialized)return `${ref.label} · ${i18n.t(option.nameKey)}`
+  }
+  return refLabel(ref)
+}
 
 export interface MentionMatch {
   type: MentionItemType
@@ -257,7 +269,7 @@ export function extractBadges(
 
     return {
       type: match.type==='model'||match.type==='conversation'?'context' as const:match.type as 'source' | 'skill' | 'file' | 'folder',
-      label: decodeReference(rawText)?refLabel(decodeReference(rawText)!):label,
+      label: formattedReference(rawText)??label,
       rawText,
       iconDataUrl,
       filePath,

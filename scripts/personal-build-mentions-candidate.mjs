@@ -6,12 +6,12 @@ import crypto from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const [baseArg, outArg, version] = process.argv.slice(2)
+const [baseArg, outArg, version, baseLock] = process.argv.slice(2)
 if (!baseArg || !outArg || !/^wallee-v\d+\.\d+\.\d+-rc\.\d+$/.test(version || '')) throw Error('Usage: node scripts/personal-build-mentions-candidate.mjs VERIFIED_BASE_APP NEW_OUTPUT_DIR NEW_CANDIDATE_VERSION')
 const base = fs.realpathSync(baseArg), out = path.resolve(outArg), app = path.join(out, 'Craft Agents.app')
 if (fs.existsSync(out) || out.startsWith('/Applications/') || app === base || app.startsWith(base + path.sep) || base.startsWith(app + path.sep)) throw Error('Choose a fresh, non-overlapping candidate directory')
-const inputVersion = 'wallee-v1.20.0-rc.4'
-const lockPath = path.join(root, `docs/personal/candidates/${inputVersion}.json`), baseline = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
+const inputVersion = baseLock ? 'wallee-v1.21.0-rc.4' : 'wallee-v1.20.0-rc.4'
+const lockPath = baseLock ? path.resolve(baseLock) : path.join(root, `docs/personal/candidates/${inputVersion}.json`), baseline = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
 if (baseline.version !== inputVersion) throw Error('Review the stable baseline before using this build')
 const work = path.join(root, '.personal-build'); fs.mkdirSync(work, { recursive: true })
 const staging = fs.mkdtempSync(path.join(work, 'mentions-')), renderer = path.join(staging, 'renderer')
@@ -27,20 +27,22 @@ function tree(directory) {
   collect(directory); const hash = crypto.createHash('sha256'); for (const file of files.sort()) hash.update(path.relative(directory, file)).update('\0').update(Buffer.from(sha(file), 'hex')); return hash.digest('hex')
 }
 run('python3', ['scripts/personal-app-inventory.py', '--app', base, '--lock', lockPath, '--output', path.join(staging, 'baseline-application-files.json')])
+if (!baseLock) {
 const defines = ['SLACK_OAUTH_CLIENT_ID', 'SLACK_OAUTH_CLIENT_SECRET', 'MICROSOFT_OAUTH_CLIENT_ID', 'MICROSOFT_OAUTH_CLIENT_SECRET', 'SENTRY_ELECTRON_INGEST_URL', 'CRAFT_DEV_RUNTIME']
 run(path.join(root, 'node_modules/.bin/esbuild'), ['apps/electron/src/main/index.ts', '--bundle', '--platform=node', '--format=cjs', `--outfile=${main}`,
   '--external:electron', '--alias:node-fetch=./apps/electron/src/main/shims/node-fetch.cjs',
   '--alias:abort-controller=./apps/electron/src/main/shims/abort-controller.cjs', ...defines.map(key => `--define:process.env.${key}=""`)])
+}
 run(bun, ['node_modules/vite/bin/vite.js', 'build', '--config', 'apps/electron/vite.config.ts', '--outDir', renderer, '--emptyOutDir'])
 const lock = structuredClone(baseline); lock.version = version; lock.frozen.rendererTreeSha256 = tree(renderer)
 lock.previousAcceptance = baseline.acceptance
 lock.acceptance = { version, installedByUser: false, manualReview: 'pending', publicationAuthorizedByUser: false }
-lock.expectedBuild.mainSha256 = sha(main)
+if (!baseLock) lock.expectedBuild.mainSha256 = sha(main)
 fs.mkdirSync(out)
 const relRenderer = 'Contents/Resources/app/dist/renderer'
 fs.cpSync(base, app, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: source => { const rel = path.relative(base, source); return rel !== relRenderer && !rel.startsWith(relRenderer + path.sep) } })
 fs.cpSync(renderer, path.join(app, relRenderer), { recursive: true, preserveTimestamps: true })
-fs.copyFileSync(main, path.join(app, relMain))
+if (!baseLock) fs.copyFileSync(main, path.join(app, relMain))
 fs.writeFileSync(path.join(out, 'component-lock.json'), JSON.stringify(lock, null, 2) + '\n')
 fs.copyFileSync(path.join(staging, 'baseline-application-files.json'), path.join(out, 'baseline-application-files.json'))
 run('/usr/bin/codesign', ['--force', '--deep', '--sign', '-', '--preserve-metadata=entitlements,requirements,flags,runtime', app])

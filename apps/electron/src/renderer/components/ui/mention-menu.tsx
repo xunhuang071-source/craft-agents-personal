@@ -1,3 +1,4 @@
+import { MentionEffort } from './mention-effort'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
@@ -140,7 +141,7 @@ export function InlineMentionMenu({
       if (
         e.isComposing ||
         e.keyCode === 229 ||
-        e.target instanceof HTMLSelectElement ||
+        document.querySelector('[data-mention-effort][data-state=open]') ||
         e.altKey ||
         e.metaKey ||
         e.ctrlKey
@@ -166,6 +167,7 @@ export function InlineMentionMenu({
     if (!open) return
 
     const handleClickOutside = (e: MouseEvent) => {
+      if ((e.target as Element)?.closest?.('[data-mention-effort]')) return
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         onOpenChange(false)
       }
@@ -236,7 +238,7 @@ export function InlineMentionMenu({
             aria-selected={i === selectedIndex}
             title={item.description || item.label}
             onMouseDown={(e) => {
-              if (!(e.target instanceof HTMLSelectElement)) e.preventDefault()
+              if (!(e.target as Element).closest('[data-mention-effort]')) e.preventDefault()
             }}
             onMouseEnter={() => setSelectedIndex(i)}
             onClick={() => pick(item)}
@@ -256,24 +258,15 @@ export function InlineMentionMenu({
             </div>
             {tab === 'model' ? (
               item.levels?.length ? (
-                <select
-                  className={MENU_TYPE_BADGE}
-                  aria-label="思考强度"
+                <MentionEffort
+                  levels={item.levels}
                   value={preferred(item)}
-                  onClick={(e) => e.stopPropagation()}
-                  onMouseDown={(e) => e.stopPropagation()}
-                  onChange={(e) => {
-                    remember(item.id, e.target.value)
+                  select={(level) => {
+                    remember(item.id, level)
                     refresh()
-                    focusOwner.current?.focus()
                   }}
-                >
-                  {item.levels.map((level) => (
-                    <option key={level} value={level}>
-                      {level}
-                    </option>
-                  ))}
-                </select>
+                  restore={() => focusOwner.current?.focus({ preventScroll: true })}
+                />
               ) : null
             ) : (
               <span className={MENU_TYPE_BADGE}>

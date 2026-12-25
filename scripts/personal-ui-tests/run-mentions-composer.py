@@ -1,3 +1,32 @@
-from playwright.sync_api import sync_playwright,expect
+from playwright.sync_api import sync_playwright, expect
+
 with sync_playwright() as p:
- b=p.chromium.launch(channel='chrome',headless=True);page=b.new_page();page.set_default_timeout(5000);page.on('pageerror',lambda e:print(str(e)[:260],flush=True));page.on('console',lambda m:print(m.text[:180]) if m.type=='error' else None);page.goto('http://127.0.0.1:5298/mentions.html?full',wait_until='networkidle');print(page.locator('body').inner_text()[:150]);field=page.locator('[contenteditable=true]').first;field.click();page.keyboard.insert_text('请@');expect(page.get_by_role('tab')).to_have_count(5);print(page.get_by_role('listbox').inner_text());page.get_by_role('tab',name='对话').click();expect(page.get_by_role('option')).to_have_count(1);page.get_by_role('tab',name='模型').click();page.get_by_label('思考强度',exact=True).select_option('high');page.keyboard.press('Enter');expect(page.locator('[data-mention-text]')).to_contain_text('high');page.wait_for_timeout(160);page.keyboard.insert_text('审查');page.keyboard.press('Enter');page.wait_for_timeout(300);print('sent',page.evaluate('window.sent'));assert 'high' in page.evaluate('window.sent') and '审查' in page.evaluate('window.sent');b.close()
+    browser=p.chromium.launch(channel='chrome',headless=True)
+    for theme in ['light','dark']:
+        page=browser.new_page(color_scheme=theme,viewport={'width':880,'height':720})
+        page.set_default_timeout(4500)
+        errors=[]
+        page.on('pageerror',lambda e:errors.append(str(e)))
+        page.goto('http://127.0.0.1:5298/mentions.html?full',wait_until='networkidle')
+        page.evaluate('(theme)=>document.documentElement.className=theme',theme)
+        field=page.locator('[contenteditable=true]').first
+        field.click();page.keyboard.insert_text('请@')
+        tabs=page.get_by_role('tab');expect(tabs).to_have_count(5)
+        page.get_by_role('tab',name='对话').click();expect(page.get_by_role('option')).to_have_count(1)
+        page.get_by_role('tab',name='模型').click()
+        effort=page.get_by_role('button',name='思考强度',exact=True)
+        panel=page.locator('[data-mention-effort][data-state=open]')
+        effort.hover();expect(panel).to_be_visible();print(theme,panel.inner_text(),panel.get_attribute('data-side'),flush=True)
+        expect(panel).to_have_attribute('data-side','right')
+        expect(panel.locator('svg')).to_have_count(1)
+        high=panel.locator('[data-level=high]');label=high.inner_text();high.click()
+        expect(panel).to_have_count(0);expect(tabs).to_have_count(5);expect(effort).to_have_text(label)
+        expect(field).to_be_focused();page.keyboard.press('Enter')
+        badge=page.locator('[data-mention-text]');expect(badge).to_contain_text(label)
+        page.wait_for_timeout(180);badge.click();expect(panel).to_be_visible();expect(page.locator('dialog')).to_have_count(0)
+        low=panel.locator('[data-level=low]');label=low.inner_text();low.click();expect(badge).to_contain_text(label)
+        expect(panel).to_have_count(0);field.click();page.keyboard.press('End');page.keyboard.insert_text('审查');page.keyboard.press('Enter');page.wait_for_timeout(300)
+        sent=page.evaluate('window.sent');assert sent and 'low' in sent and '审查' in sent,(sent,errors)
+        assert not errors,errors
+        print(theme,'passed');page.close()
+    browser.close()
