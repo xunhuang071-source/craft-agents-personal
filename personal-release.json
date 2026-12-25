@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "wallee-v1.21.0",
+  "version": "wallee-v1.21.1",
   "repository": "https://github.com/xunhuang071-source/craft-agents-personal",
   "platform": "darwin-arm64",
   "applicationId": "com.lukilabs.craft-agent",
@@ -18,7 +18,7 @@
     "standardPiSha256": "b63249da7b4aa6686da066c3504430a8590902ebfa2c1997192101311e81aac4"
   },
   "frozen": {
-    "rendererTreeSha256": "e559884f4ca37527c66948b3b7478ba61ca5fee30e9c6863597b62358d11e704",
+    "rendererTreeSha256": "fb18096c20e31d785e96731dcf08f228f031e5e372bce58b61b991e27447b11c",
     "infoPlistSha256": "23f4b5895fbad9212625548867e7b120557536d2e56b24fe96a9ad65419b2dc1",
     "files": {
       "Contents/Resources/app/dist/bootstrap-preload.cjs": "ea7b30be10787dbbfe8a79b4896d40a3e36181c720d42ff43bc7a5fba19cbc5c",
@@ -56,15 +56,6 @@
     }
   },
   "previousAcceptance": {
-    "version": "wallee-v1.20.0-rc.4",
-    "installedByUser": true,
-    "manualReview": "in progress",
-    "publicationAuthorizedByUser": true,
-    "sourceCommit": "ef768f27a090f3a537e67cc257d28c46dee75a82",
-    "installedInventoryVerifiedOn": "2026-12-25",
-    "channel": "prerelease"
-  },
-  "acceptance": {
     "version": "wallee-v1.21.0",
     "candidateVersion": "wallee-v1.21.0-rc.5",
     "installedByUser": true,
@@ -72,6 +63,16 @@
     "manualReview": "Accepted, installed inventory matches the verified candidate archive.",
     "publicationAuthorizedByUser": true,
     "sourceCommit": "33d683fdd26515819ae68d1ba89339cec27eae09",
+    "distribution": "macOS arm64 ZIP"
+  },
+  "acceptance": {
+    "version": "wallee-v1.21.1",
+    "candidateVersion": "wallee-v1.21.1-rc.2",
+    "installedByUser": true,
+    "acceptedOn": "2026-12-26",
+    "manualReview": "Publication approved. Installed inventory matches verified RC2.",
+    "publicationAuthorizedByUser": true,
+    "sourceCommit": "84a556349e611f587877eea268e07c9e84e62e1e",
     "distribution": "macOS arm64 ZIP"
   },
   "piSdkUpgrade": {
@@ -111,17 +112,16 @@
     "scope": "this repository, its release history and code-only distribution artifacts",
     "officialActionsEnabled": false,
     "userProfileIncluded": false,
-    "latestAuthorizedRelease": "wallee-v1.21.0",
-    "latestAuthorizationDate": "2026-12-25"
+    "latestAuthorizedRelease": "wallee-v1.21.1",
+    "latestAuthorizationDate": "2026-12-26"
   },
   "readingUpdate": {
-    "baselineVersion": "wallee-v1.4.0",
-    "scope": "inline Mermaid sizing and shared image/diagram preview gestures",
-    "renderer": "pele@1.12.0",
-    "installedAutomatically": false,
-    "buildScript": "scripts/personal-build-reading-candidate.mjs",
-    "compiledRendererSourceCommit": "2a1ec12c0c46a60fe848c8a23a0557c0d77365a9",
-    "releasedIn": "wallee-v1.4.1"
+    "baselineVersion": "wallee-v1.21.0",
+    "rendererSourceCommit": "84a556349e611f587877eea268e07c9e84e62e1e",
+    "candidateVersion": "wallee-v1.21.1-rc.2",
+    "archiveSha256": "0d9877fd61ba843bf36e8fe25268481a2607429714184db73b85ad2276812a72",
+    "buildScript": "scripts/personal-build-mentions-candidate.mjs",
+    "releasedIn": "wallee-v1.21.1"
   },
   "sourceSyncUpdate": {
     "baselineVersion": "wallee-v1.4.1",
