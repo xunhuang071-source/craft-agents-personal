@@ -3,9 +3,28 @@
   margin-block: -8px;
   align-self: stretch;
   color: var(--foreground);
+  cursor: default;
+  container-type: inline-size;
 }
-[data-can-jump] .reading-spacer:hover {
-  cursor: var(--rest, pointer);
+@container (min-width: 90px) {
+  .reading-spacer::after {
+    content: '双击回到底部';
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font-size: 11px;
+    font-weight: 400;
+    white-space: nowrap;
+    pointer-events: none;
+    user-select: none;
+    opacity: 0;
+    transition: opacity 120ms ease-out;
+  }
+  [data-can-jump] .reading-spacer:hover::after {
+    opacity: 0.35;
+    transition-delay: 400ms;
+  }
 }
 .reading-spacer::before {
   content: '';
@@ -20,17 +39,9 @@
 [data-can-jump] .reading-spacer:hover::before {
   opacity: 0.55;
 }
-.reading-spacer.reading-pulse {
-  animation: reading-land 100ms step-end;
-}
 .reading-spacer.reading-pulse::before {
   animation: reading-bloom 360ms ease-out;
   transform-origin: var(--spot, 50%) center;
-}
-@keyframes reading-land {
-  from {
-    cursor: var(--land, pointer);
-  }
 }
 @keyframes reading-bloom {
   from {
@@ -45,7 +56,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .reading-spacer::before {
-    transition: none;
+  .reading-spacer::before,
+  .reading-spacer::after {
+    transition-duration: 0ms;
   }
 }

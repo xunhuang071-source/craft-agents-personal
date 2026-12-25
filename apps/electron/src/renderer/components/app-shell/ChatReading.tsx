@@ -168,13 +168,6 @@ export function ChatReading({
   return <span hidden ref={marker} />
 }
 
-// Match the round joins and 2/24 stroke of the composer's Lucide ArrowUp.
-function cursor(el: HTMLElement, landed: boolean) {
-  const color = getComputedStyle(el).color
-  const shape = `<path transform="translate(0 ${landed ? 2 : 0})" d="M12 3v13 M5.5 9.5 12 16l6.5-6.5"/><path d="M5 21h14"/>`
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round"><g stroke="${getComputedStyle(el).getPropertyValue('--background').trim() || 'white'}" stroke-width="4">${shape}</g><g stroke="${color}" stroke-width="2">${shape}</g></svg>`
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 10 17, pointer`
-}
 export function ReadingSpacer() {
   const jump = React.useContext(ReadingContext)
   if (!jump) return <div className="flex-1" />
@@ -182,11 +175,6 @@ export function ReadingSpacer() {
     <div
       className="flex-1 self-stretch reading-spacer"
       data-reading-spacer=""
-      onPointerEnter={(e) => {
-        const el = e.currentTarget
-        el.style.setProperty('--rest', cursor(el, false))
-        el.style.setProperty('--land', cursor(el, true))
-      }}
       onPointerMove={(e) => {
         const el = e.currentTarget
         el.style.setProperty('--spot', `${e.clientX - el.getBoundingClientRect().left}px`)
