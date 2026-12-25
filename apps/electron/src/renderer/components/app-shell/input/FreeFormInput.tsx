@@ -973,39 +973,97 @@ export function FreeFormInput({
     // Skills also don't need special handling beyond text insertion.
   }, [optimisticSourceSlugs, onSourcesChange])
 
-  const selectedRefs=React.useRef(new Set<string>())
-  const [mentionError,setMentionError]=React.useState('')
-  const [editingRef,editRef]=React.useState<{value:Reference;raw:string;at:number}>()
-  React.useEffect(()=>{editRef(undefined);selectedRefs.current.clear();setMentionError('')},[sessionId])
-  const sessionIndex=useAtomValue(sessionMetaMapAtom)
-  const projects=useAtomValue(projectsAtom)
-  const referenceItems=React.useMemo(()=>{
-    const items:MentionItem[]=[]
-    const names=new Map<string,number>()
-    for(const c of getVisiblePickerConnections(allConnections,true)){
-      if(c.isAuthenticated===false)continue
-      for(const m of c.models?.length?c.models:c.defaultModel?[c.defaultModel]:[]){
-        const id=typeof m==='string'?m:m.id
-        const label=stripPiPrefixForDisplay(typeof m==='string'?m:m.name||m.id)
-        const levels=typeof m!=='string'&&m.supportsThinking===false?[]:THINKING_LEVELS.map(x=>x.id).filter(l=>typeof m==='string'||((!m.thinkingLevels||m.thinkingLevels.includes(l))&&!(m.thinkingAlwaysOn&&l==='off')))
-        items.push({type:'model',id:JSON.stringify([c.slug,id]),label,levels,description:c.name,refData:{kind:'model',label,id,connection:c.slug},priority:3})
-        names.set(label,(names.get(label)??0)+1)
+  const selectedRefs = React.useRef(new Set<string>())
+  const [mentionError, setMentionError] = React.useState('')
+  const [editingRef, editRef] = React.useState<{ value: Reference; raw: string; at: number }>()
+  React.useEffect(() => {
+    editRef(undefined)
+    selectedRefs.current.clear()
+    setMentionError('')
+  }, [sessionId])
+  const sessionIndex = useAtomValue(sessionMetaMapAtom)
+  const projects = useAtomValue(projectsAtom)
+  const referenceItems = React.useMemo(() => {
+    const items: MentionItem[] = []
+    const names = new Map<string, number>()
+    for (const c of getVisiblePickerConnections(allConnections, true)) {
+      if (c.isAuthenticated === false) continue
+      for (const m of c.models?.length ? c.models : c.defaultModel ? [c.defaultModel] : []) {
+        const id = typeof m === 'string' ? m : m.id
+        const label = stripPiPrefixForDisplay(typeof m === 'string' ? m : m.name || m.id)
+        const levels =
+          typeof m !== 'string' && m.supportsThinking === false
+            ? []
+            : THINKING_LEVELS.map((x) => x.id).filter(
+                (l) =>
+                  typeof m === 'string' ||
+                  ((!m.thinkingLevels || m.thinkingLevels.includes(l)) &&
+                    !(m.thinkingAlwaysOn && l === 'off')),
+              )
+        items.push({
+          type: 'model',
+          id: JSON.stringify([c.slug, id]),
+          label,
+          levels,
+          description: c.name,
+          refData: { kind: 'model', label, id, connection: c.slug },
+          priority: 3,
+        })
+        names.set(label, (names.get(label) ?? 0) + 1)
       }
     }
-    for(const item of items)if((names.get(item.label)??0)>1){item.label+=` · ${item.description}`;if(item.refData)item.refData.label=item.label}
-    const current=sessionIndex.get(sessionId??'')
-    for(const row of sessionIndex.values()){
-      const parent=row.sessionGroupId||row.parentSessionId
-      if(!workspaceId||row.workspaceId!==workspaceId||row.id===sessionId||row.hidden||row.taskDraft||row.isArchived||(parent&&sessionIndex.get(parent)?.isArchived))continue
-      const label=(row.name||row.preview||row.id).replace(/[\x00-\x1f]/g,' ').slice(0,180)
-      const project=projects.find(p=>p.config.id===row.projectId)?.config.name
-      const group=current?.sessionGroupId||current?.parentSessionId||sessionId
-      const description=[label,project,row.model,row.lastMessageAt?new Date(row.lastMessageAt).toLocaleString():'',row.id].filter(Boolean).join(' · ')
-      items.push({type:'conversation',id:row.id,label,description,recent:row.lastMessageAt,priority:group&&(group===parent||group===row.id)?12:row.projectId&&current?.projectId===row.projectId?6:0,
-        status:appShellCtx?.pendingPermissions?.get(row.id)?.length?'等待确认':row.isProcessing?'运行中':'空闲',refData:{kind:'conversation',id:row.id,label}})
+    for (const item of items)
+      if ((names.get(item.label) ?? 0) > 1) {
+        item.label += ` · ${item.description}`
+        if (item.refData) item.refData.label = item.label
+      }
+    const current = sessionIndex.get(sessionId ?? '')
+    for (const row of sessionIndex.values()) {
+      const parent = row.sessionGroupId || row.parentSessionId
+      if (
+        !workspaceId ||
+        row.workspaceId !== workspaceId ||
+        row.id === sessionId ||
+        row.hidden ||
+        row.taskDraft ||
+        row.isArchived ||
+        (parent && sessionIndex.get(parent)?.isArchived)
+      )
+        continue
+      const label = (row.name || row.preview || row.id).replace(/[\x00-\x1f]/g, ' ').slice(0, 180)
+      const project = projects.find((p) => p.config.id === row.projectId)?.config.name
+      const group = current?.sessionGroupId || current?.parentSessionId || sessionId
+      const description = [
+        label,
+        project,
+        row.model,
+        row.lastMessageAt ? new Date(row.lastMessageAt).toLocaleString() : '',
+        row.id,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+      items.push({
+        type: 'conversation',
+        id: row.id,
+        label,
+        description,
+        recent: row.lastMessageAt,
+        priority:
+          group && (group === parent || group === row.id)
+            ? 12
+            : row.projectId && current?.projectId === row.projectId
+              ? 6
+              : 0,
+        status: appShellCtx?.pendingPermissions?.get(row.id)?.length
+          ? '等待确认'
+          : row.isProcessing
+            ? '运行中'
+            : '空闲',
+        refData: { kind: 'conversation', id: row.id, label },
+      })
     }
     return items
-  },[allConnections,sessionIndex,projects,sessionId,workspaceId,appShellCtx?.pendingPermissions])
+  }, [allConnections, sessionIndex, projects, sessionId, workspaceId, appShellCtx?.pendingPermissions])
 
   const inlineMention = useInlineMention({
     inputRef: richInputRef,
@@ -1017,10 +1075,17 @@ export function FreeFormInput({
     workspaceId: workspaceSlug,
   })
 
-  const editItem=editingRef&&referenceItems.find(item=>{
-    const a=item.refData,b=editingRef.value
-    return a?.kind===b.kind&&a.id===b.id&&(a.kind!=='model'||(b.kind==='model'&&a.connection===b.connection))
-  })
+  const editItem =
+    editingRef &&
+    referenceItems.find((item) => {
+      const a = item.refData,
+        b = editingRef.value
+      return (
+        a?.kind === b.kind &&
+        a.id === b.id &&
+        (a.kind !== 'model' || (b.kind === 'model' && a.connection === b.connection))
+      )
+    })
   // Inline label menu hook (for #labels)
   const handleLabelSelect = React.useCallback((labelId: string) => {
     onLabelAdd?.(labelId)
@@ -1286,10 +1351,21 @@ export function FreeFormInput({
     // Tutorial may disable sending to guide user through specific steps
     if (disableSend) return false
 
-    for(const {ref,raw} of references(input)){
-      const item=referenceItems.find(it=>it.refData?.kind===ref.kind&&it.refData.id===ref.id&&(ref.kind!=='model'||(it.refData.kind==='model'&&it.refData.connection===ref.connection)))
-      if(!item){setMentionError('引用目标已失效，请删除标签后重新选择');return false}
-      if(!selectedRefs.current.has(raw)) {setMentionError('请点击从草稿或剪贴板恢复的引用标签，核对后点确定');return false}
+    for (const { ref, raw } of references(input)) {
+      const item = referenceItems.find(
+        (it) =>
+          it.refData?.kind === ref.kind &&
+          it.refData.id === ref.id &&
+          (ref.kind !== 'model' || (it.refData.kind === 'model' && it.refData.connection === ref.connection)),
+      )
+      if (!item) {
+        setMentionError('引用目标已失效，请删除标签后重新选择')
+        return false
+      }
+      if (!selectedRefs.current.has(raw)) {
+        setMentionError('请点击从草稿或剪贴板恢复的引用标签，核对后点确定')
+        return false
+      }
     }
     setMentionError('')
     // Parse all @mentions (skills, sources, folders)

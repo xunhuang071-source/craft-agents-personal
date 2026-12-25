@@ -319,7 +319,7 @@ export interface SessionToolContext {
   archiveSession?(sessionId: string, archived: boolean): void | Promise<void>;
 
   /** Get detailed info about a session. Defaults to current session if no ID given. Injected by backend. */
-  getSessionInfo?(sessionId?: string): SessionInfo | null;
+  getSessionInfo?(sessionId?: string, query?: string, offset?: number): SessionInfo | null;
 
   /** List sessions in the workspace with pagination. Injected by backend. */
   listSessions?(options?: ListSessionsOptions): ListSessionsResult;

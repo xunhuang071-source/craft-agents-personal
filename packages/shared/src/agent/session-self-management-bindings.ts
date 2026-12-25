@@ -156,7 +156,7 @@ export function attachSessionSelfManagementBindings(
     get() {
       const fn = getSessionScopedToolCallbacks(sessionId)?.getSessionInfoFn;
       if (!fn) return undefined;
-      return (sid?: string) => fn(sid ?? sessionId);
+      return (sid?: string, query?:string, offset?:number) => query === undefined ? fn(sid ?? sessionId) : fn(sid ?? sessionId,query,offset);
     },
     configurable: true,
     enumerable: true,

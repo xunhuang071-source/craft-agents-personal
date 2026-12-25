@@ -387,6 +387,10 @@ export class AntigravityAgent extends BaseAgent {
       const info = callbacks?.getSessionInfoFn?.();
       if (!info) return denied;
       if (name === 'mcp__session__get_session_info') {
+        if (typeof input.referenceQuery==='string' && typeof input.sessionId==='string') {
+          const page=callbacks?.getSessionInfoFn?.(input.sessionId,input.referenceQuery,Number(input.referenceOffset??0));
+          return page ? {content: JSON.stringify(page),isError:false}:denied;
+        }
         if (input.sessionId !== undefined && input.sessionId !== this._sessionId) return denied;
         return { content: JSON.stringify(info), isError: false };
       }

@@ -256,3 +256,19 @@ test('source activation must recheck its guide and disabled tools cannot run',as
     expect((await callSource()).content).toBe('Fixture data');
   });
 });
+
+test('ACP session info forwards reference queries only through the bound host', async()=>{
+  await testSource(async({agent})=>{
+    const sid=agent['_sessionId']; const tool='mcp__session__get_session_info';
+    mergeSessionScopedToolCallbacks(sid,{getSessionInfoFn:(id,q,offset)=>{
+      if(id && !(id==='granted'&&q==='selected'&&offset===2))return null;
+      return {id:id??sid,name:'sample',labels:[],status:'read',createdAt:1,permissionMode:'safe',isActive:true};
+    }});
+    try{
+      const query=(sessionId:string)=>agent['executeCraftTool'](tool,{sessionId,referenceQuery:'selected',referenceOffset:2});
+      expect((await query('granted')).isError).toBe(false);
+      expect((await query('unrelated')).isError).toBe(true);
+      expect((await agent['executeCraftTool'](tool,{sessionId:'granted'})).isError).toBe(true);
+    }finally{unregisterSessionScopedToolCallbacks(sid)}
+  });
+});
