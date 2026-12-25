@@ -1,3 +1,4 @@
+import { ReadingSpacer } from '../ChatReading'
 import { ReferenceEditor } from '@/components/ui/reference-editor'
 import { decodeReference, encodeReference, references, type Reference } from '@craft-agent/shared/mentions'
 import { useAtomValue } from 'jotai'
@@ -2205,7 +2206,7 @@ export function FreeFormInput({
               <ChevronUp className="h-4 w-4" />
             </button>
           ) : (
-            <div className="flex-1" />
+            <ReadingSpacer />
           )}
 
           {/* Right side: Model + Send - never shrink so they're always visible */}

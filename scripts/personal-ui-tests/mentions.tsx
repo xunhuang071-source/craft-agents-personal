@@ -13,6 +13,7 @@ import '../../apps/electron/src/renderer/index.css'
 setupI18n([initReactI18next]).changeLanguage('zh-CN')
 Object.assign(window, {
   electronAPI: {
+    readPreferences: async () => ({}),
     getRuntimeEnvironment: () => 'electron',
     getSendMessageKey: async () => 'enter',
     getAutoCapitalisation: async () => false,
@@ -92,7 +93,7 @@ function Fixture() {
   )
 }
 if (!location.search) createRoot(document.getElementById('root')!).render(<Fixture />)
-if (location.search === '?full')
+if (location.search === '?full' || location.search === '?reading')
   void (async () => {
     const { EscapeInterruptProvider } = await import(
       '../../apps/electron/src/renderer/context/EscapeInterruptContext'
@@ -135,21 +136,73 @@ if (location.search === '?full')
     const el = document.createElement('div')
     el.style.cssText = 'position:fixed;bottom:40px;width:600px;left:80px'
     document.body.appendChild(el)
+    const reading = location.search === '?reading'
+    const { ChatDisplay } = reading
+      ? await import('../../apps/electron/src/renderer/components/app-shell/ChatDisplay')
+      : ({} as any)
+    if (reading) el.style.cssText = 'position:fixed;inset:0'
+    const { NavigationContext } = await import('../../apps/electron/src/renderer/contexts/NavigationContext')
+    const { ThemeProvider } = await import('../../apps/electron/src/renderer/context/ThemeContext')
+    const { FocusProvider } = await import('../../apps/electron/src/renderer/context/FocusContext')
+    function ReadingFixture() {
+      const [id, switchTo] = React.useState('A')
+      const [count, grow] = React.useState(60)
+      const [draft, edit] = React.useState('')
+      const [query, findText] = React.useState('')
+      Object.assign(window, { switchTo, grow, findText })
+      const messages = Array.from({ length: count }, (_, i) => ({
+        id: id + i,
+        role: 'user',
+        content: `${id} 消息 ${i} 测试长对话`,
+        timestamp: 1000 + i,
+      }))
+      return (
+        <ChatDisplay
+          searchQuery={query}
+          session={{
+            id,
+            workspaceId: 'fixture',
+            messages,
+            isProcessing: false,
+            model: 'astra',
+            llmConnection: 'demo',
+          }}
+          workspaceId="fixture"
+          currentModel="astra"
+          onSendMessage={() => grow(count + 1)}
+          onInputChange={edit}
+          inputValue={draft}
+          onOpenFile={() => {}}
+          onOpenUrl={() => {}}
+          onModelChange={() => {}}
+        />
+      )
+    }
     createRoot(el).render(
       <TooltipProvider>
         <DismissibleLayerProvider>
           <EscapeInterruptProvider>
             <AppShellProvider value={ctx as any}>
-              <FreeFormInput
-                currentModel="astra"
-                currentConnection="demo"
-                sessionId="current"
-                workspaceId="fixture"
-                onModelChange={() => {}}
-                onSubmit={(text) => {
-                  ;(window as any).sent = text
-                }}
-              />
+              {reading ? (
+                <NavigationContext.Provider value={{ navigate: () => {} } as any}>
+                  <ThemeProvider>
+                    <FocusProvider>
+                      <ReadingFixture />
+                    </FocusProvider>
+                  </ThemeProvider>
+                </NavigationContext.Provider>
+              ) : (
+                <FreeFormInput
+                  currentModel="astra"
+                  currentConnection="demo"
+                  sessionId="current"
+                  workspaceId="fixture"
+                  onModelChange={() => {}}
+                  onSubmit={(text) => {
+                    ;(window as any).sent = text
+                  }}
+                />
+              )}
             </AppShellProvider>
           </EscapeInterruptProvider>
         </DismissibleLayerProvider>

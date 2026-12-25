@@ -1,0 +1,51 @@
+.reading-spacer {
+  position: relative;
+  margin-block: -8px;
+  align-self: stretch;
+  color: var(--foreground);
+}
+[data-can-jump] .reading-spacer:hover {
+  cursor: var(--rest, pointer);
+}
+.reading-spacer::before {
+  content: '';
+  position: absolute;
+  inset: -1px 0 auto;
+  height: 1px;
+  pointer-events: none;
+  background: radial-gradient(ellipse 110px 3px at var(--spot, 50%) center, var(--accent), transparent);
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+[data-can-jump] .reading-spacer:hover::before {
+  opacity: 0.55;
+}
+.reading-spacer.reading-pulse {
+  animation: reading-land 100ms step-end;
+}
+.reading-spacer.reading-pulse::before {
+  animation: reading-bloom 360ms ease-out;
+  transform-origin: var(--spot, 50%) center;
+}
+@keyframes reading-land {
+  from {
+    cursor: var(--land, pointer);
+  }
+}
+@keyframes reading-bloom {
+  from {
+    opacity: 0.55;
+  }
+  22% {
+    opacity: 0.9;
+  }
+  to {
+    transform: scaleX(1.65);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reading-spacer::before {
+    transition: none;
+  }
+}
