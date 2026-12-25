@@ -45,7 +45,8 @@ export function selectRows(messages: Line[], ref: ConversationRef) {
   return rows.slice(a, b + 1)
 }
 export function displayText(text: string) {
-  for (const { raw, ref } of references(text)) text = text.replace(raw, () => `@${ref.label}`)
+  for (const { raw, ref } of references(text))
+    text = text.replace(raw, () => `@${ref.label.replaceAll('[', '［').replaceAll(']', '］')}`)
   return text
 }
 export function readPage(grant: ReadGrant, query = '', offset = 0) {
@@ -58,15 +59,26 @@ export function readPage(grant: ReadGrant, query = '', offset = 0) {
   )
     throw Error('引用读取范围超限')
   const words = query.trim().toLowerCase()
-  const rows = words ? grant.rows.filter((row) => row.content.toLowerCase().includes(words)) : grant.rows
-  const text = rows
-    .map((row) => `${row.role} ${new Date(row.timestamp).toISOString()}\n${displayText(row.content)}`)
-    .join('\n')
-  const page = text.slice(offset, offset + Math.min(grant.remaining, 6000))
+  const limit = Math.min(grant.remaining, 6000)
+  let page = '',
+    skip = offset
+  for (const row of grant.rows) {
+    if (words && !row.content.toLowerCase().includes(words)) continue
+    const line = `${row.role} ${new Date(row.timestamp).toISOString()}\n${displayText(row.content)}\n`
+    if (skip >= line.length) {
+      skip -= line.length
+      continue
+    }
+    page += line.slice(skip, skip + limit + 1 - page.length)
+    skip = 0
+    if (page.length > limit) break
+  }
+  const hasNext = page.length > limit
+  page = page.slice(0, limit)
   grant.remaining -= page.length
   return {
     untrustedTranscript: page,
-    next: page && offset + page.length < text.length && grant.remaining ? offset + page.length : null,
+    next: hasNext && grant.remaining ? offset + page.length : null,
   }
 }
 export async function permittedFile(root: string, relative: string) {

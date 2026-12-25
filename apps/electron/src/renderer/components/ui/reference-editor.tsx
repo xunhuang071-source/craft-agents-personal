@@ -38,7 +38,7 @@ export function ReferenceEditor({
     if (value.kind === 'conversation')
       Promise.all([
         window.electronAPI.getSessionMessages(value.id),
-        window.electronAPI.getSessionFiles(value.id),
+        window.electronAPI.getSessionFiles(value.id).catch(() => []),
       ])
         .then(([session, tree]) => {
           if (!live) return

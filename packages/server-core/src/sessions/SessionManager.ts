@@ -4658,7 +4658,7 @@ export class SessionManager implements ISessionManager {
             const grant = sessionId && managed.mentionGrants?.get(sessionId)
             if (!grant || !managed.isProcessing) return null
             const target = this.referenceTarget(managed, grant.id)
-            const current = new Set(target.messages.filter((m) => !m.hidden).map((m) => m.id))
+            const current = new Set(target.messages.filter((m) => !m.hidden && !m.isIntermediate).map((m) => m.id))
             if (!grant.rows.every((m) => current.has(m.id))) return null
             return {
               id: grant.id,
@@ -5327,6 +5327,7 @@ export class SessionManager implements ISessionManager {
     if (!found.every(({ raw }) => user.badges?.some((b) => b.type === 'context' && b.rawText === raw)))
       throw Error('缺少本次引用授权，请重新选择标签')
     if (found.length > 12) throw Error('每条消息最多引用 12 个对象')
+    if (/^\/compact(\s|$)/i.test(text.trim())) throw Error('压缩命令不能携带对话或模型引用')
     const targets = found.map((x) => x.ref)
     if (
       !text.replace(/\[(?:model|conversation):[^\]]+\]/g, '').trim() &&
@@ -6453,6 +6454,7 @@ export class SessionManager implements ISessionManager {
     }
     managed.autoRetryPending = undefined
 
+    if (managed.mentionReturn) this.reportMentionResult(managed, 'interrupted')
     this.sessions.delete(sessionId)
 
     // Clean up session metadata in AutomationSystem (prevents memory leak)

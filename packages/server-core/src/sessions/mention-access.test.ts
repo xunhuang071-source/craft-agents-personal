@@ -149,21 +149,54 @@ test('Pi forwards the authorized query and offset unchanged', async () => {
   }
 })
 
-test('explicit contact is admitted once and a copied marker alone cannot dispatch',async()=>{
- const {sm,owner,run}=fixture(); const deliveries:string[]=[]
- sm.admitMessage=async(id:string)=>{deliveries.push(id);return {outcome:'queued'}}
- const send={...ref,send:true}
- await expect(sm.prepareMentions(owner,{}, {id:'untrusted'},encodeReference(send),()=>true)).rejects.toThrow()
- await run(send);await run(send);expect(deliveries).toEqual(['other'])
+test('explicit contact is admitted once and a copied marker alone cannot dispatch', async () => {
+  const { sm, owner, run } = fixture()
+  const deliveries: string[] = []
+  sm.admitMessage = async (id: string) => {
+    deliveries.push(id)
+    return { outcome: 'queued' }
+  }
+  const send = { ...ref, send: true }
+  await expect(
+    sm.prepareMentions(owner, {}, { id: 'untrusted' }, encodeReference(send), () => true),
+  ).rejects.toThrow()
+  await run(send)
+  await run(send)
+  expect(deliveries).toEqual(['other'])
 })
 
-test('two children return one batch, interrupted child contributes no stale text',()=>{
- const {sm,owner,other}=fixture();const answers:string[]=[]
- sm.sendMessage=async(_id:string,message:string)=>answers.push(message)
- const batch=new Map([['a',''],['b','']]);other.parentSessionId=owner.id
- other.mentionReturn={parent:owner.id,batch,key:'a'}
- sm.reportMentionResult(other,'complete','1');expect(answers).toHaveLength(0)
- const second={...other,id:'second',mentionReturn:{parent:owner.id,batch,key:'b'}}
- sm.reportMentionResult(second,'interrupted','3');sm.reportMentionResult(second,'complete','3')
- expect(answers).toHaveLength(1);expect(answers[0]).toContain('selected');expect(answers[0]).toContain('interrupted');expect(answers[0]).not.toContain('last')
+test('two children return one batch, interrupted child contributes no stale text', () => {
+  const { sm, owner, other } = fixture()
+  const answers: string[] = []
+  sm.sendMessage = async (_id: string, message: string) => answers.push(message)
+  const batch = new Map([
+    ['a', ''],
+    ['b', ''],
+  ])
+  other.parentSessionId = owner.id
+  other.mentionReturn = { parent: owner.id, batch, key: 'a' }
+  sm.reportMentionResult(other, 'complete', '1')
+  expect(answers).toHaveLength(0)
+  const second = { ...other, id: 'second', mentionReturn: { parent: owner.id, batch, key: 'b' } }
+  sm.reportMentionResult(second, 'interrupted', '3')
+  sm.reportMentionResult(second, 'complete', '3')
+  expect(answers).toHaveLength(1)
+  expect(answers[0]).toContain('selected')
+  expect(answers[0]).toContain('interrupted')
+  expect(answers[0]).not.toContain('last')
+})
+
+test('pages continue without gaps and never return more than the grant budget', () => {
+  const grant = {
+    id: 'other',
+    files: [],
+    remaining: 24000,
+    rows: [{ ...rows[0]!, content: 'z'.repeat(30000) }],
+  }
+  for (let page = 0; page < 4; page++) {
+    const result = readPage(grant, '', page * 6000)
+    expect(result.untrustedTranscript.length).toBe(6000)
+    expect(result.next).toBe(page === 3 ? null : (page + 1) * 6000)
+  }
+  expect(() => readPage(grant)).toThrow()
 })
