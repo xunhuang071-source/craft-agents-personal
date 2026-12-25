@@ -22,6 +22,8 @@ import type { AcpParams } from './acp-transport.ts';
 import { antigravityEnvironment, antigravityProfileDirectory } from './cli-profile.ts';
 import { antigravityTurnToolHints, listAntigravityTools, searchAntigravityTools } from './tool-directory.ts';
 
+import { assistantFailure, failure, safeInput, toolOutput, TurnBarrier, type ToolState } from './turn.ts';
+
 export class AntigravityAgent extends BaseAgent {
   protected backendName = 'Antigravity ACP';
   protected override _supportsBranching = false;
@@ -32,7 +34,12 @@ export class AntigravityAgent extends BaseAgent {
   private queue?: EventQueue;
   private turnCancelled = false;
   private pendingApprovals = new Map<string, (value: boolean) => void>();
-  private activeTools = new Map<string, { name: string; kind?: string; readPath?: string }>();
+  private activeTools = new Map<string, ToolState>();
+  private finishedTools = new Set<string>();
+  private barrier = new TurnBarrier();
+  private lastActivity = 0;
+  private thinking = false;
+  private settling = false;
   private turnHadText = false;
   private providerMessageId?: string;
   private assistantSegment?: { id: string; text: string };
@@ -66,6 +73,13 @@ export class AntigravityAgent extends BaseAgent {
   async abort(): Promise<void> {
     if (!this.queue) return;
     this.turnCancelled = true;
+    this.barrier.touch();
+    if (this.settling) {
+      const session = this.session;
+      this.session = undefined;
+      this.connectionGeneration++;
+      void session?.close();
+    }
     for (const settle of this.pendingApprovals.values()) settle(false);
     await this.session?.cancel();
   }
@@ -73,6 +87,7 @@ export class AntigravityAgent extends BaseAgent {
   forceAbort(_reason: AbortReason): void { void this.abort(); }
 
   override destroy(): void {
+    void this.abort();
     void this.session?.close();
     void this.poolServer?.stop();
     for (const settle of this.pendingApprovals.values()) settle(false);
@@ -101,6 +116,16 @@ export class AntigravityAgent extends BaseAgent {
     this.compactionState = 'idle';
     this.waitForPostCompactionStep = false;
     this.activeTools.clear();
+    this.finishedTools.clear();
+    this.thinking = false;
+    this.lastActivity = Date.now();
+    queue.enqueue({ type: 'status', message: this.session ? '正在发送消息' : '正在连接 Antigravity' });
+    const watchdog = setInterval(() => {
+      const seconds = Math.floor((Date.now() - this.lastActivity) / 1000);
+      if (seconds < 30 || this.turnCancelled) return;
+      const state = this.pendingApprovals.size ? '等待授权' : this.activeTools.size ? '等待工具结果' : '等待 CLI 响应';
+      queue.enqueue({ type: 'status', message: `${state}，${seconds} 秒未收到更新，可停止任务` });
+    }, 15000);
     let problem: Error | undefined;
     const work = this.runTurn(message, attachments, options).catch(error => {
       problem = error instanceof Error ? error : new Error(String(error));
@@ -109,6 +134,7 @@ export class AntigravityAgent extends BaseAgent {
       this.session = undefined;
       void session?.close();
     }).finally(() => {
+      clearInterval(watchdog);
       this.finishAssistantSegment();
       if ((problem || this.turnCancelled) && this.turnHadText) {
         queue.enqueue({ type: 'info', message: 'This response is incomplete.', persist: true });
@@ -117,7 +143,7 @@ export class AntigravityAgent extends BaseAgent {
       if (this.manualCompaction && this.compactionState !== 'completed') {
         queue.enqueue({ type: 'compaction_failed' });
       }
-      if (problem && !this.turnCancelled) queue.enqueue({ type: 'error', message: problem.message });
+      if (problem && !this.turnCancelled) queue.enqueue({ type: 'error', message: failure(problem.message) });
       queue.enqueue({ type: 'complete' });
       queue.complete();
     });
@@ -131,7 +157,20 @@ export class AntigravityAgent extends BaseAgent {
   }
 
   private async runTurn(message: string, attachments?: FileAttachment[], options?: ChatOptions): Promise<void> {
-    const session = this.session ??= await this.openProviderSession();
+    if (this.session?.failure) {
+      void this.session.close();
+      this.session = undefined;
+    }
+    if (!this.session) {
+      try { this.session = await this.openProviderSession(); }
+      catch (error) {
+        // Retry only the handshake, never a dispatched prompt or tool call.
+        if (this.turnCancelled || !/closed|did not respond|ECONN|EPIPE/i.test(String(error))) throw error;
+        this.queue?.enqueue({ type: 'status', message: '连接中断，正在重新连接原会话' });
+        this.session = await this.openProviderSession();
+      }
+    }
+    const session = this.session;
     if (this.turnCancelled) return;
     if (this.getModel()) await session.choose('model', this.getModel());
     const level = options?.thinkingOverride ?? this.getThinkingLevel();
@@ -171,6 +210,17 @@ export class AntigravityAgent extends BaseAgent {
       const { stopReason } = await session.prompt(content);
       if (this.turnCancelled) return;
       if (stopReason !== 'end_turn') throw new Error(`Antigravity ended the response (${stopReason}).`);
+      const blocked = () => !session.failure && (this.pendingApprovals.size > 0 || this.compactionState === 'in_progress' ||
+        [...this.activeTools.values()].some(tool => tool.foreground));
+      if (blocked()) {
+        this.settling = true;
+        try { await this.barrier.settle(blocked, () => this.turnCancelled || !!session.failure); }
+        finally { this.settling = false; }
+        if (session.failure) throw session.failure;
+        if (this.turnCancelled) return;
+      }
+      const final = this.assistantSegment?.text;
+      if (final && assistantFailure(final)) throw new Error(final);
       // agy 1.5.27 can finish /compact without a separate compaction_update.
       // A normal prompt end does not confirm how much history was compressed.
       if (this.manualCompaction && this.supportsCompact && this.compactionState === 'idle') {
@@ -383,6 +433,8 @@ export class AntigravityAgent extends BaseAgent {
   }
 
   private receiveUpdate(update: AcpParams): void {
+    this.lastActivity = Date.now();
+    this.barrier.touch();
     const queue = this.queue;
     if (update.sessionUpdate === 'available_commands_update' && Array.isArray(update.availableCommands)) {
       this.supportsCompact = update.availableCommands.some(command => command?.name === 'compact');
@@ -405,6 +457,12 @@ export class AntigravityAgent extends BaseAgent {
     }
     if (update.sessionUpdate === 'agent_message_chunk' || update.sessionUpdate === 'agent_thought_chunk' ||
         update.sessionUpdate === 'tool_call') this.waitForPostCompactionStep = false;
+    if (update.sessionUpdate === 'agent_thought_chunk') {
+      if (!this.thinking) queue.enqueue({ type: 'status', message: 'Antigravity 正在思考' });
+      this.thinking = true;
+      return;
+    }
+    this.thinking = false;
     const content = update.content as { type?: string; text?: string } | undefined;
     if (update.sessionUpdate === 'agent_message_chunk' && content?.type === 'text' && content.text) {
       const messageId = typeof update.messageId === 'string' ? update.messageId : undefined;
@@ -416,18 +474,21 @@ export class AntigravityAgent extends BaseAgent {
       queue.enqueue({ type: 'text_delta', text: content.text, turnId: segment.id });
       return;
     }
+    if (update.sessionUpdate !== 'tool_call' && update.sessionUpdate !== 'tool_call_update') return;
     const id = update.toolCallId;
-    if (typeof id !== 'string') return;
-    if (update.sessionUpdate === 'tool_call' && !this.activeTools.has(id)) {
-      this.finishAssistantSegment();
-      const toolName = typeof update.title === 'string' ? update.title : 'Antigravity tool';
-      const input = (update.rawInput ?? {}) as Record<string, unknown>;
-      this.activeTools.set(id, { name: toolName });
-      queue.enqueue({ type: 'tool_start', toolName, toolUseId: id, input });
-    }
-    const tool = this.activeTools.get(id);
-    if (!tool) return;
+    if (typeof id !== 'string' || this.finishedTools.has(id)) return;
+    const previous = this.activeTools.get(id);
+    const tool: ToolState = previous ?? { name: 'Antigravity tool', input: {}, foreground: true, result: '' };
+    if (typeof update.title === 'string') tool.name = update.title;
     if (typeof update.kind === 'string') tool.kind = update.kind;
+    if (update.rawInput && typeof update.rawInput === 'object') Object.assign(tool.input, update.rawInput);
+    tool.foreground = tool.input.IsDaemon !== true && !(tool.name === 'schedule' &&
+      typeof tool.input.CronExpression === 'string' && tool.input.CronExpression.trim());
+    tool.result = toolOutput(update) || tool.result;
+    this.activeTools.set(id, tool);
+    if (!previous) this.finishAssistantSegment();
+    if (!previous || update.rawInput) queue.enqueue({ type: 'tool_start', toolName: tool.name, toolUseId: id, input: safeInput(tool.input) });
+    if (update.status === 'in_progress' && !update.rawInput) queue.enqueue({ type: 'status', message: `正在执行 ${tool.name}` });
     if (tool.kind === 'read') {
       // agy can supply the file location when the tool starts or in a later update.
       const location = Array.isArray(update.locations)
@@ -439,9 +500,10 @@ export class AntigravityAgent extends BaseAgent {
     }
     if (update.status === 'completed' || update.status === 'failed' || update.status === 'cancelled') {
       this.activeTools.delete(id);
+      this.finishedTools.add(id);
       if (tool.readPath && update.status === 'completed') this.prerequisiteManager.trackReadTool({ file_path: tool.readPath });
       queue.enqueue({ type: 'tool_result', toolName: tool.name, toolUseId: id,
-        result: update.status === 'cancelled' ? 'Cancelled by Antigravity.' : '', isError: update.status !== 'completed' });
+        result: update.status === 'cancelled' ? 'Cancelled by Antigravity.' : tool.result || (update.status === 'failed' ? '工具执行失败，未返回错误详情' : '工具执行完成，未返回正文'), isError: update.status !== 'completed' });
     }
   }
 }

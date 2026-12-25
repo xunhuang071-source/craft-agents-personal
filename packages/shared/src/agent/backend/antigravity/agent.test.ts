@@ -151,3 +151,36 @@ test('ACP discovers and reports to current owner only, preserving queue and perm
     } finally { unregisterSessionScopedToolCallbacks(sid); }
   });
 });
+
+test('tool snapshots survive a late completion, suppress duplicates and redact credentials', async () => {
+  await testSource(async ({agent}) => {
+    const update = (params: Record<string, unknown>) => agent['receiveUpdate']({ sessionUpdate: 'tool_call_update', toolCallId: 't', ...params });
+    update({title:'lookup', status:'in_progress', rawInput:{password:'do-not-store'}, content:[{type:'content',content:{type:'text',text:'answer=42 token=hidden'}}]});
+    update({status:'completed'});
+    update({status:'completed'});
+    const queue = agent['queue']!;
+    queue.complete();
+    const events = await Array.fromAsync(queue.drain());
+    expect(events.filter(e=>e.type==='tool_result')).toHaveLength(1);
+    expect(JSON.stringify(events)).toContain('answer=42');
+    expect(JSON.stringify(events)).not.toMatch(/do-not-store|hidden/);
+  });
+});
+
+test('end_turn does not close the queue before the foreground tool and trailing text', async () => {
+  await testSource(async ({agent}) => {
+    const session = {prompt:async()=>{
+      agent['receiveUpdate']({sessionUpdate:'tool_call',toolCallId:'a',title:'read',status:'in_progress'});
+      setTimeout(()=>{
+        agent['receiveUpdate']({sessionUpdate:'tool_call_update',toolCallId:'a',status:'completed',rawOutput:'late result'});
+        agent['receiveUpdate']({sessionUpdate:'agent_message_chunk',content:{type:'text',text:'late reply'}});
+      }, 20);
+      return {stopReason:'end_turn'};
+    }};
+    await agent['sendPrompt'](session as never, []);
+    const queue=agent['queue']!; queue.complete();
+    const events=await Array.fromAsync(queue.drain());
+    expect(events.map(e=>e.type)).toEqual(['tool_start','status','tool_result','text_delta']);
+    expect(JSON.stringify(events)).toContain('late result');
+  });
+});

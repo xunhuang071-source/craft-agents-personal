@@ -29,6 +29,7 @@ try {
     let firstTextMs: number | null = null;
     let firstToolMs: number | null = null;
     let error = false;
+    let toolResults = 0;
     let timeout = false;
     let answer = '';
     let occupancyReported = false;
@@ -44,6 +45,8 @@ try {
           firstToolMs ??= elapsed;
           const path = event.input.Path ?? event.input.AbsolutePath;
           if (typeof path === 'string' && Object.hasOwn(files, basename(path))) reads.add(basename(path));
+        } else if (event.type === 'tool_result' && !event.isError && /ORANGE|VIOLET|GREEN/.test(event.result)) {
+          toolResults++;
         } else if (event.type === 'context_usage') {
           occupancyReported ||= event.contextUsage.usedTokens !== null;
         } else if (event.type === 'error' || event.type === 'typed_error') {
@@ -53,7 +56,7 @@ try {
     } finally { clearTimeout(timer); }
     const returnedExpected = scenario.expected.test(answer.trim());
     console.log(JSON.stringify({ label, case: scenario.case, firstTextMs, firstToolMs,
-      finishedMs: Math.round(performance.now() - started), reads: reads.size, occupancyReported,
+      finishedMs: Math.round(performance.now() - started), reads: reads.size, toolResults, occupancyReported,
       success: !error && !timeout && returnedExpected && (scenario.case !== 'three-reads' || reads.size === 3), timeout }));
   }
 } finally {

@@ -42,6 +42,8 @@ export class AntigravitySession {
   private readonly transport: AntigravityTransport;
   private requests = new AbortController();
   private configOptions: ConfigOption[] = [];
+  private images = true;
+  get failure() { return this.transport.failure; }
   private _id?: string;
   private activeTurn?: Promise<{ stopReason: string }>;
   private cancelling?: Promise<void>;
@@ -92,6 +94,7 @@ export class AntigravitySession {
   async prompt(prompt: AntigravityContent[]): Promise<{ stopReason: string }> {
     if (this.closing) throw new Error('Antigravity session is closing.');
     if (this.activeTurn) throw new Error('Antigravity is already responding.');
+    if (!this.images && prompt.some(block => block.type === 'image')) throw new Error('当前 CLI 不支持图片附件');
     this.activeTurn = this.transport.request('session/prompt', { sessionId: this.id, prompt }, 0);
     try {
       return await this.activeTurn;
@@ -143,19 +146,22 @@ export class AntigravitySession {
   }
 
   private async initialize(): Promise<void> {
-    const info = await this.transport.request<{ protocolVersion: number }>('initialize', {
+    const info = await this.transport.request<{ protocolVersion: number; agentCapabilities?: { loadSession?: boolean; sessionCapabilities?: { resume?: unknown }; promptCapabilities?: { image?: boolean }; _meta?: { antigravity?: { systemPrompt?: { append?: boolean } } } } }>('initialize', {
       protocolVersion: 1,
       clientInfo: { name: 'craft-agents', title: 'Craft Agents', version: this.config.appVersion },
       clientCapabilities: {},
     });
     if (info?.protocolVersion !== 1) throw new Error('Unsupported Antigravity ACP version.');
     const { cwd, previousSessionId, mcpServers, additionalDirectories, systemPrompt } = this.config;
-    const result = await this.transport.request<SessionResponse>(previousSessionId ? 'session/resume' : 'session/new', {
+    const caps = info.agentCapabilities;
+    this.images = caps?.promptCapabilities?.image !== false;
+    const restore = caps?.sessionCapabilities?.resume || !caps?.loadSession ? 'session/resume' : 'session/load';
+    const result = await this.transport.request<SessionResponse>(previousSessionId ? restore : 'session/new', {
       cwd,
       mcpServers: mcpServers ?? [],
       ...(previousSessionId ? { sessionId: previousSessionId } : {}),
       ...(additionalDirectories?.length ? { additionalDirectories } : {}),
-      ...(systemPrompt ? { _meta: { antigravity: { systemPrompt: { append: systemPrompt } } } } : {}),
+      ...(systemPrompt && caps?._meta?.antigravity?.systemPrompt?.append !== false ? { _meta: { antigravity: { systemPrompt: { append: systemPrompt } } } } : {}),
     }, 65_000);
     this._id = previousSessionId ?? result?.sessionId;
     if (!this._id) throw new Error('Antigravity did not return a session ID.');

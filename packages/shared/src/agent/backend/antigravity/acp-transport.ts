@@ -4,6 +4,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { accessSync, constants } from 'node:fs';
 
+import { preview } from './turn.ts';
+
 export type AcpParams = Record<string, unknown>;
 export type AcpHandler = (method: string, params: AcpParams) => Promise<unknown> | unknown;
 
@@ -57,6 +59,8 @@ export class AntigravityTransport {
     frames.on('line', line => this.receive(line));
   }
 
+  get failure(): Error | undefined { return this.endReason; }
+
   request<T>(method: string, params: AcpParams, timeoutMs = 30_000): Promise<T> {
     if (this.endReason) return Promise.reject(this.endReason);
     const id = ++this.nextId;
@@ -107,12 +111,12 @@ export class AntigravityTransport {
       if (!pending) return;
       this.pending.delete(frame.id);
       clearTimeout(pending.timer);
-      const error = frame.error as { code?: number } | undefined;
+      const error = frame.error as { code?: number; message?: string } | undefined;
       if (error) {
         const code = error.code ?? -32603;
         pending.reject(new AcpError(code, code === -32000
           ? 'Antigravity requires sign-in. Sign in with the official agy CLI.'
-          : `Antigravity rejected the ACP request (${code}).`));
+          : `Antigravity rejected the ACP request (${code}). ${preview(error.message ?? '', 500)}`));
       } else {
         pending.resolve(frame.result);
       }
