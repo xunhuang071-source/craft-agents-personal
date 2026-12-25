@@ -184,3 +184,28 @@ test('end_turn does not close the queue before the foreground tool and trailing 
     expect(JSON.stringify(events)).toContain('late result');
   });
 });
+
+test('Craft child dispatch uses the host and rejects malformed requests and safe mode', async () => {
+  await testSource(async ({agent}) => {
+    const calls:string[]=[];
+    agent.onSpawnSession=async request=>{calls.push(request.prompt); return {sessionId:'child-1'} as never;};
+    const spawn=(args:Record<string, unknown>)=>agent['executeCraftTool'](callTool,{name:'mcp__session__spawn_session',arguments:args});
+    expect((await spawn({prompt:'check',permissionMode:'invalid'})).isError).toBe(true);
+    expect((await spawn({prompt:'check'})).content).toContain('child-1');
+    agent.setPermissionMode('safe');
+    expect((await spawn({prompt:'denied'})).isError).toBe(true);
+    expect(calls).toEqual(['check']);
+  });
+});
+
+test('background task listing is limited to the current session and its own children',async()=>{
+  await testSource(async ({agent})=>{
+    const sid=agent['_sessionId'];
+    mergeSessionScopedToolCallbacks(sid,{listBackgroundTasksFn:()=>[]});
+    try {
+      const list=(sessionId:string)=>agent['executeCraftTool']('mcp__session__list_background_tasks',{sessionId});
+      expect((await list(sid)).isError).toBe(false);
+      expect((await list('foreign')).isError).toBe(true);
+    } finally {unregisterSessionScopedToolCallbacks(sid);}
+  });
+});

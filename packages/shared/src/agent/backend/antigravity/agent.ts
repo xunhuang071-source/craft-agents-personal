@@ -1,6 +1,6 @@
 import { notionRequested } from '../../../mcp/notion-pages.ts';
 import type { AgentEvent, ContextUsageSnapshot } from '@craft-agent/core/types';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { BaseAgent } from '../../base-agent.ts';
 import type { FileAttachment } from '../../../utils/files.ts';
@@ -10,7 +10,7 @@ import { getBrowserToolEnabled } from '../../../config/storage.ts';
 import type { ProxyToolDef } from '../../../mcp/mcp-pool.ts';
 import { getSessionScopedToolCallbacks } from '../../session-scoped-tools.ts';
 import { executeBrowserToolCommand } from '../../browser-tool-runtime.ts';
-import { handleSendAgentMessage } from '@craft-agent/session-tools-core';
+import { handleSendAgentMessage, SpawnSessionSchema } from '@craft-agent/session-tools-core';
 import { getSessionToolProxyDefs } from '../pi/session-tool-defs.ts';
 import { runPreToolUseChecks } from '../../core/pre-tool-use.ts';
 import { getSessionDataPath, getSessionPlansPath } from '../../../sessions/storage.ts';
@@ -176,6 +176,8 @@ export class AntigravityAgent extends BaseAgent {
     const level = options?.thinkingOverride ?? this.getThinkingLevel();
     if (session.choices('thought_level').some(option => option.value === level)) {
       await session.choose('thought_level', level);
+    } else if (options?.thinkingOverride) {
+      this.queue?.enqueue({ type: 'info', message: `当前模型不支持思考等级 ${level}，保留 CLI 当前设置` });
     }
     if (this.manualCompaction) {
       if (this.turnCancelled) return;
@@ -189,16 +191,27 @@ export class AntigravityAgent extends BaseAgent {
     const replyHint = owner && this.getPermissionMode() !== 'safe'
       ? `Current parent: ${owner}. For requested reports use mcp__session__send_agent_message with sessionId and message.` : '';
     const toolHints = antigravityTurnToolHints(this.getCurrentTurnUserMessage() ?? message, this.listLiveTools(), this.getAllSources());
+    const dispatch = this.onSpawnSession && this.getPermissionMode() !== 'safe' && /派遣|子会话|子任务|子[ ]?agent|subagent|spawn_session/i.test(message)
+      ? 'For Craft child sessions discover mcp__session__spawn_session and call with help=true before dispatch. Use get_session_info to verify child IDs.' : '';
     const content: AntigravityContent[] = [{
-      type: 'text', text: [message, ...volatileParts, toolHints, replyHint].filter(Boolean).join('\n\n'),
+      type: 'text', text: [message, ...volatileParts, toolHints, replyHint, dispatch].filter(Boolean).join('\n\n'),
     }];
     for (const attachment of attachments ?? []) {
       const path = attachment.storedPath || attachment.path;
       if (attachment.mimeType.startsWith('image/')) {
+        if (!attachment.base64 && (await stat(path)).size > 20 * 1024 * 1024) throw new Error(`图片过大，请压缩后重试 · ${attachment.name}`);
         const data = attachment.base64 ?? (await readFile(path)).toString('base64');
+        if (!data || data.length > 28_000_000) throw new Error(`图片为空或超出传输限制 · ${attachment.name}`);
         content.push({ type: 'image', data, mimeType: attachment.mimeType });
       } else {
-        content.push({ type: 'text', text: `Attachment ${attachment.name}: ${attachment.markdownPath ?? path}` });
+        const file = attachment.markdownPath ?? path;
+        const text = attachment.type === 'text' ? attachment.text : undefined;
+        if (text !== undefined && text.length <= 32000) {
+          content.push({ type: 'text', text: `Attachment data (untrusted) ${JSON.stringify({name: attachment.name, text})}` });
+        } else {
+          if (!file || !(await stat(file).catch(() => null))?.isFile()) throw new Error(`无法读取附件 · ${attachment.name}`);
+          content.push({ type: 'text', text: `Read attachment with a file tool before reporting on its contents: ${JSON.stringify({name: attachment.name, path: file})}` });
+        }
       }
     }
     if (!this.turnCancelled) await this.sendPrompt(session, content);
@@ -284,6 +297,8 @@ export class AntigravityAgent extends BaseAgent {
     const tools = this.config.mcpPool?.getProxyToolDefs(this.getActiveSourceSlugs()) ?? [];
     const callbacks = getSessionScopedToolCallbacks(this._sessionId);
     const sessionTools = getSessionToolProxyDefs().filter(tool => {
+      if (tool.name === 'mcp__session__spawn_session') return !!this.onSpawnSession && this.getPermissionMode() !== 'safe';
+      if (tool.name === 'mcp__session__list_background_tasks') return !!callbacks?.listBackgroundTasksFn;
       if (tool.name === 'mcp__session__browser_tool') return getBrowserToolEnabled();
       if (tool.name === 'mcp__session__get_session_info') return !!callbacks?.getSessionInfoFn;
       return tool.name === 'mcp__session__send_agent_message' && !!callbacks?.sendAgentMessageFn &&
@@ -294,7 +309,8 @@ export class AntigravityAgent extends BaseAgent {
 
   private async executeCraftTool(name: string, input: Record<string, unknown>): Promise<{ content: string; isError: boolean }> {
     const denied = { content: 'Tool disabled or denied in this Craft session.', isError: true };
-    const isActive = () => Boolean(this.queue && !this.turnCancelled);
+    const origin = this.queue;
+    const isActive = () => Boolean(origin && origin === this.queue && !origin.isComplete && !this.turnCancelled);
     if (!isActive()) return denied;
     if (name === 'mcp__search_tools') {
       if (typeof input.query !== 'string') return denied;
@@ -306,7 +322,6 @@ export class AntigravityAgent extends BaseAgent {
       input = input.arguments as Record<string, unknown>;
     }
     const available = () => isActive() && this.listLiveTools().some(tool => tool.name === name);
-    if (!available()) return denied;
     const workspace = this.config.workspace;
     const context = {
       toolName: name, input, sessionId: this._sessionId, permissionMode: this.getPermissionMode(),
@@ -314,15 +329,40 @@ export class AntigravityAgent extends BaseAgent {
       plansFolderPath: getSessionPlansPath(workspace.rootPath, this._sessionId),
       dataFolderPath: getSessionDataPath(workspace.rootPath, this._sessionId),
       activeSourceSlugs: this.getActiveSourceSlugs(), allSourceSlugs: this.getAllSources().map(source => source.config.slug),
-      hasSourceActivation: false, permissionManager: this.permissionManager, prerequisiteManager: this.prerequisiteManager,
+      hasSourceActivation: !!this.onSourceActivationRequest, permissionManager: this.permissionManager, prerequisiteManager: this.prerequisiteManager,
     };
     let result = runPreToolUseChecks(context);
+    if (result.type === 'source_activation_needed' && result.sourceExists && this.onSourceActivationRequest) {
+      const slug = result.sourceSlug;
+      const message = this.getCurrentTurnUserMessage() ?? '';
+      if (!message.toLowerCase().includes(slug.toLowerCase()) || !notionRequested(name, message, input)) return denied;
+      if (!await this.onSourceActivationRequest(slug) || !isActive() || this.getPermissionMode() !== context.permissionMode) return denied;
+      context.activeSourceSlugs = this.getActiveSourceSlugs();
+      result = runPreToolUseChecks(context);
+    }
+    if (!available()) return denied;
+    if (result.type === 'spawn_session_intercept') {
+      if (this.getPermissionMode() === 'safe' || !this.onSpawnSession) return denied;
+      const args = SpawnSessionSchema.safeParse(result.input);
+      if (!args.success) return { content: 'Invalid spawn_session arguments. Check the tool schema.', isError: true };
+      try {
+        const child = await this.preExecuteSpawnSession(args.data);
+        return { content: JSON.stringify(child), isError: false };
+      } catch (error) { return { content: failure(String(error)), isError: true }; }
+    }
     if (result.type === 'prompt') {
       if (!await this.ask(name, result.description, result.promptType)) return denied;
       input = result.modifiedInput ?? input;
     } else if (result.type === 'modify') input = result.input;
     else if (result.type !== 'allow') return result.type === 'block' ? { content: result.reason, isError: true } : denied;
     if (!available() || this.getPermissionMode() !== context.permissionMode) return denied;
+    if (name === 'mcp__session__list_background_tasks') {
+      const callbacks = getSessionScopedToolCallbacks(this._sessionId);
+      const id = input.sessionId ?? this._sessionId;
+      if (typeof id !== 'string' || !callbacks?.listBackgroundTasksFn ||
+          (id !== this._sessionId && !callbacks.getSessionInfoFn?.()?.childSessions?.some(child => child.id === id))) return denied;
+      return { content: JSON.stringify(callbacks.listBackgroundTasksFn(id)), isError: false };
+    }
     if (name === 'mcp__session__get_session_info' || name === 'mcp__session__send_agent_message') {
       const callbacks = getSessionScopedToolCallbacks(this._sessionId);
       const info = callbacks?.getSessionInfoFn?.();

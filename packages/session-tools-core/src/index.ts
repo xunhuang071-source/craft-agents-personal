@@ -258,6 +258,7 @@ export type {
 export {
   // Individual Zod schemas
   SubmitPlanSchema,
+  SpawnSessionSchema,
   ConfigValidateSchema,
   SkillValidateSchema,
   MermaidValidateSchema,
