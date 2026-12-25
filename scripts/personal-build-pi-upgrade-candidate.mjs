@@ -19,7 +19,7 @@ if (fs.existsSync(out) || out === '/Applications' || out.startsWith('/Applicatio
 }
 const baselinePath = lockArg ? path.resolve(lockArg) : path.join(root, 'docs/personal/baselines/wallee-v1.10.0.json')
 const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'))
-const sdkVersion = '1.9.0'
+const sdkVersion = JSON.parse(fs.readFileSync(path.join(root, 'packages/pi-agent-server/package.json'), 'utf8')).dependencies['@earendil-works/pi-coding-agent']
 const sameSdk = baseline.upstream.piSdk === sdkVersion
 for (const name of ['pi-ai', 'pi-agent-core', 'pi-coding-agent']) {
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'node_modules/@earendil-works', name, 'package.json'), 'utf8'))
