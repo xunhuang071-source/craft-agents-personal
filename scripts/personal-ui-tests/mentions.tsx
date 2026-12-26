@@ -178,7 +178,7 @@ if (location.search === '?full' || location.search === '?reading')
                     createdAt: i + 1,
                     schemaVersion: 1,
                     intent: 'comment',
-                    body: [{ type: 'note', text: `意见${i + 1}` }],
+                    body: [{ type: 'note', text: `意见${i + 1}` + (i<2 ? "" : "，请补充这一段的实施路径和验证依据，避免与前面的内容重复。") }],
                     target: {
                       source: { messageId: 'answer', sessionId: id },
                       selectors: [{ type: 'text-quote', exact, prefix: '', suffix: '' }],

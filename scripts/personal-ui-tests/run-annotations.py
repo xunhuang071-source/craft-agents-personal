@@ -4,8 +4,8 @@ with sync_playwright() as pw:
     for theme in ['light','dark']:
         p=b.new_page(color_scheme=theme,viewport={'width':1580,'height':880})
         errors=[];p.on('pageerror',lambda e:errors.append(str(e)))
-        p.set_default_timeout(3500)
-        p.goto('http://127.0.0.1:5298/mentions.html?reading',wait_until='networkidle',timeout=25000)
+        p.set_default_timeout(8000)
+        p.goto('http://127.0.0.1:5298/mentions.html?reading',wait_until='networkidle',timeout=60000)
         p.wait_for_timeout(450)
         summary=p.locator('[data-follow-up-summary] button');margin=p.locator('[data-margin-note]');rows=p.locator('[data-follow-up-item]')
         heights=[]
@@ -14,8 +14,16 @@ with sync_playwright() as pw:
             heights.append(p.locator('[data-composer-content]').bounding_box()['height'])
         print(theme,heights,margin.count(),errors,flush=True);assert max(heights)-min(heights)<2
         expect(margin.first).to_be_visible();expect(margin.first).to_contain_text('意见')
+        assert all('原文' not in text for text in margin.all_text_contents())
         boxes=[el.bounding_box() for el in margin.all()];assert all(a['y']+a['height']<=b['y']+1 for a,b in zip(boxes,boxes[1:]))
-        summary.click();expect(rows).to_have_count(30);expect(rows.last).to_contain_text('意见30');p.keyboard.press('Escape');expect(rows).to_have_count(0)
+        summary.click();expect(rows).to_have_count(30);expect(rows.last).to_contain_text('意见30')
+        expect(rows.first.locator('.italic')).to_contain_text('段落1原文内容')
+        panel=p.locator('[data-slot=popover-content]');p.wait_for_timeout(300)
+        assert rows.first.bounding_box()['y']==rows.nth(1).bounding_box()['y']
+        rows.first.locator('[role=button]').hover();expect(p.get_by_role('tooltip')).to_contain_text('段落1原文内容')
+        panel.hover();p.mouse.wheel(0,750);p.wait_for_timeout(420);assert panel.evaluate('e=>e.scrollTop')>0
+        rows.last.click();expect(rows).to_have_count(0);expect(p.locator('[data-ca-annotation-island]').first).to_be_visible()
+        p.keyboard.press('Escape');p.wait_for_timeout(400);summary.click();expect(rows).to_have_count(30);p.keyboard.press('Escape');expect(rows).to_have_count(0)
         p.set_viewport_size({'width':830,'height':780});expect(margin).to_have_count(0);expect(p.locator('[data-ca-annotation-index]')).to_have_count(30)
         field=p.locator('[contenteditable=true]').first;field.click();p.keyboard.insert_text('汇总');p.keyboard.press('Enter');p.wait_for_function('!!window.sent');sent=p.evaluate('window.sent');assert '[#30]' in sent and '意见1' in sent and '意见30' in sent
         assert not errors,errors;p.close()

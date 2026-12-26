@@ -10,8 +10,9 @@ const [baseArg, outArg, version, baseLock] = process.argv.slice(2)
 if (!baseArg || !outArg || !/^wallee-v\d+\.\d+\.\d+-rc\.\d+$/.test(version || '')) throw Error('Usage: node scripts/personal-build-mentions-candidate.mjs VERIFIED_BASE_APP NEW_OUTPUT_DIR NEW_CANDIDATE_VERSION')
 const base = fs.realpathSync(baseArg), out = path.resolve(outArg), app = path.join(out, 'Craft Agents.app')
 if (fs.existsSync(out) || out.startsWith('/Applications/') || app === base || app.startsWith(base + path.sep) || base.startsWith(app + path.sep)) throw Error('Choose a fresh, non-overlapping candidate directory')
-const rebuildMain = !baseLock || (version.startsWith('wallee-v1.22.0-rc.') && Number(version.split('.').at(-1)) >= 3)
-const inputVersion = version.startsWith('wallee-v1.22.0-rc.') ? (baseLock ? 'wallee-v1.22.0-rc.1' : 'wallee-v1.21.1') : baseLock && version.startsWith('wallee-v1.21.1-rc.') ? 'wallee-v1.21.0' : baseLock ? 'wallee-v1.21.0-rc.4' : 'wallee-v1.20.0-rc.4'
+const rendererOnly = version === 'wallee-v1.22.0-rc.4'
+const rebuildMain = !rendererOnly && (!baseLock || (version.startsWith('wallee-v1.22.0-rc.') && Number(version.split('.').at(-1)) >= 3))
+const inputVersion = rendererOnly ? 'wallee-v1.22.0-rc.3' : version.startsWith('wallee-v1.22.0-rc.') ? (baseLock ? 'wallee-v1.22.0-rc.1' : 'wallee-v1.21.1') : baseLock && version.startsWith('wallee-v1.21.1-rc.') ? 'wallee-v1.21.0' : baseLock ? 'wallee-v1.21.0-rc.4' : 'wallee-v1.20.0-rc.4'
 const lockPath = baseLock ? path.resolve(baseLock) : path.join(root, `docs/personal/${inputVersion.includes('-rc.') ? 'candidates' : 'baselines'}/${inputVersion}.json`), baseline = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
 if (baseline.version !== inputVersion) throw Error('Review the stable baseline before using this build')
 const work = path.join(root, '.personal-build'); fs.mkdirSync(work, { recursive: true })

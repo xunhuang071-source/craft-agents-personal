@@ -53,8 +53,7 @@ export function MarginNotes({
     }
   }, [layer])
   if (!box || box.width < 128) return null
-  const full = box.width >= 185
-  const height = full ? 64 : 46
+  const height = 46
   let next = box.min
   return createPortal(
     <div
@@ -72,7 +71,6 @@ export function MarginNotes({
           const top = Math.max(next, Math.min(y - 6, box.max - height))
           if (top + height > box.max + 1) return null
           next = top + height + 4
-          const quote = annotation.target.selectors.find((s) => s.type === 'text-quote')
           const note = getAnnotationNoteText(annotation)
           return (
             <button
@@ -95,12 +93,7 @@ export function MarginNotes({
               <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-[4px] bg-background px-0.5 text-[10px] font-medium text-foreground shadow-minimal">
                 {chip.index}
               </span>
-              <span className="min-w-0">
-                {full && quote?.type === 'text-quote' && (
-                  <span className="block italic truncate text-foreground/55">{quote.exact}</span>
-                )}
-                <span className="line-clamp-2 break-words">{note}</span>
-              </span>
+              <span className="min-w-0 line-clamp-2 break-words">{note}</span>
             </button>
           )
         })}

@@ -256,7 +256,6 @@ interface ChatDisplayProps {
 import {
   formatFollowUpSection,
   normalizeFollowUpsMarkdown,
-  truncateForChipTooltip,
   type PendingFollowUpAnnotation,
 } from './ChatDisplay.follow-ups'
 
@@ -1183,7 +1182,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
       messageId: followUp.messageId,
       annotationId: followUp.annotationId,
       noteLabel: normalizeFollowUpText(followUp.note),
-      selectedText: truncateForChipTooltip(followUp.selectedText, 260),
+      selectedText: followUp.selectedText,
       color: followUp.color,
     })),
     ...pendingDocs.map(row=>({id:row.annotation.id,annotationId:row.annotation.id,messageId:'document:'+row.path,documentPath:row.path,noteLabel:getAnnotationNoteText(row.annotation),selectedText:documentText(row)})),
@@ -1192,7 +1191,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
       id: quote.id,
       source: { title: quote.title, url: quote.url, kind: quote.kind },
       noteLabel: normalizeFollowUpText(quote.note) || quote.title,
-      selectedText: truncateForChipTooltip(quote.text, 260),
+      selectedText: quote.text,
     })),
   ], [pendingFollowUpAnnotations, notionQuotes,pendingDocs])
 
