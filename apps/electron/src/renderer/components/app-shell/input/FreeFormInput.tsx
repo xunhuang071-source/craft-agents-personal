@@ -126,6 +126,7 @@ export type FollowUpInputItem = ({ messageId: string; annotationId: string; sour
   id: string
   index?: number
   temporary?: boolean
+  documentPath?:string
   noteLabel: string
   selectedText: string
   color?: string

@@ -1,3 +1,5 @@
+import { focusedSessionIdAtom } from '@/atoms/panel-stack'
+import { ReviewWindow } from '@/components/app-shell/DocumentReview'
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useTheme } from '@/hooks/useTheme'
@@ -1293,7 +1295,7 @@ export default function App() {
     window.electronAPI.sessionCommand(sessionId, { type: 'rename', name })
   }, [updateSessionById])
 
-  const handleSendMessage = useCallback(async (sessionId: string, message: string, attachments?: FileAttachment[], skillSlugs?: string[], externalBadges?: ContentBadge[]) => {
+  const handleSendMessage = useCallback(async (sessionId: string, message: string, attachments?: FileAttachment[], skillSlugs?: string[], externalBadges?: ContentBadge[],annotationContext?:string) => {
     let optimisticId: string | undefined
     try {
       // Capture pre-send processing state so we can flag mid-stream sends
@@ -1443,6 +1445,7 @@ export default function App() {
         skillSlugs,
         badges: badges.length > 0 ? badges : undefined,
         optimisticMessageId: userMessage.id,
+        ...(annotationContext && {annotationContext}),
       })
     } catch (error) {
       console.error('Failed to send message:', error)
@@ -2150,6 +2153,7 @@ export default function App() {
           {/* File preview overlay — rendered by the link interceptor when a previewable file is clicked */}
           {linkInterceptor.previewState && (
             <FilePreviewRenderer
+              sessionId={store.get(focusedSessionIdAtom)??sessionSelection.selected??undefined}
               state={linkInterceptor.previewState}
               onClose={linkInterceptor.closePreview}
               loadDataUrl={linkInterceptor.readFileDataUrl}
@@ -2191,12 +2195,13 @@ function WindowCloseHandler() {
  * automatically by PlatformContext — no per-overlay callback props needed.
  */
 function FilePreviewRenderer({
-  state,
+  sessionId, state,
   onClose,
   loadDataUrl,
   loadPdfData,
   isDark,
 }: {
+  sessionId?:string
   state: FilePreviewState
   onClose: () => void
   loadDataUrl: (path: string) => Promise<string>
@@ -2204,6 +2209,8 @@ function FilePreviewRenderer({
   isDark: boolean
 }) {
   const theme = isDark ? 'dark' : 'light' as const
+  const [owner] = React.useState(sessionId)
+  if(owner && state.type==='markdown' && state.content!=null && !state.error)return <ReviewWindow key={state.filePath} sessionId={owner} path={state.filePath} content={state.content} close={onClose}/>
 
   switch (state.type) {
     case 'image':

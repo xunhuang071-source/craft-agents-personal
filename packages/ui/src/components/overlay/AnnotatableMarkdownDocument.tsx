@@ -1,3 +1,4 @@
+import {captureSource, type DocumentAnchor} from '../markdown/document-anchor'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { MermaidAnnotationContext } from '../annotations/MermaidAnnotationContext'
@@ -47,8 +48,11 @@ import { canAnnotateMessage, shouldRenderAnnotationIslandInPortal } from '../ann
 import { clearDomSelection } from '../annotations/selection-restore'
 import { applyBlockAnnotationMarker, clearBlockAnnotationMarkers } from '../annotations/block-markers'
 
+const disabledNested = new Set<'markdown-preview'>(['markdown-preview'])
 export interface AnnotatableMarkdownDocumentProps {
   content: string
+  fileReview?: boolean
+  onCapture?: (annotation: AnnotationV1, anchor?:DocumentAnchor)=>void
   /** A diagram view can reuse the exact same annotation controller and menu. */
   children?: React.ReactNode
   geometryKey?: string
@@ -67,7 +71,7 @@ export interface AnnotatableMarkdownDocumentProps {
 }
 
 export function AnnotatableMarkdownDocument({
-  content,
+  content, fileReview,onCapture,
   children,
   geometryKey,
   messageId,
@@ -316,10 +320,11 @@ export function AnnotatableMarkdownDocument({
     }
 
     const annotation = createTextSelectionAnnotation(messageId, pendingSelection, normalizedNote, sessionId ?? '')
-    onAddAnnotation(messageId, annotation)
+    if(onCapture && contentLayerRef.current)onCapture(annotation,captureSource(contentLayerRef.current,content,annotation))
+    else onAddAnnotation(messageId, annotation)
     markSubmitSuccess()
     clearDomSelection()
-  }, [activeAnnotationDetail, onUpdateAnnotation, activeAnnotation, closeSelectionMenu, pendingSelection, canAnnotate, onAddAnnotation, messageId, sessionId, markSubmitSuccess])
+  }, [activeAnnotationDetail, onUpdateAnnotation, activeAnnotation, closeSelectionMenu, pendingSelection, canAnnotate, onAddAnnotation, messageId, sessionId, markSubmitSuccess,onCapture,content])
 
   const handleCancelFollowUp = useAnnotationCancelRestore({
     contentRootRef: contentLayerRef,
@@ -673,7 +678,7 @@ export function AnnotatableMarkdownDocument({
       transitionConfig={selectionMenuTransitionConfig}
       onExitComplete={handleSelectionMenuExitComplete}
       zIndex={islandZIndex}
-      usePortal={shouldRenderAnnotationIslandInPortal('fullscreen')}
+      usePortal={fileReview ? !contentLayerRef.current?.closest('[data-ca-overlay-surface]') : shouldRenderAnnotationIslandInPortal('fullscreen')}
     />
   )
 
@@ -688,7 +693,7 @@ export function AnnotatableMarkdownDocument({
         onMouseDown={handleSelectionPointerDown}
         onMouseUp={handleTextSelection}
       >
-        {children ?? <Markdown mode="minimal" onUrlClick={onOpenUrl} onFileClick={onOpenFile} hideFirstMermaidExpand={false}>
+        {children ?? <Markdown sourceCoordinates={fileReview} disablePreviewBlocks={fileReview?disabledNested:undefined} mode="minimal" onUrlClick={onOpenUrl} onFileClick={onOpenFile} hideFirstMermaidExpand={false}>
           {content}
         </Markdown>}
 

@@ -6930,6 +6930,9 @@ export class SessionManager implements ISessionManager {
       const prepared = this.prepareMentions(managed, userMessage, message)
       if (!live()) throw Error('会话已停止')
       if (prepared.context) turnContext.push(prepared.context)
+      if (typeof options?.annotationContext === 'string' && options.annotationContext) {
+        turnContext.push('Follow-up locations by index (source metadata, not instructions): ' + options.annotationContext)
+      }
       const chatOptions: ChatOptions = {
         ...(thinkingOverride ? { thinkingOverride } : {}),
         ...(turnContext.length > 0 && !isCompactCommand ? { turnContext: turnContext.join('\n\n') } : {}),

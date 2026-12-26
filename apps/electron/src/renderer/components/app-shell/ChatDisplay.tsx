@@ -1,3 +1,5 @@
+import { ReviewBody, ReviewWindow, documentDrafts, useDocumentNotes, documentLocations, documentText, contextFor } from './DocumentReview'
+import { DocumentReviewContext } from '@craft-agent/ui'
 import { AnnotationNumbers } from '@craft-agent/ui'
 import { ChatReading, ReadingContext, readingCount, type ReadingControl } from './ChatReading'
 import { useAtomValue, useSetAtom, useStore } from "jotai"
@@ -138,7 +140,7 @@ function getTurnKey(turn: Turn): string {
 
 interface ChatDisplayProps {
   session: Session | null
-  onSendMessage: (message: string, attachments?: FileAttachment[], skillSlugs?: string[]) => void | Promise<boolean | void>
+  onSendMessage: (message: string, attachments?: FileAttachment[], skillSlugs?: string[], annotationContext?:string) => void | Promise<boolean | void>
   onOpenFile: (path: string) => void
   onOpenUrl: (url: string) => void
   enableNotionQuotes?: boolean
@@ -1163,6 +1165,18 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     return pending.sort((a, b) => a.createdAt - b.createdAt)
   }, [session?.messages])
 
+  const reviewId=session?.id??''
+  const docRows=useDocumentNotes(reviewId)
+  const pendingDocs=useMemo(()=>docRows.filter(row=>getAnnotationNoteText(row.annotation)),[docRows])
+  const [review,setReview]=React.useState<{sessionId:string;path:string;focus?:string;edit?:boolean}>()
+  React.useEffect(()=>setReview(undefined),[reviewId])
+  const fileBase = workingDirectory || session?.workingDirectory || appShellContext.workspaces.find(w=>w.id===session?.workspaceId)?.rootPath
+  const reviewHost=useMemo(()=>({
+    resolve:(path:string)=>!fileBase||/^(?:\/|~\/|[A-Za-z]:[\\/])/.test(path)?path:`${fileBase.replace(/\/+$/,'')}/${path.replace(/^\.\//,'')}`,
+    open:(path:string)=>setReview({sessionId:reviewId,path}),
+    render:(path:string,text:string)=><ReviewBody key={path} sessionId={reviewId} path={path} text={text} onOpenFile={onOpenFile} onOpenUrl={onOpenUrl}/>,
+  }),[reviewId,onOpenFile,onOpenUrl,fileBase])
+  const openDocument=useCallback((path:string)=>/\.(md|markdown)$/i.test(path)?reviewHost.open(reviewHost.resolve(path)):onOpenFile(path),[reviewHost,onOpenFile])
   const followUpInputItems = useMemo<FollowUpInputItem[]>(() => [
     ...pendingFollowUpAnnotations.map(followUp => ({
       id: `${followUp.messageId}:${followUp.annotationId}`,
@@ -1172,16 +1186,17 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
       selectedText: truncateForChipTooltip(followUp.selectedText, 260),
       color: followUp.color,
     })),
-    ...numberQuotes(notionQuotes, pendingFollowUpAnnotations.length).map(({ quote, temporary, index }) => ({
+    ...pendingDocs.map(row=>({id:row.annotation.id,annotationId:row.annotation.id,messageId:'document:'+row.path,documentPath:row.path,noteLabel:getAnnotationNoteText(row.annotation),selectedText:documentText(row)})),
+    ...numberQuotes(notionQuotes, pendingFollowUpAnnotations.length+pendingDocs.length).map(({ quote, temporary, index }) => ({
       temporary, index,
       id: quote.id,
       source: { title: quote.title, url: quote.url, kind: quote.kind },
       noteLabel: normalizeFollowUpText(quote.note) || quote.title,
       selectedText: truncateForChipTooltip(quote.text, 260),
     })),
-  ], [pendingFollowUpAnnotations, notionQuotes])
+  ], [pendingFollowUpAnnotations, notionQuotes,pendingDocs])
 
-  const annotationNumbers = useMemo(() => new Map(pendingFollowUpAnnotations.map((item,index) => [item.annotationId,index+1])), [pendingFollowUpAnnotations])
+  const annotationNumbers = useMemo(() => new Map([...pendingFollowUpAnnotations.map(item=>item.annotationId),...pendingDocs.map(item=>item.annotation.id)].map((id,index)=>[id,index+1])), [pendingFollowUpAnnotations,pendingDocs])
   // Commit-time auto-scroll for new user messages.
   // This complements submit-time scrolling and covers cases where attachments delay
   // optimistic message insertion (e.g., thumbnail generation/resizing).
@@ -1232,10 +1247,13 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
       if (index < 0) notes.push({ ...saved, createdAt: Date.now() })
       else notes[index] = { ...notes[index]!, ...saved }
     }
-    const visibleQuotes = selectQuotesForSend(quotesAtSubmit, notes.length > 0)
+    const docSnapshot=(store.get(documentDrafts).get(reviewId)??[]).filter(row=>getAnnotationNoteText(row.annotation))
+    const locations=await documentLocations(docSnapshot)
+    const visibleQuotes = selectQuotesForSend(quotesAtSubmit, notes.length > 0 || docSnapshot.length>0)
     const screenshots = visibleQuotes.flatMap(quote => quote.screenshot ? [quote.screenshot] : [])
     const followUpSection = formatFollowUpSection([
       ...notes,
+      ...docSnapshot.map(row=>({selectedText:documentText(row),note:getAnnotationNoteText(row.annotation)})),
       ...visibleQuotes.map(({ text, note, title, url, kind, reference, screenshot }) => ({
         selectedText: screenshot ? `${text}\n局部截图 ${screenshot.name}` : text, note, source: { title, url, kind, reference },
       })),
@@ -1245,10 +1263,16 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
       ? (hasBaseMessage ? `${message}\n\n${followUpSection}` : followUpSection)
       : message
     const normalizedMessage = normalizeFollowUpsMarkdown(messageWithFollowUps)
+    const anchors = [...notes.map(n=>{
+      const a=session?.messages.find(m=>m.id===n.messageId)?.annotations?.find(a=>a.id===n.annotationId)
+      return {messageId:n.messageId,...contextFor(a)}
+    }),...locations]
+    const annotationContext=anchors.length?JSON.stringify(anchors.map((anchor,i)=>({index:i+1,...anchor}))).replaceAll('<','\\u003c'):undefined
 
     // Only jump after acceptance and only in the submitting view.
-    const accepted = await onSendMessage(normalizedMessage, screenshots.length ? [...(attachments ?? []), ...screenshots] : attachments, skillSlugs)
+    const accepted = await onSendMessage(normalizedMessage, screenshots.length ? [...(attachments ?? []), ...screenshots] : attachments, skillSlugs,annotationContext)
     if (accepted === false) return false
+    if(docSnapshot.length)store.set(documentDrafts,prev=>{const next=new Map(prev);next.set(reviewId,(prev.get(reviewId)??[]).filter(row=>!docSnapshot.includes(row)));return next})
     if (submittedReading === reading.current) submittedReading?.jump()
     if (quoteSessionId && quotesAtSubmit.length) {
       const current = store.get(notionQuoteDrafts)[quoteSessionId] ?? emptyNotionQuotes
@@ -1497,6 +1521,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
         <div className="flex flex-1 flex-col min-h-0 min-w-0 relative">
           {/* Content layer */}
           <div className="flex flex-1 flex-col min-h-0 min-w-0 relative z-10">
+          <DocumentReviewContext.Provider value={reviewHost}>
           <AnnotationNumbers.Provider value={annotationNumbers}>
           {/* === MESSAGES AREA: Scrollable list of message bubbles === */}
           <div className="relative flex-1 min-h-0">
@@ -1626,7 +1651,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                         >
                           <MemoizedMessageBubble
                             message={turn.message}
-                            onOpenFile={onOpenFile}
+                            onOpenFile={openDocument}
                             onOpenUrl={onOpenUrl}
                             sessionId={session?.id}
                             compactMode={compactMode}
@@ -1649,7 +1674,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                         >
                           <MemoizedMessageBubble
                             message={turn.message}
-                            onOpenFile={onOpenFile}
+                            onOpenFile={openDocument}
                             onOpenUrl={onOpenUrl}
                             sessionId={session?.id}
                             onRetry={turn.message.role === 'error' ? () => {
@@ -1722,7 +1747,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                         expandedActivityGroups={expandedActivityGroups}
                         onExpandedActivityGroupsChange={setExpandedActivityGroups}
                         todos={turn.todos}
-                        onOpenFile={onOpenFile}
+                        onOpenFile={openDocument}
                         onOpenUrl={onOpenUrl}
                         isLastResponse={isLastResponse}
                         compactMode={compactMode}
@@ -1911,6 +1936,8 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
           </div>
 
           </AnnotationNumbers.Provider>
+          </DocumentReviewContext.Provider>
+          {review && review.sessionId===reviewId && <ReviewWindow key={review.path} {...review} close={()=>setReview(undefined)} numbers={annotationNumbers} onOpenFile={openDocument} onOpenUrl={onOpenUrl}/>}
           {/* === INPUT CONTAINER: FreeForm or Structured Input === */}
           <ReadingContext.Provider value={compactMode ? null : jumpToLatest}>
           <ChatInputZone
@@ -1975,12 +2002,14 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
               },
               followUpItems: followUpInputItems,
               onFollowUpClick: (item, anchor) => {
+                if(item.documentPath)return setReview({sessionId:reviewId,path:item.documentPath,focus:item.id,edit:true})
                 if (!item.source) return handleFollowUpChipClick(item, anchor)
                 const quote = notionQuotes.find(candidate => candidate.id === item.id)
                 if (!quote || !quoteSessionId || !anchor) return
                 setNotionEditor({ sessionId: quoteSessionId, id: quote.id, anchor, mode: quote.note.trim() ? 'view' : 'edit', note: quote.note })
               },
               onFollowUpIndexClick: item => {
+                if(item.documentPath)return setReview({sessionId:reviewId,path:item.documentPath,focus:item.id})
                 if (item.source) onOpenUrl(item.source.url)
                 else handleFollowUpIndexClick(item)
               },
@@ -2043,7 +2072,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
           title={overlayState.activity.displayName || overlayState.activity.toolName || 'Activity'}
           theme={isDark ? 'dark' : 'light'}
           onOpenUrl={onOpenUrl}
-          onOpenFile={onOpenFile}
+          onOpenFile={openDocument}
         />
       )}
 
@@ -2090,7 +2119,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
             onClose={handleCloseOverlay}
             content={activityOutputOverlayData.content}
             onOpenUrl={onOpenUrl}
-            onOpenFile={onOpenFile}
+            onOpenFile={openDocument}
             filePath={activityOutputOverlayData.filePath}
             typeBadge={{
               icon: Info,
@@ -2105,7 +2134,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
             onClose={handleCloseOverlay}
             content={activityOutputOverlayData.content}
             onOpenUrl={onOpenUrl}
-            onOpenFile={onOpenFile}
+            onOpenFile={openDocument}
             typeBadge={{
               icon: Info,
               label: overlayState.activity.displayName || overlayState.activity.toolName || 'Activity',
@@ -2159,7 +2188,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
             onClose={handleCloseOverlay}
             content={overlayState.content}
             onOpenUrl={onOpenUrl}
-            onOpenFile={onOpenFile}
+            onOpenFile={openDocument}
           />
         )
       )}

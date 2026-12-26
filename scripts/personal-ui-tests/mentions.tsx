@@ -1,3 +1,4 @@
+import { PlatformProvider } from '@craft-agent/ui'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { initReactI18next } from 'react-i18next'
@@ -13,6 +14,7 @@ import '../../apps/electron/src/renderer/index.css'
 setupI18n([initReactI18next]).changeLanguage('zh-CN')
 Object.assign(window, {
   electronAPI: {
+    readFile: async () => (window as any).testMarkdown,
     sessionCommand: async () => {},
     readPreferences: async () => ({}),
     getRuntimeEnvironment: () => 'electron',
@@ -153,14 +155,44 @@ if (location.search === '?full' || location.search === '?reading')
       Object.assign(window, { switchTo, grow, findText })
       const [notes, setNotes] = React.useState(0)
       Object.assign(window, { setNotes })
-      const lines = Array.from({length:notes},(_,i)=>`段落${i+1}原文内容`)
-      const messages = notes ? [{ id:'answer',role:'assistant',timestamp:2000,content:lines.join('\n\n'),
-        annotations:lines.map((exact,i)=>({id:`note${i}`,createdAt:i+1,schemaVersion:1,intent:'comment',body:[{type:'note',text:`意见${i+1}`}],target:{source:{messageId:'answer',sessionId:id},selectors:[{type:'text-quote',exact,prefix:'',suffix:''}]},style:{color:'yellow'}}))}] : Array.from({ length: count }, (_, i) => ({
-        id: id + i,
-        role: 'user',
-        content: `${id} 消息 ${i} 测试长对话`,
-        timestamp: 1000 + i,
-      }))
+      const lines = Array.from({ length: notes }, (_, i) => `段落${i + 1}原文内容`)
+      const messages =
+        notes === -1
+          ? [
+              {
+                id: 'preview',
+                role: 'assistant',
+                timestamp: 2001,
+                content: '文档\n\n```markdown-preview\n{"src":"/tmp/example.md"}\n```',
+              },
+            ]
+          : notes
+            ? [
+                {
+                  id: 'answer',
+                  role: 'assistant',
+                  timestamp: 2000,
+                  content: lines.join('\n\n'),
+                  annotations: lines.map((exact, i) => ({
+                    id: `note${i}`,
+                    createdAt: i + 1,
+                    schemaVersion: 1,
+                    intent: 'comment',
+                    body: [{ type: 'note', text: `意见${i + 1}` }],
+                    target: {
+                      source: { messageId: 'answer', sessionId: id },
+                      selectors: [{ type: 'text-quote', exact, prefix: '', suffix: '' }],
+                    },
+                    style: { color: 'yellow' },
+                  })),
+                },
+              ]
+            : Array.from({ length: count }, (_, i) => ({
+                id: id + i,
+                role: 'user',
+                content: `${id} 消息 ${i} 测试长对话`,
+                timestamp: 1000 + i,
+              }))
       return (
         <ChatDisplay
           searchQuery={query}
@@ -174,7 +206,10 @@ if (location.search === '?full' || location.search === '?reading')
           }}
           workspaceId="fixture"
           currentModel="astra"
-          onSendMessage={(text:string) => {Object.assign(window,{sent:text});grow(count + 1)}}
+          onSendMessage={(text: string, _a: unknown, _b: unknown, anchors?: string) => {
+            Object.assign(window, { sent: text, anchors })
+            grow(count + 1)
+          }}
           onInputChange={edit}
           inputValue={draft}
           onOpenFile={() => {}}
@@ -192,7 +227,9 @@ if (location.search === '?full' || location.search === '?reading')
                 <NavigationContext.Provider value={{ navigate: () => {} } as any}>
                   <ThemeProvider>
                     <FocusProvider>
-                      <ReadingFixture />
+                      <PlatformProvider actions={{ onReadFile: async () => (window as any).testMarkdown }}>
+                        <ReadingFixture />
+                      </PlatformProvider>
                     </FocusProvider>
                   </ThemeProvider>
                 </NavigationContext.Provider>

@@ -1,3 +1,4 @@
+import { DocumentReviewContext } from './DocumentReviewContext'
 /**
  * MarkdownDocBlock - Renders ```markdown-preview code blocks as inline rendered markdown.
  *
@@ -68,6 +69,7 @@ export interface MarkdownDocBlockProps {
 export function MarkdownDocBlock({ code, className, onUrlClick, onFileClick }: MarkdownDocBlockProps) {
   const { t } = useTranslation()
   const { onReadFile } = usePlatform()
+  const review=React.useContext(DocumentReviewContext)
 
   const spec = React.useMemo(() => parseMarkdownPreviewSpec(code), [code])
   const items = React.useMemo<MarkdownPreviewItem[]>(() => normalizePreviewItems(spec), [spec])
@@ -80,7 +82,8 @@ export function MarkdownDocBlock({ code, className, onUrlClick, onFileClick }: M
   const [error, setError] = React.useState<string | null>(null)
 
   const activeItem = items[activeIndex]
-  const activeContent = activeItem ? contentCache[activeItem.src] : undefined
+  const activePath = activeItem && (review?.resolve(activeItem.src) ?? activeItem.src)
+  const activeContent = activePath ? contentCache[activePath] : undefined
 
   React.useEffect(() => {
     if (!activeItem) {
@@ -93,18 +96,18 @@ export function MarkdownDocBlock({ code, className, onUrlClick, onFileClick }: M
   }, [activeIndex, activeItem, items.length])
 
   React.useEffect(() => {
-    if (!activeItem?.src || !onReadFile) return
-    if (contentCache[activeItem.src] !== undefined) {
+    if (!activePath || !onReadFile) return
+    if (contentCache[activePath] !== undefined) {
       setError(null)
       return
     }
     let cancelled = false
     setLoading(true)
     setError(null)
-    onReadFile(activeItem.src)
+    onReadFile(activePath)
       .then((content) => {
         if (cancelled) return
-        setContentCache((prev) => ({ ...prev, [activeItem.src]: content }))
+        setContentCache((prev) => ({ ...prev, [activePath]: content }))
       })
       .catch((err) => {
         if (cancelled) return
@@ -114,7 +117,7 @@ export function MarkdownDocBlock({ code, className, onUrlClick, onFileClick }: M
         if (!cancelled) setLoading(false)
       })
     return () => { cancelled = true }
-  }, [activeItem?.src, onReadFile, contentCache])
+  }, [activePath, onReadFile, contentCache])
 
   const fallback = <CodeBlock code={code} language="json" mode="full" className={className} />
 
@@ -134,7 +137,7 @@ export function MarkdownDocBlock({ code, className, onUrlClick, onFileClick }: M
           <div className="flex items-center gap-1">
             <ItemNavigator items={items} activeIndex={activeIndex} onSelect={setActiveIndex} />
             <button
-              onClick={() => setIsFullscreen((v) => !v)}
+              onClick={() => review && activePath ? review.open(activePath) : setIsFullscreen(v=>!v)}
               className={cn(
                 "p-1 rounded-[6px] transition-all select-none",
                 "bg-background shadow-minimal",
@@ -155,7 +158,8 @@ export function MarkdownDocBlock({ code, className, onUrlClick, onFileClick }: M
             isFullscreen ? 'max-h-[80vh]' : 'max-h-[400px]'
           )}
         >
-          {activeContent !== undefined && (
+          {activeContent !== undefined && review && activePath && <div data-md-inline onMouseDown={e=>e.stopPropagation()} onMouseUp={e=>e.stopPropagation()}>{review.render(activePath,activeContent)}</div>}
+          {activeContent !== undefined && !review && (
             <Markdown
               mode="minimal"
               disablePreviewBlocks={DISABLE_INNER_MARKDOWN_PREVIEW}

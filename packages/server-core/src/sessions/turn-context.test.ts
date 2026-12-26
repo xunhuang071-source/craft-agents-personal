@@ -139,6 +139,15 @@ describe('sendMessage turn context', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
   })
 
+  it('forwards annotation source ranges only on the matching turn, outside the chat bubble',async()=>{
+    const {managed,calls}=await sessionWithAgent('reader')
+    await sm.sendMessage(managed.id,'改第二个你好',undefined,undefined,{annotationContext:'[{"path":"example.md","range":"3:6–3:8"}]'})
+    expect(calls[0]?.message).toBe('改第二个你好')
+    expect(calls[0]?.options?.turnContext).toContain('3:6–3:8')
+    await sm.sendMessage(managed.id,'下一条')
+    expect(calls[1]?.options?.turnContext).toBeUndefined()
+  })
+
   it('gives a /compact turn no turn context', async () => {
     const { managed, calls } = await sessionWithAgent('interrupted-compact')
     managed.wasInterrupted = true

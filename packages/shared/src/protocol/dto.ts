@@ -450,6 +450,7 @@ export type SessionEvent =
   | { type: 'working_directory_error'; sessionId: string; error: string }
 
 export interface SendMessageOptions {
+  annotationContext?: string
   skillSlugs?: string[]
   badges?: ContentBadge[]
   optimisticMessageId?: string

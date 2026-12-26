@@ -1,3 +1,4 @@
+import { markSourceText } from './document-anchor'
 import * as React from 'react'
 import ReactMarkdown, { defaultUrlTransform, type Components } from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
@@ -95,6 +96,7 @@ export interface MarkdownProps {
    *
    * Default behavior (prop omitted): all preview blocks are registered.
    */
+  sourceCoordinates?: boolean
   disablePreviewBlocks?: ReadonlySet<DisablablePreviewBlock>
 }
 
@@ -573,6 +575,7 @@ export function Markdown({
   collapsible = false,
   hideFirstMermaidExpand = true,
   disablePreviewBlocks,
+  sourceCoordinates,
 }: MarkdownProps) {
   // Get collapsible context if enabled
   const collapsibleContext = useCollapsibleMarkdown()
@@ -597,8 +600,8 @@ export function Markdown({
 
   // Preprocess to convert raw URLs and file paths to markdown links
   const processedContent = React.useMemo(
-    () => preprocessLinks(children),
-    [children]
+    () => sourceCoordinates ? children : preprocessLinks(children),
+    [children,sourceCoordinates]
   )
 
   // Conditionally include the collapsible sections plugin.
@@ -621,7 +624,7 @@ export function Markdown({
     <div className={cn('markdown-content', className)}>
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
-        rehypePlugins={[rehypeKatex, rehypeRaw]}
+        rehypePlugins={sourceCoordinates ? [rehypeKatex,rehypeRaw,markSourceText] : [rehypeKatex,rehypeRaw]}
         components={components}
         urlTransform={markdownUrlTransform}
       >

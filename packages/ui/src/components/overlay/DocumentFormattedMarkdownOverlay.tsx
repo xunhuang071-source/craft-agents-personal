@@ -20,6 +20,7 @@ import type { OverlayTypeBadge } from './FullscreenOverlayBaseHeader'
 import { AnnotatableMarkdownDocument } from './AnnotatableMarkdownDocument'
 
 export interface DocumentFormattedMarkdownOverlayProps {
+  reviewContent?: React.ReactNode
   /** The content to display (markdown) */
   content: string
   /** Whether the overlay is open */
@@ -62,6 +63,7 @@ export function DocumentFormattedMarkdownOverlay({
   content,
   isOpen,
   onClose,
+  reviewContent,
   variant = 'response',
   onOpenUrl,
   onOpenFile,
@@ -103,7 +105,7 @@ export function DocumentFormattedMarkdownOverlay({
           {/* Content area */}
           <div className="px-10 pt-8 pb-8">
             <div className="text-sm">
-              {messageId && onAddAnnotation ? (
+              {reviewContent ?? (messageId && onAddAnnotation ? (
                 <AnnotatableMarkdownDocument
                   content={content}
                   sessionId={sessionId}
@@ -128,7 +130,7 @@ export function DocumentFormattedMarkdownOverlay({
                 >
                   {content}
                 </Markdown>
-              )}
+              ))}
             </div>
           </div>
         </div>

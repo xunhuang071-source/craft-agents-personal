@@ -821,9 +821,9 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
             ref={chatDisplayRef}
             session={session}
             enableNotionQuotes
-            onSendMessage={(message, attachments, skillSlugs) => {
+            onSendMessage={(message, attachments, skillSlugs, annotationContext) => {
               if (session) {
-                return onSendMessage(session.id, message, attachments, skillSlugs)
+                return onSendMessage(session.id, message, attachments, skillSlugs,undefined,annotationContext)
               }
             }}
             onOpenFile={handleOpenFile}

@@ -131,6 +131,9 @@ export function collectTextSegments(root: HTMLElement): Array<{ node: Text; star
     const node = current as Text
     const parent = node.parentElement
 
+    // A nested file owns a separate text coordinate space.
+    const inline=parent?.closest('[data-md-inline]')
+    if (inline && root.contains(inline)) { current=walker.nextNode();continue }
     // Ignore synthetic annotation overlay/index content in text/offset math.
     if (parent?.closest('[data-ca-annotation-overlay], [data-ca-annotation-index], [data-ca-annotation-island], [data-ca-canonical-ignore], svg style, svg defs, svg title, svg desc, svg metadata')) {
       current = walker.nextNode()
@@ -169,7 +172,7 @@ export function resolveNodeOffset(root: HTMLElement, targetNode: Node, nodeOffse
     probe.setEnd(targetNode, nodeOffset)
 
     const fragment = probe.cloneContents()
-    fragment.querySelectorAll('[data-ca-annotation-overlay], [data-ca-annotation-index], [data-ca-annotation-island], [data-ca-canonical-ignore], style, defs, title, desc, metadata').forEach(node => node.remove())
+    fragment.querySelectorAll('[data-md-inline], [data-ca-annotation-overlay], [data-ca-annotation-index], [data-ca-annotation-island], [data-ca-canonical-ignore], style, defs, title, desc, metadata').forEach(node => node.remove())
     return (fragment.textContent || '').length
   } catch {
     return null
