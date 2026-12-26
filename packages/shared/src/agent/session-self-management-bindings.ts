@@ -151,6 +151,11 @@ export function attachSessionSelfManagementBindings(
   });
 
 
+  Object.defineProperty(context, 'readReference', {
+    get: () => getSessionScopedToolCallbacks(sessionId)?.readReferenceFn,
+    configurable: true,
+    enumerable: true,
+  });
   // getSessionInfo needs wrapping to default sid → sessionId
   Object.defineProperty(context, 'getSessionInfo', {
     get() {

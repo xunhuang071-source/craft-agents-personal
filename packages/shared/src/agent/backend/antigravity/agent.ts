@@ -387,8 +387,9 @@ export class AntigravityAgent extends BaseAgent {
       const info = callbacks?.getSessionInfoFn?.();
       if (!info) return denied;
       if (name === 'mcp__session__get_session_info') {
-        if (typeof input.referenceQuery==='string' && typeof input.sessionId==='string') {
-          const page=callbacks?.getSessionInfoFn?.(input.sessionId,input.referenceQuery,Number(input.referenceOffset??0));
+        if ((typeof input.referenceQuery === 'string' || input.referenceFiles === true) && typeof input.sessionId === 'string') {
+          const read = callbacks?.readReferenceFn ?? callbacks?.getSessionInfoFn;
+          const page = await read?.(input.sessionId, String(input.referenceQuery ?? ''), Number(input.referenceOffset ?? 0), input.referenceFiles === true);
           return page ? {content: JSON.stringify(page),isError:false}:denied;
         }
         if (input.sessionId !== undefined && input.sessionId !== this._sessionId) return denied;
@@ -399,7 +400,7 @@ export class AntigravityAgent extends BaseAgent {
       if (input.attachments !== undefined && (!Array.isArray(input.attachments) || input.attachments.some(a =>
         !a || typeof a.path !== 'string' || (a.name !== undefined && typeof a.name !== 'string')))) return denied;
       const isChild = info.childSessions?.some(c => c.id === id);
-      if (id !== info.groupOwnerId && !isChild && !id.startsWith('child:'))
+      if (id !== info.groupOwnerId && !isChild && !id.startsWith('child:') && !callbacks.canContactReferenceFn?.(id))
         return { content: 'Target outside current group. Check get_session_info().', isError: true };
       const result = await handleSendAgentMessage({ sessionId: this._sessionId, getSessionInfo: () => info,
         sendAgentMessage: callbacks.sendAgentMessageFn }, { sessionId: id, message: input.message, attachments: input.attachments });

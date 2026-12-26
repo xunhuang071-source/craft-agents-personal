@@ -123,7 +123,7 @@ test('a failed read does not satisfy the data source guide requirement', async (
 
 import { mergeSessionScopedToolCallbacks, unregisterSessionScopedToolCallbacks } from '../../session-scoped-tool-callback-registry.ts';
 
-test('ACP discovers and reports to current owner only, preserving queue and permissions', async () => {
+test('ACP contacts the current group and authorized mentions, preserving queue and permissions', async () => {
   await testSource(async ({ agent }) => {
     const sid = agent['_sessionId'];
     const name = 'mcp__session__send_agent_message';
@@ -139,6 +139,8 @@ test('ACP discovers and reports to current owner only, preserving queue and perm
       expect((await send('owner')).content).toContain('queued');
       expect(reports[0]).toContain('review complete');
       expect(reports[0]).toContain(sid);
+      mergeSessionScopedToolCallbacks(sid, { canContactReferenceFn: id => id === 'mentioned' });
+      expect((await send('mentioned')).content).toContain('queued');
       expect((await send('unrelated')).isError).toBe(true);
       groupOwnerId = undefined;
       expect((await send('owner')).isError).toBe(true);
@@ -147,7 +149,7 @@ test('ACP discovers and reports to current owner only, preserving queue and perm
       expect((await send('new-owner')).isError).toBe(false);
       agent.setPermissionMode('safe');
       expect((await send('new-owner')).isError).toBe(true);
-      expect(reports.length).toBe(2);
+      expect(reports.length).toBe(3);
     } finally { unregisterSessionScopedToolCallbacks(sid); }
   });
 });

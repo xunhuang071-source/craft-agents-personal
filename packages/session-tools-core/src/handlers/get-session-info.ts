@@ -5,6 +5,7 @@ import { successResponse, errorResponse } from '../response.ts';
 export interface GetSessionInfoArgs {
   sessionId?: string;
   referenceQuery?: string;
+  referenceFiles?: boolean;
   referenceOffset?: number;
 }
 
@@ -17,8 +18,10 @@ export async function handleGetSessionInfo(
   }
 
   try {
-    const info = args.referenceQuery === undefined ? ctx.getSessionInfo(args.sessionId)
-      : ctx.getSessionInfo(args.sessionId, args.referenceQuery, args.referenceOffset);
+    const info = args.referenceQuery === undefined && !args.referenceFiles ? ctx.getSessionInfo(args.sessionId)
+      : ctx.readReference && args.sessionId
+        ? await ctx.readReference(args.sessionId, args.referenceQuery ?? '', args.referenceOffset, args.referenceFiles)
+        : ctx.getSessionInfo(args.sessionId, args.referenceQuery, args.referenceOffset);
     if (!info) {
       return errorResponse(`Session not found: ${args.sessionId ?? ctx.sessionId}`);
     }

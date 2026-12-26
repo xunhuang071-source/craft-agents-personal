@@ -1,4 +1,4 @@
-import { realpath, lstat } from 'node:fs/promises'
+import { realpath, lstat, readdir } from 'node:fs/promises'
 import { join, resolve, sep } from 'node:path'
 import { references, type Reference } from '@craft-agent/shared/mentions'
 
@@ -98,4 +98,33 @@ export async function permittedFile(root: string, relative: string) {
   )
     throw Error('引用文件不可访问')
   return path
+}
+
+// Enumerate only when the model asks for artifacts. Never follow symlinks.
+export async function referenceFiles(root: string, query: string, offset = 0) {
+  if (!Number.isSafeInteger(offset) || offset < 0 || typeof query !== 'string' || query.length > 128)
+    throw Error('引用查询无效')
+  const files: string[] = []
+  const base = await realpath(root)
+  const needle = query.toLowerCase()
+  let skip = offset
+  const walk = async (dir: string): Promise<void> => {
+    const path = join(base, dir)
+    if ((await realpath(path).catch(() => null)) !== path) return
+    const entries = await readdir(path, { withFileTypes: true })
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (files.length > 40) break
+      if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue
+      const rel = dir + '/' + entry.name
+      if (entry.isDirectory()) await walk(rel)
+      else if (entry.isFile() && rel.toLowerCase().includes(needle)) {
+        const file = await permittedFile(base, rel).catch(() => null)
+        if (!file) continue
+        if (skip > 0) skip--
+        else files.push(file)
+      }
+    }
+  }
+  for (const dir of ['attachments', 'data', 'downloads', 'plans']) await walk(dir)
+  return { files: files.slice(0, 40), next: files.length > 40 ? offset + 40 : null }
 }

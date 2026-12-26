@@ -7,7 +7,7 @@ with sync_playwright() as p:
         page.set_default_timeout(4500)
         errors=[]
         page.on('pageerror',lambda e:errors.append(str(e)))
-        page.goto('http://127.0.0.1:5298/mentions.html?full',wait_until='networkidle')
+        page.goto('http://127.0.0.1:5298/mentions.html?full',wait_until='networkidle',timeout=25000)
         page.evaluate('(theme)=>document.documentElement.className=theme',theme)
         field=page.locator('[contenteditable=true]').first
         field.click();page.keyboard.insert_text('请@')
@@ -27,6 +27,11 @@ with sync_playwright() as p:
         low=panel.locator('[data-level=low]');label=low.inner_text();low.click();expect(badge).to_contain_text(label)
         expect(panel).to_have_count(0);field.click();page.keyboard.press('End');page.keyboard.insert_text('审查');page.keyboard.press('Enter');page.wait_for_timeout(300)
         sent=page.evaluate('window.sent');assert sent and 'low' in sent and '审查' in sent,(sent,errors)
+        field.click();page.keyboard.insert_text('和@');page.get_by_role('tab',name='对话').click()
+        page.get_by_role('option').click();expect(badge).to_contain_text('项目方案');badge.click()
+        expect(page.locator('dialog')).to_have_count(0);expect(badge).not_to_contain_text('发送任务')
+        field.click();page.keyboard.press('End');page.keyboard.insert_text('一起分析');page.keyboard.press('Enter')
+        page.wait_for_function("window.sent.includes('[conversation:') && window.sent.includes('一起分析')")
         assert not errors,errors
         print(theme,'passed');page.close()
     browser.close()

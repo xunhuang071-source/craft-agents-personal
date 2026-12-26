@@ -974,12 +974,10 @@ export function FreeFormInput({
     // Skills also don't need special handling beyond text insertion.
   }, [optimisticSourceSlugs, onSourcesChange])
 
-  const selectedRefs = React.useRef(new Set<string>())
   const [mentionError, setMentionError] = React.useState('')
   const [editingRef, editRef] = React.useState<{ value: Reference; raw: string; at: number; anchor: DOMRect }>()
   React.useEffect(() => {
     editRef(undefined)
-    selectedRefs.current.clear()
     setMentionError('')
   }, [sessionId])
   const sessionIndex = useAtomValue(sessionMetaMapAtom)
@@ -1352,7 +1350,7 @@ export function FreeFormInput({
     // Tutorial may disable sending to guide user through specific steps
     if (disableSend) return false
 
-    for (const { ref, raw } of references(input)) {
+    for (const { ref } of references(input)) {
       const item = referenceItems.find(
         (it) =>
           it.refData?.kind === ref.kind &&
@@ -1361,10 +1359,6 @@ export function FreeFormInput({
       )
       if (!item) {
         setMentionError('引用目标已失效，请删除标签后重新选择')
-        return false
-      }
-      if (!selectedRefs.current.has(raw)) {
-        setMentionError('请点击从草稿或剪贴板恢复的引用标签，核对后点确定')
         return false
       }
     }
@@ -1400,7 +1394,6 @@ export function FreeFormInput({
       submitting.current = false
     }
     if (inputRef.current !== input || attachmentsRef.current !== attachmentSnapshot) return true
-    selectedRefs.current.clear()
     setInput('', [])
     setAttachments([])
     // Clear draft immediately (cancel any pending debounced sync)
@@ -1631,7 +1624,6 @@ export function FreeFormInput({
 
   // Handle inline mention selection (inserts appropriate mention text)
   const handleInlineMentionSelect = React.useCallback((item: MentionItem) => {
-    if(item.refData) selectedRefs.current.add(encodeReference(item.refData))
     setMentionError('')
     const { value: newValue, cursorPosition } = inlineMention.handleSelect(item)
     setInput(newValue)
@@ -1740,7 +1732,7 @@ export function FreeFormInput({
         {editItem&&editingRef&&<ReferenceEditor anchor={editingRef.anchor} item={editItem} value={editingRef.value} close={()=>editRef(undefined)} save={next=>{
           const {raw,at}=editingRef
           if(input.slice(at,at+raw.length)===raw){
-            selectedRefs.current.add(encodeReference(next));setMentionError('')
+            setMentionError('')
             const changed=input.slice(0,at)+encodeReference(next)+input.slice(at+raw.length)
             setInput(changed);syncToParent(changed)
           }
@@ -1912,7 +1904,7 @@ export function FreeFormInput({
         <div className="contents" onClickCapture={e=>{
           const badge=(e.target as Element).closest<HTMLElement>('[data-mention-text]')
           const raw=badge?.dataset.mentionText, value=raw&&decodeReference(raw)
-          if(!value||!badge||!raw)return
+          if(!value||value.kind!=='model'||!badge||!raw)return
           const i=Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-mention-text]')).filter(el=>el.dataset.mentionText===raw).indexOf(badge)
           const found=references(input).filter(x=>x.raw===raw)[i]
           if(found){e.stopPropagation();inlineMention.close();editRef({value,raw,at:found.start,anchor:badge.getBoundingClientRect()})}

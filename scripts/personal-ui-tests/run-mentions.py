@@ -23,7 +23,7 @@ with sync_playwright() as pw:
         badge=page.locator('[data-mention-text]');expect(badge).to_contain_text('高')
         field.fill('@技术');expect(tabs.first).to_have_attribute('aria-selected','true');tabs.nth(1).click();expect(page.get_by_role('option')).to_have_count(0)
         tabs.last.click();expect(field).to_have_value('@技术');field.press('Enter');expect(badge).to_contain_text('技术方案');badge.click()
-        page.get_by_text('仅此条').first.click();page.get_by_text('选至此处').click();page.locator('summary').click();page.get_by_text('data/成果.txt').click();page.get_by_text('确定',exact=True).click();expect(badge).to_contain_text('已选内容')
+        expect(page.locator('dialog')).to_have_count(0);expect(badge).to_contain_text('技术方案')
         field.fill('@');field.press('Escape');expect(tabs).to_have_count(0);assert not errors,errors
         print(theme,'passed');page.close()
     browser.close()

@@ -58,6 +58,8 @@ export interface SessionScopedToolCallbacks {
   /** Archive (archived=true) or unarchive (archived=false) a session by ID. */
   archiveSessionFn?: (sessionId: string, archived: boolean) => void | Promise<void>;
   /** Get detailed info about a session (defaults to current). */
+  readReferenceFn?: (id: string, query: string, offset?: number, files?: boolean) => Promise<import('@craft-agent/session-tools-core').SessionInfo | null>;
+  canContactReferenceFn?: (id: string) => boolean;
   getSessionInfoFn?: (sessionId?: string, query?: string, offset?: number) => import('@craft-agent/session-tools-core').SessionInfo | null;
   /** List sessions in the workspace with pagination. */
   listSessionsFn?: (options?: import('@craft-agent/session-tools-core').ListSessionsOptions) => import('@craft-agent/session-tools-core').ListSessionsResult;

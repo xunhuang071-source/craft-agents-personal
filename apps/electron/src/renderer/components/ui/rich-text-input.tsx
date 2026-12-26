@@ -426,7 +426,7 @@ function textToHTML(
     }
 
     const ref=decodeReference(match.fullMatch)
-    if(ref){label='@'+formattedReference(match.fullMatch);tooltip=ref.kind==='model'?'调整思考强度':'预览与选择对话内容'}
+    if(ref){label='@'+formattedReference(match.fullMatch);tooltip=ref.kind==='model'?'调整思考强度':undefined}
     // Render badge with data-mention-text storing the original text
     const badgeHtml = renderBadgeHTML(match.type, label, skill, source, workspaceId, tooltip)
     // Add data-mention-text attribute to store original text for extraction

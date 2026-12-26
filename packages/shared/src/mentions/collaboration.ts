@@ -37,16 +37,5 @@ export function references(text: string) {
   })
 }
 export function refLabel(ref: Reference) {
-  return (
-    ref.label +
-    (ref.kind === 'model'
-      ? ref.level
-        ? ` · ${ref.level}`
-        : ''
-      : ref.send
-        ? ' · 发送任务'
-        : ref.from || ref.files?.length
-          ? ' · 已选内容'
-          : '')
-  )
+  return ref.kind === 'model' && ref.level ? `${ref.label} · ${ref.level}` : ref.label
 }

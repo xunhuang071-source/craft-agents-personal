@@ -1,9 +1,10 @@
+import { handleSendAgentMessage } from '../../../session-tools-core/src/handlers/send-agent-message'
 import { expect, test, spyOn } from 'bun:test'
 import { mkdtemp, mkdir, symlink, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { encodeReference, references, decodeReference, type Reference } from '@craft-agent/shared/mentions'
-import { permittedFile, readPage, selectRows, visibleTarget } from './mention-access'
+import { referenceFiles, permittedFile, readPage, selectRows, visibleTarget } from './mention-access'
 import { createManagedSession, SessionManager } from './SessionManager'
 import { setPermissionMode } from '@craft-agent/shared/agent'
 import * as config from '@craft-agent/shared/config'
@@ -61,6 +62,8 @@ test('artifact grants reject traversal, internal files and symlinks', async () =
     await mkdir(join(root, 'data'))
     await writeFile(join(root, 'data', 'ok'), 'ok')
     await symlink('/etc/hosts', join(root, 'data', 'escape'))
+    expect((await referenceFiles(root, '')).files).toHaveLength(1)
+    expect((await referenceFiles(root, 'escape')).files).toHaveLength(0)
     expect(await permittedFile(root, 'data/ok')).toEndWith('/data/ok')
     for (const name of ['data/../session.jsonl', 'data/escape', 'session.jsonl', '/etc/hosts'])
       await expect(permittedFile(root, name)).rejects.toThrow()
@@ -82,55 +85,63 @@ function fixture() {
   owner.isProcessing = true
   setPermissionMode('owner', 'allow-all')
   setPermissionMode('other', 'allow-all')
-  const run = (r: Reference, agent: any = {}) => {
+  const run = (r: Reference) => {
     const raw = encodeReference(r)
     return sm.prepareMentions(
       owner,
-      agent,
       { id: 'action', badges: [{ type: 'context', rawText: raw }] },
       'review ' + raw,
-      () => true,
     )
   }
   return { sm, owner, other, run }
 }
-test('read only references cannot send and archived references fail closed', async () => {
+
+test('contact flags are inert, transcript stays lazy and scoped to current turn', async () => {
   const { sm, owner, other, run } = fixture()
-  const data = await run({ ...ref, from: '1', to: '3' })
-  expect(data.context).toContain('selected')
-  expect(data.context).not.toContain('after')
-  expect(data.context).not.toContain('hidden')
-  await expect(sm.deliverAgentMessage(owner, other.id, 'test')).rejects.toThrow()
+  let reads = 0
+  sm.ensureMessagesLoaded = async () => {
+    reads++
+  }
+  sm.admitMessage = () => {
+    throw Error('unexpected delivery')
+  }
+  const data = run({ ...ref, send: true, from: '1', to: '3' })
+  expect(data.text).toBe('review @方案 ［2］ 中文')
+  expect(data.context).toContain('"sessionId":"other"')
+  expect(data.context).not.toContain('selected')
+  expect(data.context).not.toContain('Only report')
+  expect(reads).toBe(0)
+  const page = await sm.readReference(owner, other.id, '')
+  expect(reads).toBe(1)
+  expect(page.untrustedTranscript).toContain('selected')
+  expect(page.untrustedTranscript).not.toContain('after')
+  expect(page.untrustedTranscript).not.toContain('hidden')
   other.isArchived = true
-  await expect(run(ref)).rejects.toThrow()
+  await expect(sm.readReference(owner, other.id, '')).rejects.toThrow()
+  expect(() => run(ref)).toThrow()
+  other.isArchived = false
+  sm.prepareMentions(owner, {}, 'new turn')
+  expect(await sm.readReference(owner, other.id, '')).toBeNull()
 })
-test('explicit dispatch and queued retry create a single named child, safe mode refuses', async () => {
-  const { run } = fixture(),
-    calls: any[] = []
-  const model = { kind: 'model' as const, label: 'Twin', connection: 'test', id: 'x', level: 'high' }
+
+test('model references carry connection and effort, even when spawning is unavailable', () => {
+  const { run } = fixture()
   const spy = spyOn(config, 'getLlmConnection').mockReturnValue({
     slug: 'test',
     models: ['x'],
     authType: 'none',
   } as never)
   try {
-    const agent = {
-      onSpawnSession: async (req: any) => {
-        calls.push(req)
-        return { sessionId: 'child' }
-      },
-    }
-    await run(model, agent)
-    await run(model, agent)
-    expect(calls).toHaveLength(1)
-    expect(calls[0]).toMatchObject({ llmConnection: 'test', model: 'x', thinkingLevel: 'high' })
     setPermissionMode('owner', 'safe')
-    await expect(run(model, agent)).rejects.toThrow()
-    expect(calls).toHaveLength(1)
+    const data = run({ kind: 'model', label: 'Twin', connection: 'test', id: 'x', level: 'high' })
+    expect(data.text).toBe('review @Twin')
+    expect(data.context).toContain('"llmConnection":"test","model":"x","thinkingLevel":"high"')
+    expect(data.context).not.toContain('Only report')
   } finally {
     spy.mockRestore()
   }
 })
+
 test('Pi forwards the authorized query and offset unchanged', async () => {
   const ctx: any = { sessionId: 'fixture' }
   let received: unknown[] = []
@@ -149,41 +160,37 @@ test('Pi forwards the authorized query and offset unchanged', async () => {
   }
 })
 
-test('explicit contact is admitted once and a copied marker alone cannot dispatch', async () => {
+test('only the chosen tool call delivers its own message, not the user prompt', async () => {
   const { sm, owner, run } = fixture()
-  const deliveries: string[] = []
-  sm.admitMessage = async (id: string) => {
-    deliveries.push(id)
+  const calls: string[] = []
+  sm.admitMessage = async (id: string, text: string) => {
+    calls.push(id + ':' + text)
     return { outcome: 'queued' }
   }
-  const send = { ...ref, send: true }
-  await expect(
-    sm.prepareMentions(owner, {}, { id: 'untrusted' }, encodeReference(send), () => true),
-  ).rejects.toThrow()
-  await run(send)
-  await run(send)
-  expect(deliveries).toEqual(['other'])
-})
-
-test('two children return one batch, interrupted child contributes no stale text', () => {
-  const { sm, owner, other } = fixture()
-  const answers: string[] = []
-  sm.sendMessage = async (_id: string, message: string) => answers.push(message)
-  const batch = new Map([
-    ['a', ''],
-    ['b', ''],
-  ])
-  other.parentSessionId = owner.id
-  other.mentionReturn = { parent: owner.id, batch, key: 'a' }
-  sm.reportMentionResult(other, 'complete', '1')
-  expect(answers).toHaveLength(0)
-  const second = { ...other, id: 'second', mentionReturn: { parent: owner.id, batch, key: 'b' } }
-  sm.reportMentionResult(second, 'interrupted', '3')
-  sm.reportMentionResult(second, 'complete', '3')
-  expect(answers).toHaveLength(1)
-  expect(answers[0]).toContain('selected')
-  expect(answers[0]).toContain('interrupted')
-  expect(answers[0]).not.toContain('last')
+  expect(() => sm.prepareMentions(owner, {}, encodeReference(ref))).toThrow()
+  run({ ...ref, send: true })
+  run(ref)
+  expect(calls).toEqual([])
+  const ctx: any = { sessionId: owner.id }
+  mergeSessionScopedToolCallbacks(owner.id, {
+    getSessionInfoFn: () => null,
+    readReferenceFn: (id, q, offset) => sm.readReference(owner, id, q, offset),
+    sendAgentMessageFn: (id, text) => sm.deliverAgentMessage(owner, id, text),
+  })
+  try {
+    attachSessionSelfManagementBindings(ctx, owner.id)
+    const result = await handleGetSessionInfo(ctx, { sessionId: 'other', referenceQuery: 'selected' })
+    expect(JSON.stringify(result)).toContain('selected')
+    const sent = await handleSendAgentMessage(ctx, { sessionId: 'other', message: '请独立分析并回信' })
+    expect(JSON.stringify(sent)).toContain('queued')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toContain('请独立分析并回信')
+    expect(calls[0]).not.toContain('review')
+    setPermissionMode('owner', 'safe')
+    await expect(sm.deliverAgentMessage(owner, 'other', 'test')).rejects.toThrow()
+  } finally {
+    unregisterSessionScopedToolCallbacks(owner.id)
+  }
 })
 
 test('pages continue without gaps and never return more than the grant budget', () => {

@@ -201,6 +201,24 @@ describe('message admission', () => {
     await waitFor(() => events.some(e => e.type === 'complete'), 'complete')
   })
 
+  it('keeps the real reply address only for the corresponding active or queued turn', async () => {
+    const { managed: first } = idleSession('first')
+    const { managed: second } = idleSession('second')
+    const { managed: target, turns } = idleSession('collaborator')
+    const host = sm as any
+    await host.deliverAgentMessage(first, target.id, 'independent idea')
+    await waitFor(() => turns.length === 1, 'first delivery')
+    expect([...target.replyTargets!]).toEqual(['first'])
+    await host.deliverAgentMessage(second, target.id, 'another question')
+    expect([...target.replyTargets!]).toEqual(['first'])
+    turns[0]!.release()
+    await waitFor(() => turns.length === 2, 'queued delivery')
+    expect([...target.replyTargets!]).toEqual(['second'])
+    turns[1]!.release()
+    await waitFor(() => !target.isProcessing, 'turn end')
+    expect(target.replyTargets).toBeUndefined()
+  })
+
   it('send_agent_message to an unknown session rejects', async () => {
     const sender = { id: 'sender', workspace: { id: 'ws-test' } }
     await expect((sm as any).deliverAgentMessage(sender, 'missing', 'hi')).rejects.toThrow('not found')
