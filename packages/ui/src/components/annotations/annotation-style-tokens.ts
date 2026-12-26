@@ -1,32 +1,26 @@
 import { cn } from '../../lib/utils'
 
-export function annotationColorToCss(color?: string): string {
+export function annotationColorToCss(color?: string, emphasized = false): string {
+  const alpha = emphasized ? 0.18 : 0.10
   switch ((color ?? 'yellow').toLowerCase()) {
     case 'green':
-      return 'rgba(74, 222, 128, 0.10)'
+      return `rgba(74, 222, 128, ${alpha})`
     case 'blue':
-      return 'rgba(96, 165, 250, 0.10)'
+      return `rgba(96, 165, 250, ${alpha})`
     case 'pink':
-      return 'rgba(244, 114, 182, 0.10)'
+      return `rgba(244, 114, 182, ${alpha})`
     case 'purple':
-      return 'rgba(168, 85, 247, 0.10)'
+      return `rgba(168, 85, 247, ${alpha})`
     case 'yellow':
     default:
-      return 'color-mix(in srgb, var(--info) 10%, transparent)'
+      return `color-mix(in srgb, var(--info) ${alpha * 100}%, transparent)`
   }
 }
 
 export function getAnnotationRectVisual(rect: { pendingFollowUp?: boolean; sentFollowUp?: boolean }) {
-  const isPendingFollowUp = !!rect.pendingFollowUp
-
   return {
-    className: cn('absolute', isPendingFollowUp ? 'shadow-tinted' : undefined),
-    style: {
-      opacity: rect.sentFollowUp ? 0.58 : 1,
-      ['--shadow-color' as string]: 'var(--info-rgb)',
-      ['--shadow-border-opacity' as string]: isPendingFollowUp ? '0.14' : '0.08',
-      ['--shadow-blur-opacity' as string]: isPendingFollowUp ? '0.10' : '0.05',
-    },
+    className: 'absolute motion-safe:transition-colors motion-safe:duration-150',
+    style: { opacity: rect.sentFollowUp ? 0.58 : 1 },
   }
 }
 

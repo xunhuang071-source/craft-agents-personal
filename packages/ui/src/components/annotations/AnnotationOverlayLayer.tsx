@@ -3,12 +3,13 @@ import * as React from 'react'
 import type { AnnotationV1 } from '@craft-agent/core'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../tooltip'
 import { cn } from '../../lib/utils'
-import { getAnnotationRectVisual, getAnnotationChipVisual } from './annotation-style-tokens'
+import { annotationColorToCss, getAnnotationRectVisual, getAnnotationChipVisual } from './annotation-style-tokens'
 import { getAnnotationChipInteraction } from './interaction-policy'
 import type { AnnotationOverlayRect } from './annotation-core'
 import type { AnnotationOverlayChip } from './annotation-overlay-geometry'
 
 export interface AnnotationOverlayLayerProps {
+  activeId?: string
   rects: AnnotationOverlayRect[]
   chips: AnnotationOverlayChip[]
   annotations?: AnnotationV1[]
@@ -19,6 +20,7 @@ export interface AnnotationOverlayLayerProps {
 }
 
 export function AnnotationOverlayLayer({
+  activeId,
   rects,
   chips,
   annotations,
@@ -42,20 +44,22 @@ export function AnnotationOverlayLayer({
     <div ref={layer} data-ca-annotation-overlay className="pointer-events-none absolute inset-0 z-[2]">
       {rects.map((rect, idx) => {
         const rectVisual = getAnnotationRectVisual(rect)
+        const emphasis = annotationColorToCss(annotationMap.get(rect.id)?.style?.color, true)
 
         return (
           <div
             key={`rect-${rect.id}-${idx}`}
+            data-ca-highlight={rect.id}
+            data-ca-emphasis={emphasis}
             className={rectVisual.className}
             style={{
               left: rect.left - 4,
               top: rect.top - 1,
               width: rect.width + 8,
               height: rect.height + 2,
-              backgroundColor: rect.color,
+              backgroundColor: (hover ?? activeId) === rect.id ? emphasis : rect.color,
               borderRadius: '4px',
               ...rectVisual.style,
-              ...(hover===rect.id?{outline:"1px solid var(--accent)"}:{}),
             }}
           />
         )

@@ -2460,7 +2460,7 @@ export function ResponseCard({
   ) : null
 
   const annotationOverlayLayer = (
-    <AnnotationOverlayLayer
+    <AnnotationOverlayLayer activeId={activeAnnotationDetail?.annotationId}
       rects={annotationOverlay.rects}
       chips={annotationOverlay.chips}
       annotations={renderedAnnotations}

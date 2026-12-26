@@ -700,7 +700,7 @@ export function AnnotatableMarkdownDocument({
         {unresolvedCount > 0 && <div data-ca-canonical-ignore="true" role="status" className="text-xs text-muted-foreground p-2">
           {t('chat.unlocatedAnnotations', { count: unresolvedCount, defaultValue: '{{count}} annotations could not be located.' })}
         </div>}
-        <AnnotationOverlayLayer
+        <AnnotationOverlayLayer activeId={activeAnnotationDetail?.annotationId}
           rects={annotationOverlay.rects}
           chips={annotationOverlay.chips}
           annotations={renderedAnnotations}

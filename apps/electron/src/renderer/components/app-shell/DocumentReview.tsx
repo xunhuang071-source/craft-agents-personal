@@ -119,8 +119,10 @@ export function ReviewBody({
           anchorY: box.top - 5,
         })
       else if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
-        chip.animate([{ outline: '2px solid var(--accent)' }, { outline: '2px solid transparent' }], {
-          duration: 1050,
+        node.querySelectorAll<HTMLElement>(`[data-ca-highlight="${CSS.escape(focus)}"]`).forEach((mark) => {
+          mark.animate([{ backgroundColor: mark.dataset.caEmphasis! }, { backgroundColor: mark.style.backgroundColor }], {
+            duration: 650, easing: 'ease-out',
+          })
         })
       return true
     }
