@@ -1,3 +1,4 @@
+import { AnnotationNumbers } from '@craft-agent/ui'
 import { ChatReading, ReadingContext, readingCount, type ReadingControl } from './ChatReading'
 import { useAtomValue, useSetAtom, useStore } from "jotai"
 import { emptyNotionQuotes, isAutomaticBrowserSelection, numberQuotes, selectQuotesForSend, notionQuoteDrafts, updateNotionQuoteDrafts } from "./input/notion-quote-drafts"
@@ -1180,6 +1181,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     })),
   ], [pendingFollowUpAnnotations, notionQuotes])
 
+  const annotationNumbers = useMemo(() => new Map(pendingFollowUpAnnotations.map((item,index) => [item.annotationId,index+1])), [pendingFollowUpAnnotations])
   // Commit-time auto-scroll for new user messages.
   // This complements submit-time scrolling and covers cases where attachments delay
   // optimistic message insertion (e.g., thumbnail generation/resizing).
@@ -1495,6 +1497,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
         <div className="flex flex-1 flex-col min-h-0 min-w-0 relative">
           {/* Content layer */}
           <div className="flex flex-1 flex-col min-h-0 min-w-0 relative z-10">
+          <AnnotationNumbers.Provider value={annotationNumbers}>
           {/* === MESSAGES AREA: Scrollable list of message bubbles === */}
           <div className="relative flex-1 min-h-0">
             {/* Mask wrapper - fades content at top and bottom over transparent/image backgrounds */}
@@ -1695,7 +1698,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                     const assistantUiKey = getAssistantTurnUiKey(turn, index)
                     return (
                       <div
-                        key={turnKey} data-reading-turn={turnKey}
+                        data-note-margin style={{position:"relative"}} key={turnKey} data-reading-turn={turnKey}
                         ref={el => { if (el) turnRefs.current.set(turnKey, el); else turnRefs.current.delete(turnKey) }}
                         className={cn(
                           "pt-2",
@@ -1907,6 +1910,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
             </div>
           </div>
 
+          </AnnotationNumbers.Provider>
           {/* === INPUT CONTAINER: FreeForm or Structured Input === */}
           <ReadingContext.Provider value={compactMode ? null : jumpToLatest}>
           <ChatInputZone

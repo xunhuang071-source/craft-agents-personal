@@ -13,6 +13,7 @@ import '../../apps/electron/src/renderer/index.css'
 setupI18n([initReactI18next]).changeLanguage('zh-CN')
 Object.assign(window, {
   electronAPI: {
+    sessionCommand: async () => {},
     readPreferences: async () => ({}),
     getRuntimeEnvironment: () => 'electron',
     getSendMessageKey: async () => 'enter',
@@ -150,7 +151,11 @@ if (location.search === '?full' || location.search === '?reading')
       const [draft, edit] = React.useState('')
       const [query, findText] = React.useState('')
       Object.assign(window, { switchTo, grow, findText })
-      const messages = Array.from({ length: count }, (_, i) => ({
+      const [notes, setNotes] = React.useState(0)
+      Object.assign(window, { setNotes })
+      const lines = Array.from({length:notes},(_,i)=>`段落${i+1}原文内容`)
+      const messages = notes ? [{ id:'answer',role:'assistant',timestamp:2000,content:lines.join('\n\n'),
+        annotations:lines.map((exact,i)=>({id:`note${i}`,createdAt:i+1,schemaVersion:1,intent:'comment',body:[{type:'note',text:`意见${i+1}`}],target:{source:{messageId:'answer',sessionId:id},selectors:[{type:'text-quote',exact,prefix:'',suffix:''}]},style:{color:'yellow'}}))}] : Array.from({ length: count }, (_, i) => ({
         id: id + i,
         role: 'user',
         content: `${id} 消息 ${i} 测试长对话`,
@@ -169,7 +174,7 @@ if (location.search === '?full' || location.search === '?reading')
           }}
           workspaceId="fixture"
           currentModel="astra"
-          onSendMessage={() => grow(count + 1)}
+          onSendMessage={(text:string) => {Object.assign(window,{sent:text});grow(count + 1)}}
           onInputChange={edit}
           inputValue={draft}
           onOpenFile={() => {}}

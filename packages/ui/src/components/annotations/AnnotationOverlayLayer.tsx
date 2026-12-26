@@ -1,3 +1,4 @@
+import { AnnotationNumbers, MarginNotes } from './MarginNotes'
 import * as React from 'react'
 import type { AnnotationV1 } from '@craft-agent/core'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../tooltip'
@@ -25,6 +26,10 @@ export function AnnotationOverlayLayer({
   allowChipOpen = true,
   onChipOpen,
 }: AnnotationOverlayLayerProps) {
+  const layer=React.useRef<HTMLDivElement>(null)
+  const [hover,setHover]=React.useState<string>()
+  const numbers=React.useContext(AnnotationNumbers)
+  chips=chips.map(c=>({...c,index:numbers.get(c.id)??c.index}))
   const annotationMap = React.useMemo(() => {
     return new Map((annotations ?? []).map((annotation) => [annotation.id, annotation]))
   }, [annotations])
@@ -34,7 +39,7 @@ export function AnnotationOverlayLayer({
   }
 
   return (
-    <div data-ca-annotation-overlay className="pointer-events-none absolute inset-0 z-[2]">
+    <div ref={layer} data-ca-annotation-overlay className="pointer-events-none absolute inset-0 z-[2]">
       {rects.map((rect, idx) => {
         const rectVisual = getAnnotationRectVisual(rect)
 
@@ -50,11 +55,13 @@ export function AnnotationOverlayLayer({
               backgroundColor: rect.color,
               borderRadius: '4px',
               ...rectVisual.style,
+              ...(hover===rect.id?{outline:"1px solid var(--accent)"}:{}),
             }}
           />
         )
       })}
 
+      {allowChipOpen && chips.some(c=>c.pendingFollowUp) && <MarginNotes layer={layer} chips={chips} annotations={annotationMap} hover={hover} setHover={setHover} open={(annotationId,index,anchorX,anchorY)=>onChipOpen({annotationId,index,anchorX,anchorY,mode:'view'})}/>}
       {chips.map((chip) => {
         const chipVisual = getAnnotationChipVisual(chip)
         const chipAnnotation = annotationMap.get(chip.id) ?? null
@@ -66,6 +73,7 @@ export function AnnotationOverlayLayer({
         const chipButton = (
           <button
             type="button"
+            onMouseEnter={()=>setHover(chip.id)} onMouseLeave={()=>setHover(undefined)}
             data-ca-annotation-id={chip.id}
             data-ca-annotation-index={String(chip.index)}
             aria-disabled={!canOpenChip}

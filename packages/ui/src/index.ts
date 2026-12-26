@@ -287,3 +287,5 @@ export {
   Icon_Inbox,
   type IconProps,
 } from './components/icons'
+
+export {AnnotationNumbers} from './components/annotations/MarginNotes'
