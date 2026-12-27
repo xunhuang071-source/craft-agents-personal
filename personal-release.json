@@ -73,7 +73,8 @@
     "sourceCommit": "8a5b4509b41620e455f5836a4a76ea4f54110350",
     "distribution": "macOS arm64 ZIP",
     "installedVerifiedOn": "2026-12-27",
-    "publicationAuthorizedByUser": false
+    "publicationAuthorizedByUser": true,
+    "acceptedOn": "2026-12-27"
   },
   "piSdkUpgrade": {
     "version": "1.4.0",
@@ -112,8 +113,8 @@
     "scope": "this repository, its release history and code-only distribution artifacts",
     "officialActionsEnabled": false,
     "userProfileIncluded": false,
-    "latestAuthorizedRelease": "wallee-v1.21.1",
-    "latestAuthorizationDate": "2026-12-26"
+    "latestAuthorizedRelease": "wallee-v1.22.0",
+    "latestAuthorizationDate": "2026-12-27"
   },
   "readingUpdate": {
     "baselineVersion": "wallee-v1.21.0",
@@ -338,7 +339,7 @@
     "archiveSha256": "45f9c369f948d0cd0b2b85b5c776a63a2110010453bfd807b6ac07b7be225145",
     "buildScript": "scripts/personal-build-mentions-candidate.mjs",
     "history": "docs/personal/candidates/wallee-v1.22.0-history.json",
-    "targetVersion": "wallee-v1.22.0"
+    "releasedIn": "wallee-v1.22.0"
   },
-  "channel": "draft"
+  "channel": "stable"
 }
