@@ -1,3 +1,4 @@
+import { DeliveredImages } from '../markdown/DeliveredImages'
 import { Lens, useShutter } from './Shutter'
 import { MermaidAnnotationContext } from '../annotations/MermaidAnnotationContext'
 import { captureMermaidSelection } from '../annotations/mermaid-annotations'
@@ -2573,6 +2574,7 @@ export function ResponseCard({
               >
                 {text}
               </Markdown>
+              {!isStreaming && !isPlan && <DeliveredImages text={text} id={messageId}/>}
               </MermaidAnnotationContext.Provider>
               {annotationOverlayLayer}
             </div>

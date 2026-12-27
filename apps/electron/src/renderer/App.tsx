@@ -1,4 +1,5 @@
 import { focusedSessionIdAtom } from '@/atoms/panel-stack'
+import { SessionImageWindow } from './components/app-shell/ImageNotes'
 import { ReviewWindow } from '@/components/app-shell/DocumentReview'
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -1326,6 +1327,11 @@ export default function App() {
           }
         })
 
+        if (annotationContext && storeResults.some((result, i) =>
+          result.status === 'rejected' && /^review-\d+\.png$/.test(attachments[i]!.name)
+          && annotationContext.includes(`"overview":"${attachments[i]!.name}"`))) {
+          throw new Error('批注总览图保存失败，图片批注已保留')
+        }
         // Notify user about failed attachments
         const failedCount = storeResults.filter(r => r.status === 'rejected').length
         if (failedCount > 0) {
@@ -2214,6 +2220,7 @@ function FilePreviewRenderer({
 
   switch (state.type) {
     case 'image':
+      if(owner)return <SessionImageWindow key={owner+state.filePath} id={owner} path={state.filePath} load={loadDataUrl} close={onClose}/>
       return (
         <ImagePreviewOverlay
           isOpen

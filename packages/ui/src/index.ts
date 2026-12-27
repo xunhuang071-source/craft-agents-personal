@@ -289,6 +289,7 @@ export {
 } from './components/icons'
 
 export {AnnotationNumbers} from './components/annotations/MarginNotes'
+export { ImageReviewContext, imageRevision, type Box as ReviewBox, type ImageHost, type ImageNote } from './components/overlay/ImageReview'
 export { DocumentReviewContext } from './components/markdown/DocumentReviewContext'
 export { AnnotatableMarkdownDocument } from './components/overlay/AnnotatableMarkdownDocument'
 export { locateSource, type DocumentAnchor } from './components/markdown/document-anchor'

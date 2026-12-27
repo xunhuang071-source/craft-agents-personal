@@ -25,6 +25,7 @@ import * as React from 'react'
 import { Maximize2 } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import { CodeBlock } from './CodeBlock'
+import { ImageReviewContext } from '../overlay/ImageReview'
 import { ImagePreviewOverlay } from '../overlay/ImagePreviewOverlay'
 import { usePlatform } from '../../context/PlatformContext'
 import { ImageCardStack } from './ImageCardStack'
@@ -97,12 +98,12 @@ export function MarkdownImageBlock({ code, className, onCreateRegionAnnotation: 
     }
   }, [code])
 
+  const review=React.useContext(ImageReviewContext)
   const items = React.useMemo<PreviewItem[]>(() => {
     if (!spec) return []
-    if (spec.items && spec.items.length > 0) return spec.items
-    if (spec.src) return [{ src: spec.src }]
-    return []
-  }, [spec])
+    const list=spec.items?.length?spec.items:spec.src?[{src:spec.src}]:[]
+    return list.filter(i=>typeof i?.src==='string').map(item=>({...item,src:review?.resolve(item.src)??item.src}))
+  }, [spec,review?.resolve])
 
   const [activeIndex, setActiveIndex] = React.useState(0)
   const [isFullscreen, setIsFullscreen] = React.useState(false)
@@ -191,14 +192,6 @@ export function MarkdownImageBlock({ code, className, onCreateRegionAnnotation: 
     }
   }, [items, onReadFileDataUrl, contentCache])
 
-  const handleLoadDataUrl = React.useCallback(async (path: string) => {
-    if (contentCache[path]) return contentCache[path]
-    if (!onReadFileDataUrl) throw new Error('Cannot load image')
-    const dataUrl = await onReadFileDataUrl(path)
-    setContentCache((prev) => ({ ...prev, [path]: dataUrl }))
-    return dataUrl
-  }, [contentCache, onReadFileDataUrl])
-
   if (!spec || items.length === 0 || !onReadFileDataUrl) {
     return <CodeBlock code={code} language="json" mode="full" className={className} />
   }
@@ -269,15 +262,15 @@ export function MarkdownImageBlock({ code, className, onCreateRegionAnnotation: 
         </div>
       </div>
 
-      <ImagePreviewOverlay
+      {isFullscreen && <ImagePreviewOverlay
         isOpen={isFullscreen}
         onClose={() => setIsFullscreen(false)}
         filePath={safeActiveItem.src}
         items={items}
         initialIndex={activeIndex}
-        loadDataUrl={handleLoadDataUrl}
+        loadDataUrl={onReadFileDataUrl}
         title={spec.title}
-      />
+      />}
     </ImageBlockErrorBoundary>
   )
 }

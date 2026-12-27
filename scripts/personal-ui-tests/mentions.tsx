@@ -14,8 +14,12 @@ import '../../apps/electron/src/renderer/index.css'
 setupI18n([initReactI18next]).changeLanguage('zh-CN')
 Object.assign(window, {
   electronAPI: {
+    readFileDataUrl: async (path:string) => (window as any).images[path],
+    storeAttachment: async (owner:string, file:any) => { (window as any).crops.push({owner,file});return {storedPath:'/test/'+owner+'/'+file.name} },
     readFile: async () => (window as any).testMarkdown,
-    sessionCommand: async () => {},
+    sessionCommand: async (_id:string,command:any) => {
+      if(command?.type==='updateAnnotation' && command.patch?.meta?.followUp?.lastSentAt && (window as any).fixtureSent) (window as any).fixtureSent.add(command.annotationId)
+    },
     readPreferences: async () => ({}),
     getRuntimeEnvironment: () => 'electron',
     getSendMessageKey: async () => 'enter',
@@ -147,6 +151,8 @@ if (location.search === '?full' || location.search === '?reading')
     const { NavigationContext } = await import('../../apps/electron/src/renderer/contexts/NavigationContext')
     const { ThemeProvider } = await import('../../apps/electron/src/renderer/context/ThemeContext')
     const { FocusProvider } = await import('../../apps/electron/src/renderer/context/FocusContext')
+    const {imagePayload,deliveredFiles}=await import('../../apps/electron/src/renderer/components/app-shell/ImageNotes')
+    Object.assign(window,{imagePayload,deliveredFiles,fixtureSent:new Set()})
     function ReadingFixture() {
       const [id, switchTo] = React.useState('A')
       const [count, grow] = React.useState(60)
@@ -157,7 +163,7 @@ if (location.search === '?full' || location.search === '?reading')
       Object.assign(window, { setNotes })
       const lines = Array.from({ length: notes }, (_, i) => `段落${i + 1}原文内容`)
       const messages =
-        notes === -1
+        notes===-2 ? [{id:'picture',role:'assistant',timestamp:2001,content:(window as any).imageText}] : notes === -1
           ? [
               {
                 id: 'preview',
@@ -207,7 +213,7 @@ if (location.search === '?full' || location.search === '?reading')
           workspaceId="fixture"
           currentModel="astra"
           onSendMessage={(text: string, _a: unknown, _b: unknown, anchors?: string) => {
-            Object.assign(window, { sent: text, anchors })
+            Object.assign(window, { sent: text, anchors, sentFiles:_a })
             grow(count + 1)
           }}
           onInputChange={edit}
@@ -227,7 +233,7 @@ if (location.search === '?full' || location.search === '?reading')
                 <NavigationContext.Provider value={{ navigate: () => {} } as any}>
                   <ThemeProvider>
                     <FocusProvider>
-                      <PlatformProvider actions={{ onReadFile: async () => (window as any).testMarkdown }}>
+                      <PlatformProvider actions={{ onReadFileDataUrl: (path:string)=>(window as any).electronAPI.readFileDataUrl(path), onReadFile: async () => (window as any).testMarkdown }}>
                         <ReadingFixture />
                       </PlatformProvider>
                     </FocusProvider>

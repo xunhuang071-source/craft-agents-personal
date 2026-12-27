@@ -10,7 +10,8 @@
  * onOpenFileExternal and onRevealInFinder come from PlatformContext — no per-overlay callbacks.
  */
 
-import { useState, useCallback, type ReactNode } from 'react'
+import { ImageBadge } from './ImageReview'
+import { useContext, useState, useCallback, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import * as ContextMenu from '@radix-ui/react-context-menu'
 import { Check, Copy, ExternalLink, FolderOpen, type LucideIcon } from 'lucide-react'
@@ -217,6 +218,7 @@ export function FullscreenOverlayBaseHeader({
   }, [copyContent])
 
   // Built-in copy button + any custom header actions, rendered in PreviewHeader's right actions area
+  const imageBadge = useContext(ImageBadge)
   const rightActions = (
     <>
       {copyContent != null && (
@@ -237,7 +239,7 @@ export function FullscreenOverlayBaseHeader({
   )
 
   return (
-    <PreviewHeader onClose={onClose} height={48} rightActions={rightActions}>
+    <PreviewHeader className={imageBadge ? '[&>div:last-child]:min-w-max [&>div:last-child]:pl-2 max-md:[&>div:first-child]:hidden' : undefined} onClose={onClose} height={48} rightActions={rightActions}>
       {typeBadge && (
         <PreviewHeaderBadge
           icon={typeBadge.icon}
@@ -250,6 +252,7 @@ export function FullscreenOverlayBaseHeader({
       ) : title ? (
         <PreviewHeaderBadge label={title} onClick={onTitleClick} shrinkable />
       ) : null}
+      {imageBadge}
       {subtitle && <PreviewHeaderBadge label={subtitle} />}
     </PreviewHeader>
   )

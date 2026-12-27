@@ -27,6 +27,7 @@
     "@paper-design/shaders-react": "^0.0.69",
     "pele": "1.12.0",
     "@types/mdast": "^4.0.0",
+    "mdast-util-from-markdown": "^2.0.2",
     "@uiw/react-json-view": "^2.0.0-alpha.40",
     "fflate": "^0.8.2",
     "nice-ticks": "^1.0.2",
