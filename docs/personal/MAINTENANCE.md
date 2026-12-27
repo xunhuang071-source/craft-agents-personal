@@ -8,6 +8,10 @@
 - Release：正式程序 ZIP、SHA256SUMS、release-manifest.json、文件清单与安全审查报告。
 - 版本规则：wallee-v1.0.0；修复升补丁位，兼容新功能升次版本，不兼容变化单独说明。标签发布后不覆盖或移动。
 
+## wallee-v1.22.0 发布候选（2026-12-27）
+
+[组件锁](baselines/wallee-v1.22.0.json) 对应 RC6 原包。核对[候选记录](REVIEW-1.22.md)后，按 v1.21.1 → RC1 → RC3 → RC5 → RC6 的顺序使用各自提交和基线。安装包只改归档名，应用清单保留 RC6 标识。回退基线为 v1.21.1。
+
 ## wallee-v1.21.1（2026-12-26）
 
 [正式组件锁](baselines/wallee-v1.21.1.json) 对应 [RC2](candidates/wallee-v1.21.1-rc.2.json) 原包。构建时以 v1.21.0 应用及其组件锁为基线，仅更新渲染器。附件中的文件清单保留 RC2 标识。回退时使用 v1.21.0 正式包。[RC1](candidates/wallee-v1.21.1-rc.1.json) 仅供历史对照。
