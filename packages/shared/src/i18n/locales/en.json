@@ -577,6 +577,8 @@
   "menu.file": "File",
   "menu.forceReload": "Force Reload",
   "menu.help": "Help",
+  "menu.focusStart": "Focus for a moment",
+  "menu.focusReturn": "Back to overview",
   "menu.helpAndDocs": "Help & Documentation",
   "menu.hideCraftAgents": "Hide Craft Agents",
   "menu.installUpdate": "Install Update",

@@ -577,6 +577,8 @@
   "menu.file": "文件",
   "menu.forceReload": "强制重新加载",
   "menu.help": "帮助",
+  "menu.focusStart": "专注一下",
+  "menu.focusReturn": "回到全局",
   "menu.helpAndDocs": "帮助和文档",
   "menu.hideCraftAgents": "隐藏 Craft Agents",
   "menu.installUpdate": "安装更新",
