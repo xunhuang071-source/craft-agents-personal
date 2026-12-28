@@ -105,6 +105,9 @@ import {
   type SystemPromptOverride,
 } from './system-prompt-override.ts';
 import { readContextUsage, deferContextUsage } from './context-usage.ts';
+import { sessionHistoryTool } from './session-history.ts';
+import { idleHistory } from './compaction-idle.ts';
+import { Pieces } from './compaction-parts.ts';
 import { monitorCompaction, type Phase } from './compaction-monitor.ts';
 import { waitForCompaction, MANUAL_COMPACT_WAIT_MS, PROMPT_COMPACT_WAIT_MS } from './compaction-wait.ts';
 import type { PiCompactResult, PiContextUsagePayload } from '../../shared/src/agent/backend/pi/protocol.ts';
@@ -269,6 +272,7 @@ let toolRefreshSessionFile: string | undefined;
 let piSessionPromptOverride: SystemPromptOverride | null = null;
 // A stop must also cancel a manual compact still waiting for auto-compaction.
 let compactionEpoch = 0;
+let maintenance: ReturnType<typeof idleHistory> | undefined;
 let manualRequest: string | undefined;
 let piModelRegistry: PiModelRegistry | null = null;
 let moduleCredentialStore: InMemoryCredentialStore | null = null;
@@ -675,7 +679,7 @@ async function ensureSession(): Promise<AgentSession> {
   discoveryMode = discoveryForSnapshot();
   const proxyTools = buildProxyTools(discoveryMode);
   toolDiscovery = discoveryMode === 'direct' ? undefined : createToolDiscovery(discoveryMode, isEnabledSourceRead);
-  const localTools = [...builtinDefs, ...webTools];
+  const localTools = [...builtinDefs, ...webTools, sessionHistoryTool()];
   const wrappedAll = wrapToolsWithHooks(toolDiscovery
     ? localTools.map(tool => ({ ...tool, exposure: 'model-only' }))
     : [...localTools, ...proxyTools]);
@@ -795,11 +799,14 @@ async function ensureSession(): Promise<AgentSession> {
   const { session } = await createAgentSession(sessionOptions);
   toolDiscovery?.sync(wrapToolsWithHooks(proxyTools));
   piSession = session;
+  const pieces = new Pieces(initConfig.sessionPath, session.sessionId);
+  maintenance?.cancel();
+  maintenance = idleHistory(session, pieces, initConfig.sessionPath, () => piSession === session && !manualRequest);
   monitorCompaction(session, (phase, elapsedMs, chars) => {
     if (piSession === session && manualRequest) {
       send({ type: 'compact_progress', id: manualRequest, phase, elapsedMs, chars });
     }
-  }, initConfig.sessionPath);
+  }, initConfig.sessionPath, undefined, undefined, pieces, maintenance.project);
   toolRefreshSessionFile = undefined;
   piSessionPromptOverride = systemPromptOverride;
 
@@ -1482,6 +1489,7 @@ async function refreshProxyTools(timeoutMs: number): Promise<AgentSession> {
       unsubscribeEvents?.();
       unsubscribeEvents = null;
       toolRefreshSessionFile = activeSession.sessionManager.getSessionFile();
+      maintenance?.cancel();
       activeSession.dispose();
       piSession = null;
     }
@@ -1529,6 +1537,7 @@ async function handlePrompt(msg: Extract<InboundMessage, { type: 'prompt' }>): P
       images: msg.images && msg.images.length > 0 ? msg.images : undefined,
       streamingBehavior: 'followUp',
     });
+    if (epoch === compactionEpoch && session === piSession) maintenance?.schedule();
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : String(error);
 
@@ -1885,6 +1894,7 @@ function handleShutdown(): void {
 // ============================================================
 
 async function processMessage(msg: InboundMessage): Promise<void> {
+  if (['prompt','compact','abort','init','shutdown','update_runtime_config','set_model','steer','set_thinking_level','set_auto_compaction'].includes(msg.type)) maintenance?.cancel();
   switch (msg.type) {
     case 'init':
       await handleInit(msg);

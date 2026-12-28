@@ -1019,10 +1019,12 @@ export class PiAgent extends BaseAgent {
         const request = this.pendingCompactions.get(String(msg.id));
         const label = new Map([
           ['history', '正在整理历史对话'], ['prefix', '正在整理最近一轮对话'],
+          ['both', '正在并行整理历史和最近对话'], ['incremental', '已载入后台整理的历史片段'],
+          ['reuse_prefix', '已复用最近一轮摘要'], ['serial', '服务限流，改为逐段重试'], ['smaller', '请求过长，正在缩短工具输出并重试'],
           ['reuse', '已复用历史摘要'], ['waiting', '正在等待前一次压缩结束'],
         ]).get(String(msg.phase));
         if (request && label) request.progress.enqueue({ type: 'status',
-          message: `Compacting · ${label} · ${Math.floor(Number(msg.elapsedMs) / 1000)} 秒 · ${Number(msg.chars)} 字符` });
+          message: `Compacting · ${label} · ${Math.floor(Number(msg.elapsedMs) / 1000)} 秒${Number(msg.chars) ? ` · 本阶段 ${Number(msg.chars)} 字符` : ''}` });
         break;
       }
 

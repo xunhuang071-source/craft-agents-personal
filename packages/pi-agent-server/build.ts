@@ -20,6 +20,45 @@ export interface SourceRewrite {
 
 export const SOURCE_REWRITES: readonly SourceRewrite[] = [
   {
+    name: 'one compact size recovery with guarded SDK entry point',
+    filter: /[\\/]@earendil-works[\\/]pi-coding-agent[\\/]dist[\\/]core[\\/]agent-session\.js$/,
+    from: `return compact(preparation, request.model, request.apiKey, request.headers, customInstructions, signal, request.thinkingLevel, this.agent.streamFunction, request.env, this.settingsManager.getRetrySettings(), this._summarizationRetryCallbacks({ source: "compaction", reason }), undefined);`,
+    to: `const attempt = () => compact(preparation, request.model, request.apiKey, request.headers, customInstructions, signal, request.thinkingLevel, this.agent.streamFunction, request.env, this.settingsManager.getRetrySettings(), this._summarizationRetryCallbacks({ source: "compaction", reason }), undefined);
+        try { return await attempt(); } catch (err) {
+            if (signal.aborted || !this.agent.streamFunction.craftReduce?.(err)) throw err;
+            return attempt();
+        }`,
+  },
+  // Fail the build if Pi changes either call site. Preserve its auth, merge and journal commit.
+  {
+    name: 'project old history before generating summaries',
+    filter: /[\\/]@earendil-works[\\/]pi-coding-agent[\\/]dist[\\/]core[\\/]compaction[\\/]compaction\.js$/,
+    from: 'const { firstKeptEntryId, messagesToSummarize, turnPrefixMessages, isSplitTurn, tokensBefore, previousSummary, fileOps, } = preparation;',
+    to: 'const { firstKeptEntryId, messagesToSummarize, turnPrefixMessages, isSplitTurn, tokensBefore, previousSummary, fileOps, } = streamFn?.craftPrepare?.(preparation, model, customInstructions) ?? preparation;',
+  },
+  {
+    name: 'independent Pi split summary calls',
+    filter: /[\\/]@earendil-works[\\/]pi-coding-agent[\\/]dist[\\/]core[\\/]compaction[\\/]compaction\.js$/,
+    from: `        let historyText = previousSummary ?? "No prior history.";
+        let historyUsage;
+        if (messagesToSummarize.length > 0) {
+            const historyResult = await generateSummaryWithUsage(messagesToSummarize, model, undefined, apiKey, headers, signal, customInstructions, previousSummary, thinkingLevel, streamFn, env, retry, callbacks, sessionId);
+            historyText = historyResult.text;
+            historyUsage = historyResult.usage;
+        }
+        const turnPrefixResult = await generateTurnPrefixSummary(turnPrefixMessages, model, apiKey, headers, env, signal, thinkingLevel, streamFn, retry, callbacks, sessionId, customInstructions);
+`,
+    to: `        const history = () => messagesToSummarize.length
+            ? generateSummaryWithUsage(messagesToSummarize, model, undefined, apiKey, headers, signal, customInstructions, previousSummary, thinkingLevel, streamFn, env, retry, callbacks, sessionId)
+            : Promise.resolve({ text: previousSummary ?? "No prior history." });
+        const prefix = () => generateTurnPrefixSummary(turnPrefixMessages, model, apiKey, headers, env, signal, thinkingLevel, streamFn, retry, callbacks, sessionId, customInstructions);
+        const [historyResult, turnPrefixResult] = streamFn?.craftPair
+            ? await streamFn.craftPair(history, prefix, signal) : [await history(), await prefix()];
+        const historyText = historyResult.text;
+        const historyUsage = historyResult.usage;
+`,
+  },
+  {
     // Bun inlines CJS __dirname as the build machine's path, which never exists on users' machines.
     name: 'photon wasm resolved next to the bundle',
     filter: /[\\/]@silvia-odwyer[\\/]photon-node[\\/]photon_rs\.js$/,
