@@ -184,27 +184,44 @@ export const activeSessionIdAtom = atom<string | null>(null)
 // - initializeSessionsAtom for bulk initialization
 // - addSessionAtom, removeSessionAtom for individual operations
 
-/**
- * Action atom: update a single session
- * Only triggers re-render in components subscribed to this specific session
- */
+// Only these derived progress fields can wait for a hidden panel to become visible.
+const progressFields = new Set(['messageCount', 'lastMessageRole', 'lastFinalMessageId'])
+
+function sameMeta(prev: SessionMeta, next: SessionMeta, background: boolean) {
+  const same = (key: string) => (background && progressFields.has(key)) ||
+    Object.is(prev[key as keyof SessionMeta], next[key as keyof SessionMeta])
+  return Object.keys(prev).every(same) && Object.keys(next).every(same)
+}
+
+function publishSessionMeta(get: Getter, set: Setter, id: string, session: Session, background = false) {
+  const map = get(sessionMetaMapAtom)
+  const prev = map.get(id)
+  const next = extractSessionMeta(session)
+  if (prev && sameMeta(prev, next, background)) return
+  set(sessionMetaMapAtom, new Map(map).set(id, next))
+}
+
+// Keep the session atom authoritative for tools, queues and every visible panel.
 export const updateSessionAtom = atom(
   null,
-  (get, set, sessionId: string, updater: (prev: Session | null) => Session | null) => {
+  (get, set, sessionId: string, updater: (prev: Session | null) => Session | null, background: boolean = false) => {
     const sessionAtom = sessionAtomFamily(sessionId)
-    const currentSession = get(sessionAtom)
-    const newSession = updater(currentSession)
-    set(sessionAtom, newSession)
-
-    // Also update metadata if session exists
-    if (newSession) {
-      const metaMap = get(sessionMetaMapAtom)
-      const newMetaMap = new Map(metaMap)
-      newMetaMap.set(sessionId, extractSessionMeta(newSession))
-      set(sessionMetaMapAtom, newMetaMap)
-    }
+    const next = updater(get(sessionAtom))
+    set(sessionAtom, next)
+    if (next) publishSessionMeta(get, set, sessionId, next, background)
   }
 )
+
+// Flush only deferred progress. Preserve independently updated sidebar fields.
+export const syncSessionProgressAtom = atom(null, (get, set, id: string) => {
+  const session = get(sessionAtomFamily(id))
+  const map = get(sessionMetaMapAtom)
+  const prev = map.get(id)
+  if (!session?.messages.length || !prev) return
+  const { messageCount, lastMessageRole, lastFinalMessageId } = extractSessionMeta(session)
+  const next = { ...prev, messageCount, lastMessageRole, lastFinalMessageId }
+  if (!sameMeta(prev, next, false)) set(sessionMetaMapAtom, new Map(map).set(id, next))
+})
 
 /**
  * Action atom: update only session metadata (for list display updates)

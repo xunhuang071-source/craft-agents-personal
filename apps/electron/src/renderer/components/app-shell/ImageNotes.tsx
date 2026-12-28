@@ -44,6 +44,20 @@ export function useImageNotes(
     remove: (key) => change(key),
   }
 }
+// Messages are replaced on tool completion. Cache positive and negative parses by identity.
+const cachedOutputs = new WeakMap<object, string | null>()
+function outputPath(message: object, text: string) {
+  if (cachedOutputs.has(message)) return cachedOutputs.get(message)
+  let path: string | null = null
+  if (text && text.length <= 64000 && /^\s*\{/.test(text)) {
+    try {
+      const data = JSON.parse(text)
+      if (data?.type === 'file_download' && typeof data.path === 'string' && /\.(png|jpe?g|webp)$/i.test(data.path)) path = data.path
+    } catch { /* Non-JSON tool output */ }
+  }
+  cachedOutputs.set(message, path)
+  return path
+}
 // Only use image outputs described by the producing tool. Ignore reads, browser captures and command logs.
 export function deliveredFiles(
   messages: {
@@ -61,17 +75,8 @@ export function deliveredFiles(
   for (const msg of messages) {
     if (msg.role === 'user') outputs = []
     if (msg.role === 'tool' && !/(browser|capture|screenshot|read|bash)/i.test(msg.toolName ?? '')) {
-      const text = msg.toolResult || msg.content
-      if (!text || text.length > 64000) continue
-      try {
-        const data = JSON.parse(text)
-        if (
-          data?.type === 'file_download' &&
-          typeof data.path === 'string' &&
-          /\.(png|jpe?g|webp)$/i.test(data.path)
-        )
-          outputs.push(data.path)
-      } catch {}
+      const path = outputPath(msg, msg.toolResult || msg.content)
+      if (path) outputs.push(path)
     }
     if (msg.role === 'assistant' && !msg.isIntermediate) {
       const paths = [

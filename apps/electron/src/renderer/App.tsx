@@ -52,7 +52,7 @@ import {
   loadedSessionsAtom,
   forceSessionMessagesReloadAtom,
   backgroundTasksAtomFamily,
-  extractSessionMeta,
+  syncSessionProgressAtom,
   windowWorkspaceIdAtom,
   type SessionMeta,
   type BackgroundTask,
@@ -830,17 +830,8 @@ export default function App() {
     }
   }, [windowWorkspaceId, refreshLlmConnections])
 
-  // Listen for session events - uses centralized event processor for consistent state transitions
-  //
-  // SOURCE OF TRUTH LOGIC:
-  // - During streaming (atom.isProcessing = true): Atom is source of truth
-  //   All events read from and write to atom. This preserves streaming data.
-  // - When not streaming: React state is source of truth
-  //   Events read/write React state, which syncs to atoms via useEffect.
-  // - Handoff events (complete, error, etc.): End streaming, sync atom → React state
-  //
-  // This is simpler and more robust than checking event types - we just ask
-  // "is this session currently streaming?" and route accordingly.
+  // Panel visibility belongs to this window. Keep deferred IDs across listener refreshes.
+  const deferredProgress = useRef(new Set<string>())
   useEffect(() => {
     // Handoff events signal end of streaming - need to sync back to React state
     // Also includes todo_state_changed so status updates immediately reflect in sidebar
@@ -945,6 +936,14 @@ export default function App() {
       }
     }
 
+    const deferred = deferredProgress.current
+    const unsubscribePanels = store.sub(visibleSessionIdsAtom, () => {
+      if (!deferred.size) return
+      for (const id of store.get(visibleSessionIdsAtom)) {
+        if (deferred.delete(id)) store.set(syncSessionProgressAtom, id)
+      }
+    })
+
     const cleanup = window.electronAPI.onSessionEvent((event: SessionEvent) => {
       if (!('sessionId' in event)) return
 
@@ -972,6 +971,7 @@ export default function App() {
       }
 
       if (event.type === 'session_deleted') {
+        deferred.delete(sessionId)
         removeSession(sessionId)
         return
       }
@@ -1008,7 +1008,12 @@ export default function App() {
         )
 
         // Update atom directly (UI sees update immediately)
-        updateSessionDirect(sessionId, () => updatedSession)
+        const ordinaryProgress = event.type === 'text_delta' || event.type === 'tool_start' ||
+          event.type === 'tool_result' || event.type === 'task_progress'
+        const background = ordinaryProgress && !store.get(visibleSessionIdsAtom).has(sessionId)
+        if (background) deferred.add(sessionId)
+        else deferred.delete(sessionId)
+        updateSessionDirect(sessionId, () => updatedSession, background)
 
         // Handle side effects
         handleEffects(effects, sessionId, event.type)
@@ -1016,17 +1021,8 @@ export default function App() {
         // Handle background task events
         handleBackgroundTaskEvent(store, sessionId, event, agentEvent)
 
-        // For handoff events, update metadata map for list display
-        // NOTE: No sessionsAtom to sync - atom and metadata are the source of truth
+        // The session atom already published the final metadata.
         if (isHandoff) {
-          // Update metadata map
-          const metaMap = store.get(sessionMetaMapAtom)
-          const newMetaMap = new Map(metaMap)
-          newMetaMap.set(sessionId, extractSessionMeta(updatedSession))
-          store.set(sessionMetaMapAtom, newMetaMap)
-
-          // Show notification on complete (when window is not focused)
-          // Skip hidden sessions (mini-agent sessions) - they shouldn't trigger notifications
           if (event.type === 'complete' && !updatedSession.hidden) {
             // Get the last assistant/plan message as preview
             const lastMessage = updatedSession.messages.findLast(
@@ -1075,14 +1071,10 @@ export default function App() {
       // Update per-session atom
       updateSessionDirect(sessionId, () => updatedSession)
 
-      // Update metadata map
-      const metaMap = store.get(sessionMetaMapAtom)
-      const newMetaMap = new Map(metaMap)
-      newMetaMap.set(sessionId, extractSessionMeta(updatedSession))
-      store.set(sessionMetaMapAtom, newMetaMap)
+      deferred.delete(sessionId)
     })
 
-    return cleanup
+    return () => { cleanup(); unsubscribePanels() }
   }, [
     processAgentEvent,
     trackSessionActivity,

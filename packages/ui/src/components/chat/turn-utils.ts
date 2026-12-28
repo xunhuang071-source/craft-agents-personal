@@ -1211,3 +1211,32 @@ export function countTotalActivities(items: (ActivityItem | ActivityGroup)[]): n
   }
   return count
 }
+
+/** Per-panel cache. A visible user message unconditionally flushes the previous turn.
+ * Reuse only the prefix before that boundary, and only for identical input objects.
+ * Match the canonical stable sort when a late tool result arrives out of order.
+ */
+export function createTurnGrouper() {
+  let previous: Message[] = []
+  let turns: Turn[] = []
+  let provider: boolean | undefined
+  return (messages: Message[], options: GroupTurnsOptions = {}): Turn[] => {
+    if (messages.some((m, i) => !Number.isFinite(m.timestamp) || (i > 0 && m.timestamp < messages[i - 1]!.timestamp))) {
+      messages = messages.filter(m => !m.hidden).sort((a, b) => a.timestamp - b.timestamp)
+    }
+    let boundary = -1
+    if (provider === options.antigravity) {
+      for (let i = 0; i < messages.length && previous[i] === messages[i]; i++) {
+        const m = messages[i]!
+        if (!m.hidden && m.role === 'user') boundary = i
+      }
+    }
+    const cut = boundary < 0 ? -1 : turns.findLastIndex(t => t.type === 'user' && t.message === messages[boundary])
+    turns = cut > 0
+      ? turns.slice(0, cut).concat(groupMessagesByTurn(messages.slice(boundary), options))
+      : groupMessagesByTurn(messages, options)
+    previous = messages
+    provider = options.antigravity
+    return turns
+  }
+}

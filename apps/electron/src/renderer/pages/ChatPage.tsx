@@ -7,7 +7,7 @@
 
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
-import { useAtomValue, useSetAtom } from 'jotai'
+import { atom, useAtomValue, useSetAtom } from 'jotai'
 import { AlertCircle, Globe, Copy, RefreshCw, Link2Off, Info, Pencil } from 'lucide-react'
 import { ChatDisplay, type ChatDisplayHandle } from '@/components/app-shell/ChatDisplay'
 import { PanelHeader } from '@/components/app-shell/PanelHeader'
@@ -98,8 +98,8 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
   const messagesLoaded = loadedSessions.has(sessionId)
 
   // Check if session exists in metadata (for loading state detection)
-  const sessionMetaMap = useAtomValue(sessionMetaMapAtom)
-  const sessionMeta = sessionMetaMap.get(sessionId)
+  const ownMeta = React.useMemo(() => atom(get => get(sessionMetaMapAtom).get(sessionId)), [sessionId])
+  const sessionMeta = useAtomValue(ownMeta)
 
   // Fallback: ensure messages are loaded when session is viewed
   const ensureMessagesLoaded = useSetAtom(ensureSessionMessagesLoadedAtom)

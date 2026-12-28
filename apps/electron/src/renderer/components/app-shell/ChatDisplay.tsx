@@ -59,7 +59,7 @@ import type { ThinkingLevel } from "@craft-agent/shared/agent/thinking-levels"
 import {
   TurnCard,
   UserMessageBubble,
-  groupMessagesByTurn,
+  createTurnGrouper,
   formatTurnAsMarkdown,
   formatActivityAsMarkdown,
   getAssistantTurnUiKey,
@@ -579,10 +579,11 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   const scrollViewportRef = React.useRef<HTMLDivElement>(null)
   const isAntigravitySession = session?.llmConnection === 'antigravity-local'
   // Memoize turn grouping - avoids O(n) iteration on every render/keystroke
+  const groupTurns = useMemo(createTurnGrouper, [session?.id, workspaceId])
   const allTurns = React.useMemo(() => {
     if (!session) return []
-    return groupMessagesByTurn(session.messages, { isSessionProcessing: session.isProcessing, antigravity: isAntigravitySession })
-  }, [session?.messages, session?.isProcessing, isAntigravitySession])
+    return groupTurns(session.messages, { isSessionProcessing: session.isProcessing, antigravity: isAntigravitySession })
+  }, [groupTurns, session?.messages, session?.isProcessing, isAntigravitySession])
 
   const readingKey = JSON.stringify([workspaceId ?? session?.workspaceId, session?.id])
   const reading = React.useRef<ReadingControl | null>(null)
@@ -748,7 +749,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     if (!searchQuery.trim() || !session?.messages) return []
     const startTime = performance.now()
     const query = searchQuery.toLowerCase()
-    const turns = groupMessagesByTurn(session.messages, { isSessionProcessing: session.isProcessing, antigravity: isAntigravitySession })
+    const turns = allTurns
     const matches: { matchId: string; turnId: string; turnIndex: number; matchIndexInTurn: number }[] = []
 
     for (let turnIndex = 0; turnIndex < turns.length; turnIndex++) {
@@ -789,7 +790,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
       }
     }
     return matches
-  }, [searchQuery, session?.messages, session?.isProcessing, isAntigravitySession, countOccurrences])
+  }, [searchQuery, session?.messages, allTurns, countOccurrences])
 
   // Auto-expand pagination when search is active to show all matching turns
   // This ensures match count is stable and all matches are highlightable from the start
@@ -801,7 +802,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
       (min, m) => m.turnIndex < min ? m.turnIndex : min,
       matchingOccurrences[0]!.turnIndex
     )
-    const totalTurns = groupMessagesByTurn(session?.messages || [], { isSessionProcessing: session?.isProcessing, antigravity: isAntigravitySession }).length
+    const totalTurns = allTurns.length
 
     // Calculate how many turns we need to show to include all matches
     // totalTurns - visibleTurnCount = startIndex, so we need visibleTurnCount = totalTurns - earliestMatchTurnIndex + buffer
@@ -810,7 +811,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     if (requiredVisibleCount > visibleTurnCount) {
       setVisibleTurnCount(requiredVisibleCount)
     }
-  }, [isSearchActive, matchingOccurrences, session?.messages, session?.isProcessing, isAntigravitySession, visibleTurnCount])
+  }, [isSearchActive, matchingOccurrences, allTurns.length, visibleTurnCount, setVisibleTurnCount])
 
   // Extract unique turn IDs that have matches (for highlighting)
   const matchingTurnIds = useMemo(() => {
@@ -1137,6 +1138,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   const lastMessageId = lastMessage?.id
   const lastMessageRole = lastMessage?.role
 
+  const noteCache = useMemo(() => new WeakMap<Message, PendingFollowUpAnnotation[]>(), [session?.id])
   const pendingFollowUpAnnotations = useMemo<PendingFollowUpAnnotation[]>(() => {
     if (!session?.messages?.length) return []
 
@@ -1146,6 +1148,9 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
       if (message.role !== 'assistant' && message.role !== 'plan') continue
       if (!message.annotations?.length) continue
 
+      const cached = noteCache.get(message)
+      if (cached) { pending.push(...cached); continue }
+      const start = pending.length
       for (const annotation of message.annotations) {
         const note = getAnnotationNoteText(annotation)
         if (!note) continue
@@ -1161,10 +1166,11 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
           meta: asRecord(annotation.meta) ?? undefined,
         })
       }
+      noteCache.set(message, pending.slice(start))
     }
 
     return pending.sort((a, b) => a.createdAt - b.createdAt)
-  }, [session?.messages])
+  }, [session?.messages, noteCache])
 
   const reviewId=session?.id??''
   const docRows=useDocumentNotes(reviewId)
@@ -1554,13 +1560,13 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                 "mx-auto min-w-0",
                 compactMode ? "px-3 py-4 space-y-2" : [CHAT_LAYOUT.containerPadding, CHAT_LAYOUT.messageSpacing]
               )}>
-                {/* Session-level AnimatePresence: Prevents layout jump when switching sessions */}
+                {/* Mount the selected session immediately, without an outgoing scroll surface. */}
                 <AnimatePresence mode={compactMode ? "sync" : "wait"} initial={false}>
                   <motion.div
                     key={compactMode ? 'compact-session' : session?.id}
                     initial={{ opacity: 0 }}
                     animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
+                    exit={{ opacity: 0, transition: { duration: 0 } }}
                     transition={compactMode ? { duration: 0 } : { duration: 0.1, ease: 'easeOut' }}
                   >
                     {/* Loading/Content AnimatePresence: sync mode avoids stale loading exits masking ready content */}

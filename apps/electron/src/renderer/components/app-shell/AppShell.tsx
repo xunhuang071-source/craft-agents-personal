@@ -1483,7 +1483,7 @@ function AppShellContent({
   useEffect(() => {
     if (!activeWorkspaceId) return
     const activeHasUnread = activeSessionMetas.some((session) => !!session.hasUnread)
-    setWorkspaceUnreadMap((prev) => ({ ...prev, [activeWorkspaceId]: activeHasUnread }))
+    setWorkspaceUnreadMap(prev => prev[activeWorkspaceId] === activeHasUnread ? prev : { ...prev, [activeWorkspaceId]: activeHasUnread })
   }, [activeWorkspaceId, activeSessionMetas])
 
   // Keep cross-workspace indicators in sync with global unread updates from main process
