@@ -136,7 +136,10 @@ export function handleError(
   const session = clearRetryStatus(state.session)
 
   // Fail-safe: Mark any running tools as failed
-  const messagesWithFailedTools = session.messages.map(m =>
+  const visibleMessages = session.currentStatus?.statusType === 'compacting'
+    ? session.messages.filter(m => m.role !== 'status' || m.statusType !== 'compacting')
+    : session.messages
+  const messagesWithFailedTools = visibleMessages.map(m =>
     m.role === 'tool' && m.toolResult === undefined && m.toolStatus !== 'completed' && m.toolStatus !== 'error'
       ? { ...m, toolStatus: 'error' as const, toolResult: 'Error occurred', isError: true }
       : m
@@ -173,7 +176,10 @@ export function handleTypedError(
   const session = clearRetryStatus(state.session)
 
   // Fail-safe: Mark any running tools as failed
-  const messagesWithFailedTools = session.messages.map(m =>
+  const visibleMessages = session.currentStatus?.statusType === 'compacting'
+    ? session.messages.filter(m => m.role !== 'status' || m.statusType !== 'compacting')
+    : session.messages
+  const messagesWithFailedTools = visibleMessages.map(m =>
     m.role === 'tool' && m.toolResult === undefined && m.toolStatus !== 'completed' && m.toolStatus !== 'error'
       ? { ...m, toolStatus: 'error' as const, toolResult: 'Error occurred', isError: true }
       : m

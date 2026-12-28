@@ -379,6 +379,13 @@ describe('Pi retry lifecycle event processing', () => {
   ]
 
   for (const { label, event } of terminalEvents) {
+    it(`clears active compaction progress on ${label}`, () => {
+      const state = applyEvent(makeState(), { type: 'status', sessionId: SESSION_ID, statusType: 'compacting', message: 'prefix' })
+      const next = applyEvent(state, event)
+      expect(next.session.messages.some(m => m.statusType === 'compacting')).toBeFalse()
+      expect(next.session.currentStatus).toBeUndefined()
+    })
+
     it(`removes retry UI as a fail-safe on ${label}`, () => {
       const compacting = {
         id: 'compacting',
