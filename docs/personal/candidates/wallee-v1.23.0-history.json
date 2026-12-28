@@ -1,0 +1,32 @@
+[
+  {
+    "version": "wallee-v1.23.0-rc.1",
+    "baselineVersion": "wallee-v1.22.0",
+    "sourceCommit": "1c2be3f83aa705b78c10ead99771c09ff809c838",
+    "sourceDirty": false,
+    "rendererTreeSha256": "5aff974fbe1db9ccfa4672a157eae0cb41ccb6d4959164fa76bff21fefda60f8",
+    "mainSha256": "03bf6680c9af380d65dd38e26389c758b740ec51a84c3e2632e7e7bad59148f3",
+    "standardPiSha256": "b63249da7b4aa6686da066c3504430a8590902ebfa2c1997192101311e81aac4",
+    "archiveSha256": "021d577be3a142d005646d43ca024fcca9f26e9884f534dceea8334efb27512c"
+  },
+  {
+    "version": "wallee-v1.23.0-rc.2",
+    "baselineVersion": "wallee-v1.23.0-rc.1",
+    "sourceCommit": "ef73ab1308f02f9f27d57d62458654266f545a4b",
+    "sourceDirty": false,
+    "rendererTreeSha256": "ebf078b68c7774f009d2ca50d3f97b924aaa3fb1c0b36f3f3b1dd72a4b50b3eb",
+    "mainSha256": "03bf6680c9af380d65dd38e26389c758b740ec51a84c3e2632e7e7bad59148f3",
+    "standardPiSha256": "b63249da7b4aa6686da066c3504430a8590902ebfa2c1997192101311e81aac4",
+    "archiveSha256": "af605266b0570365edaafe69e027388aa56d848f036c4aa051f08fb80a8e2428"
+  },
+  {
+    "version": "wallee-v1.23.0-rc.3",
+    "baselineVersion": "wallee-v1.23.0-rc.2",
+    "sourceCommit": "efa231b3f1082f716d2b9b637bbc606ff2372d38",
+    "sourceDirty": false,
+    "rendererTreeSha256": "b3c2ce5aad6815ecdc3342ff92c3ad3923dc2e9b61431d1d32a0316f4ae74cae",
+    "mainSha256": "03bf6680c9af380d65dd38e26389c758b740ec51a84c3e2632e7e7bad59148f3",
+    "standardPiSha256": "b63249da7b4aa6686da066c3504430a8590902ebfa2c1997192101311e81aac4",
+    "archiveSha256": "310178919ca2a4ca6ceb49c17acd74564a3b405f402979e52f152a70ac03c71f"
+  }
+]

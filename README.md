@@ -6,16 +6,16 @@
 
 ## 本版更新
 
-在对话中提及模型或其他会话，直接写明需要协作的内容。正文、Markdown 和图片批注统一在输入框汇总。点击图片预览顶部的「批注」即可框选，发送后模型可按需查看高清局部图。详见[版本日志](docs/personal/CHANGELOG.md)和[候选记录](docs/personal/REVIEW-1.22.md)。
+点击右上角的五点图标或按 `⌘ .` 进入和退出专注模式。修复快速划选时追问偶尔不出现的问题，减少多会话同时运行时的重复刷新。详见[版本日志](docs/personal/CHANGELOG.md)和[性能对照](docs/personal/REVIEW-1.23.md)。
 
 ## 下载与安装
 
-已安装 v1.22.0 RC6 的用户无需重复安装。
+已安装 v1.23.0 RC3 的用户无需重复安装。
 
-**当前正式版 [wallee-v1.22.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.22.0)**
+**当前正式版 [wallee-v1.23.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.23.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.22.0/Craft-Agents-wallee-v1.22.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.22.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.23.0/Craft-Agents-wallee-v1.23.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.23.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。
