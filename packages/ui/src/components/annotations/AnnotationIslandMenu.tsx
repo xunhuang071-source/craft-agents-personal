@@ -110,11 +110,11 @@ export function AnnotationIslandMenu({
       ref={menuRef}
       data-ca-annotation-island="true"
       data-ca-island-visible={isVisible ? 'true' : 'false'}
-      className="fixed"
+      className={activeView === 'compact' ? 'fixed select-none' : 'fixed'}
       style={{
         zIndex,
         left: anchorX,
-        top: Math.max(36, anchor.y),
+        top: Math.min(window.innerHeight - 8, Math.max(anchor.y, (activeViewSize?.height ?? 40) + 52)),
         transform: 'translate(-50%, -100%)',
       }}
     >
@@ -127,8 +127,10 @@ export function AnnotationIslandMenu({
         isVisible={isVisible}
         onExitComplete={onExitComplete}
         replayEntryKey={`${sourceKey}:${replayNonce}`}
-        replayOnVisible="always"
-        transitionConfig={transitionConfig}
+        replayOnVisible={activeView === 'compact' ? 'auto' : 'always'}
+        transitionConfig={activeView === 'compact'
+          ? { ...transitionConfig, duration: 0.15, entryDistancePx: 5, entryStartScale: 0.92, blurPx: 0 }
+          : transitionConfig}
         dialogBehavior="back-or-close"
         onRequestBack={onRequestBack}
         onOutsidePress={onOutsidePress}

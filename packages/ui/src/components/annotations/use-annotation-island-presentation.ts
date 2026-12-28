@@ -51,7 +51,7 @@ export function useAnnotationIslandPresentation({
   const [isVisible, setIsVisible] = React.useState(false)
   const openedAtRef = React.useRef(0)
 
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     const decision = decideAnnotationIslandPresentation({
       hasAnchor: !!anchor,
       hasRenderAnchor: !!renderAnchor,

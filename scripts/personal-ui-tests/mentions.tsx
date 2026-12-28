@@ -187,7 +187,7 @@ if (location.search === '?full' || location.search === '?reading')
                     body: [{ type: 'note', text: `意见${i + 1}` + (i<2 ? "" : "，请补充这一段的实施路径和验证依据，避免与前面的内容重复。") }],
                     target: {
                       source: { messageId: 'answer', sessionId: id },
-                      selectors: [{ type: 'text-quote', exact, prefix: '', suffix: '' }],
+                      selectors: [{ type: 'text-quote', exact, prefix: '', suffix: '' }, ...(i===0 ? [{type:'text-position',start:0,end:exact.length}] : [])],
                     },
                     style: { color: 'yellow' },
                   })),

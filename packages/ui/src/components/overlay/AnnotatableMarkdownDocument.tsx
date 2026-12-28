@@ -3,19 +3,18 @@ import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { MermaidAnnotationContext } from '../annotations/MermaidAnnotationContext'
 import { captureMermaidSelection } from '../annotations/mermaid-annotations'
-import { Markdown } from '../markdown'
+import { Markdown as MarkdownBody } from '../markdown'
+import { isAnnotationFollowUpSent } from '../annotations/follow-up-state'
 import type { AnnotationV1 } from '@craft-agent/core'
 import { type IslandTransitionConfig } from '../ui'
 import { AnnotationIslandMenu } from '../annotations/AnnotationIslandMenu'
 import {
-  ANNOTATION_PREFIX_SUFFIX_WINDOW,
   SELECTION_POINTER_MAX_AGE_MS,
   clamp,
   hasExistingTextRangeAnnotation,
   createSelectionPreviewAnnotation,
   createTextSelectionAnnotation,
-  getCanonicalText,
-  resolveNodeOffset,
+  selectionSnapshot,
   type AnnotationOverlayRect,
 } from '../annotations/annotation-core'
 import {
@@ -49,6 +48,8 @@ import { clearDomSelection } from '../annotations/selection-restore'
 import { applyBlockAnnotationMarker, clearBlockAnnotationMarkers } from '../annotations/block-markers'
 
 const disabledNested = new Set<'markdown-preview'>(['markdown-preview'])
+const Markdown = React.memo(MarkdownBody)
+
 export interface AnnotatableMarkdownDocumentProps {
   content: string
   fileReview?: boolean
@@ -383,116 +384,106 @@ export function AnnotatableMarkdownDocument({
     const root = contentLayerRef.current
     if (!root || !canAnnotate) return
 
-    requestAnimationFrame(() => {
-      if (!root.isConnected || !interactionEnabledRef.current) return
-      const selection = window.getSelection()
-      if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
-        closeSelectionMenu()
-        return
-      }
+    if (!root.isConnected || !interactionEnabledRef.current) return
+    const selection = window.getSelection()
+    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) {
+      closeSelectionMenu()
+      return
+    }
 
-      const range = selection.getRangeAt(0)
-      if (!root.contains(range.commonAncestorContainer)) {
-        closeSelectionMenu()
-        return
-      }
+    const range = selection.getRangeAt(0)
+    if (!root.contains(range.commonAncestorContainer)) {
+      closeSelectionMenu()
+      return
+    }
 
-      const start = resolveNodeOffset(root, range.startContainer, range.startOffset)
-      const end = resolveNodeOffset(root, range.endContainer, range.endOffset)
-      if (start == null || end == null || end <= start) {
-        closeSelectionMenu()
-        return
-      }
+    const snapshot = selectionSnapshot(root, range)
+    if (!snapshot) {
+      closeSelectionMenu()
+      return
+    }
+    const { start, end, selectedText, prefix, suffix } = snapshot
+    const rects = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0)
+    const pointer = lastPointerRef.current
+    const hasRecentPointer = Boolean(pointer && (Date.now() - pointer.ts) <= SELECTION_POINTER_MAX_AGE_MS)
+    const pointerX = hasRecentPointer && pointer ? pointer.x : null
+    const pointerY = hasRecentPointer && pointer ? pointer.y : null
 
-      if (hasExistingTextRangeAnnotation(annotations, start, end)) {
-        closeSelectionMenu()
-        return
-      }
+    const fallbackRect = range.getBoundingClientRect()
+    let anchorRect: DOMRect
+    if (rects.length > 0) {
+      if (pointerY != null) {
+        const rowCandidates = rects.filter(rect => pointerY >= rect.top && pointerY <= rect.bottom)
 
-      const selectedText = range.toString()
-      if (!selectedText || !/\S/.test(selectedText)) {
-        closeSelectionMenu()
-        return
-      }
-
-      const fullText = getCanonicalText(root)
-      const prefix = fullText.slice(Math.max(0, start - ANNOTATION_PREFIX_SUFFIX_WINDOW), start)
-      const suffix = fullText.slice(end, end + ANNOTATION_PREFIX_SUFFIX_WINDOW)
-
-      const rects = Array.from(range.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0)
-      const pointer = lastPointerRef.current
-      const hasRecentPointer = Boolean(pointer && (Date.now() - pointer.ts) <= SELECTION_POINTER_MAX_AGE_MS)
-      const pointerX = hasRecentPointer && pointer ? pointer.x : null
-      const pointerY = hasRecentPointer && pointer ? pointer.y : null
-
-      const fallbackRect = range.getBoundingClientRect()
-      let anchorRect: DOMRect
-      if (rects.length > 0) {
-        if (pointerY != null) {
-          const rowCandidates = rects.filter(rect => pointerY >= rect.top && pointerY <= rect.bottom)
-
-          if (rowCandidates.length > 0) {
-            if (pointerX != null) {
-              const xContaining = rowCandidates.filter(rect => pointerX >= rect.left && pointerX <= rect.right)
-              if (xContaining.length > 0) {
-                anchorRect = xContaining.reduce((best, rect) => (rect.width > best.width ? rect : best))
-              } else {
-                anchorRect = rowCandidates.reduce((best, rect) => {
-                  const bestDistance = Math.min(Math.abs(pointerX - best.left), Math.abs(pointerX - best.right))
-                  const rectDistance = Math.min(Math.abs(pointerX - rect.left), Math.abs(pointerX - rect.right))
-                  return rectDistance < bestDistance ? rect : best
-                })
-              }
+        if (rowCandidates.length > 0) {
+          if (pointerX != null) {
+            const xContaining = rowCandidates.filter(rect => pointerX >= rect.left && pointerX <= rect.right)
+            if (xContaining.length > 0) {
+              anchorRect = xContaining.reduce((best, rect) => (rect.width > best.width ? rect : best))
             } else {
-              anchorRect = rowCandidates.reduce((best, rect) => (rect.width > best.width ? rect : best))
+              anchorRect = rowCandidates.reduce((best, rect) => {
+                const bestDistance = Math.min(Math.abs(pointerX - best.left), Math.abs(pointerX - best.right))
+                const rectDistance = Math.min(Math.abs(pointerX - rect.left), Math.abs(pointerX - rect.right))
+                return rectDistance < bestDistance ? rect : best
+              })
             }
           } else {
-            anchorRect = rects.reduce((best, rect) => {
-              const bestDistance = Math.abs((best.top + best.bottom) / 2 - pointerY)
-              const rectDistance = Math.abs((rect.top + rect.bottom) / 2 - pointerY)
-              return rectDistance < bestDistance ? rect : best
-            })
+            anchorRect = rowCandidates.reduce((best, rect) => (rect.width > best.width ? rect : best))
           }
         } else {
-          anchorRect = rects.reduce((best, rect) => (rect.top < best.top ? rect : best))
+          anchorRect = rects.reduce((best, rect) => {
+            const bestDistance = Math.abs((best.top + best.bottom) / 2 - pointerY)
+            const rectDistance = Math.abs((rect.top + rect.bottom) / 2 - pointerY)
+            return rectDistance < bestDistance ? rect : best
+          })
         }
       } else {
-        anchorRect = fallbackRect
+        anchorRect = rects.reduce((best, rect) => (rect.top < best.top ? rect : best))
       }
+    } else {
+      anchorRect = fallbackRect
+    }
 
-      const anchorRowRects = rects.length > 0
-        ? rects.filter(rect => Math.abs(rect.top - anchorRect.top) <= 2)
-        : []
-      const clampRects = anchorRowRects.length > 0 ? anchorRowRects : (rects.length > 0 ? rects : [anchorRect])
-      const selectionMinX = Math.min(...clampRects.map(rect => rect.left))
-      const selectionMaxX = Math.max(...clampRects.map(rect => rect.right))
+    const anchorRowRects = rects.length > 0
+      ? rects.filter(rect => Math.abs(rect.top - anchorRect.top) <= 2)
+      : []
+    const clampRects = anchorRowRects.length > 0 ? anchorRowRects : (rects.length > 0 ? rects : [anchorRect])
+    const selectionMinX = Math.min(...clampRects.map(rect => rect.left))
+    const selectionMaxX = Math.max(...clampRects.map(rect => rect.right))
 
-      const anchorX = pointerX != null
-        ? clamp(pointerX, selectionMinX, selectionMaxX)
-        : (anchorRect.left + (anchorRect.width / 2))
-      const anchorY = anchorRect.top - 8
-
-      const transition = buildSelectionEntryTransition(dragStartPointerRef.current, pointer)
-
-      setSelectionMenuTransitionConfig(transition)
-      triggerSelectionMenuEntryReplay()
-      openFromSelection({
-        start,
-        end,
-        selectedText,
-        prefix,
-        suffix,
-        mermaid: captureMermaidSelection(range),
-        anchorX,
-        anchorY,
-      })
-      selectionMenuOpenedAtRef.current = Date.now()
+    const anchorX = pointerX != null
+      ? clamp(pointerX, selectionMinX, selectionMaxX)
+      : (anchorRect.left + (anchorRect.width / 2))
+    const anchorY = anchorRect.top < 100
+      ? Math.min(window.innerHeight - 8, anchorRect.bottom + 50)
+      : Math.min(window.innerHeight - 8, anchorRect.top - 8)
+    const existing = annotations?.findIndex(item => !isAnnotationFollowUpSent(item) && hasExistingTextRangeAnnotation([item], start, end)) ?? -1
+    if (existing >= 0 && annotations) {
+      handleOpenAnnotationDetail(annotations[existing]!.id, existing + 1, anchorX, anchorY, 'edit')
       dragStartPointerRef.current = null
+      return
+    }
+
+    const transition = buildSelectionEntryTransition(dragStartPointerRef.current, pointer)
+
+    setSelectionMenuTransitionConfig(transition)
+    triggerSelectionMenuEntryReplay()
+    openFromSelection({
+      start,
+      end,
+      selectedText,
+      prefix,
+      suffix,
+      mermaid: captureMermaidSelection(range),
+      anchorX,
+      anchorY,
     })
-  }, [annotations, canAnnotate, closeSelectionMenu, triggerSelectionMenuEntryReplay])
+    selectionMenuOpenedAtRef.current = Date.now()
+    dragStartPointerRef.current = null
+  }, [annotations, canAnnotate, closeSelectionMenu, triggerSelectionMenuEntryReplay, openFromSelection, handleOpenAnnotationDetail])
 
   const handleSelectionPointerDown = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    if (!interactionEnabledRef.current || !contentLayerRef.current?.contains(event.target as Node)) return
+    if (event.button !== 0 || !interactionEnabledRef.current || !contentLayerRef.current?.contains(event.target as Node)) return
     selectionStartedInContentRef.current = true
     const snapshot: PointerSnapshot = {
       x: event.clientX,
@@ -657,7 +648,7 @@ export function AnnotatableMarkdownDocument({
 
   const selectionMenu = (
     <AnnotationIslandMenu
-      anchor={selectionMenuRenderAnchor}
+      anchor={selectionMenuView === 'compact' ? selectionMenuAnchor : selectionMenuRenderAnchor}
       sourceKey={selectionMenuRenderSourceKey}
       replayNonce={selectionMenuShowNonce}
       isVisible={isSelectionMenuVisible}

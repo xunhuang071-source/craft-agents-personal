@@ -155,8 +155,7 @@ export function getCanonicalText(root: HTMLElement): string {
     .join('')
 }
 
-export function resolveNodeOffset(root: HTMLElement, targetNode: Node, nodeOffset: number): number | null {
-  const segments = collectTextSegments(root)
+export function resolveNodeOffset(root: HTMLElement, targetNode: Node, nodeOffset: number, segments = collectTextSegments(root)): number | null {
   for (const segment of segments) {
     if (segment.node === targetNode) {
       return segment.start + nodeOffset
@@ -177,6 +176,27 @@ export function resolveNodeOffset(root: HTMLElement, targetNode: Node, nodeOffse
   } catch {
     return null
   }
+}
+
+// Resolve both endpoints from one snapshot. Do not copy the whole document into a string.
+export function selectionSnapshot(root: HTMLElement, range: Range): TextAnnotationSelection | null {
+  const owner = (node: Node) => (node instanceof Element ? node : node.parentElement)?.closest('[data-ca-annotation-root]')
+  if (owner(range.startContainer) !== root || owner(range.endContainer) !== root) return null
+  const segments = collectTextSegments(root)
+  const start = resolveNodeOffset(root, range.startContainer, range.startOffset, segments)
+  const end = resolveNodeOffset(root, range.endContainer, range.endOffset, segments)
+  if (start == null || end == null || end <= start) return null
+  const slice = (from: number, to: number) => {
+    const parts: string[] = []
+    for (const part of segments) {
+      if (part.start >= to) break
+      if (part.end > from) parts.push(part.node.data.slice(Math.max(0, from - part.start), to - part.start))
+    }
+    return parts.join('')
+  }
+  const selectedText = slice(start, end)
+  if (!/\S/.test(selectedText)) return null
+  return { start, end, selectedText, prefix: slice(start - ANNOTATION_PREFIX_SUFFIX_WINDOW, start), suffix: slice(end, end + ANNOTATION_PREFIX_SUFFIX_WINDOW) }
 }
 
 export function resolveRangeFromOffsets(root: HTMLElement, start: number, end: number): Range | null {
