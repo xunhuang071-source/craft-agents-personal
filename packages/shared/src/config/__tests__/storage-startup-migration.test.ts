@@ -93,6 +93,29 @@ function getModelIds(connection: any): string[] {
 }
 
 describe('startup migration (integration)', () => {
+  it('keeps retired OAuth records on disk but excludes them from selection and defaults', () => {
+    const { configDir, workspaceRoot, configPath } = setupWorkspaceConfigDir()
+    const retired = ['openai-codex', 'openai'].map((piAuthProvider, i) => ({
+      slug: i ? 'old-account' : 'pi-api-key', name: 'Old account', providerType: 'pi',
+      authType: 'oauth', piAuthProvider, createdAt: 1,
+    }))
+    writeRootConfig(configPath, workspaceRoot, [...retired, {
+      slug: 'api', name: 'OpenAI API', providerType: 'pi', authType: 'api_key', piAuthProvider: 'openai', createdAt: 2,
+    }])
+    runMigration(configDir)
+    const result = Bun.spawnSync([process.execPath, '--eval', `
+      import * as storage from '${STORAGE_MODULE_PATH}'
+      console.log(JSON.stringify([
+        storage.getLlmConnections().map(c => c.slug), storage.getDefaultLlmConnection(),
+        storage.getLlmConnection('old-account'), storage.setDefaultLlmConnection('old-account'),
+        storage.deleteLlmConnection('old-account'),
+      ]))
+    `], { env: { ...process.env, CRAFT_CONFIG_DIR: configDir } })
+    expect(result.exitCode).toBe(0)
+    expect(JSON.parse(result.stdout.toString().trim().split('\n').at(-1)!)).toEqual([['api'], 'api', null, false, false])
+    expect(JSON.parse(readFileSync(configPath, 'utf8')).llmConnections.slice(0, 2)).toEqual(retired)
+  })
+
   it('repairs broken pi-api-key openai-codex provider on startup migration', () => {
     const { configDir, workspaceRoot, configPath } = setupWorkspaceConfigDir()
 

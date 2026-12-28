@@ -256,7 +256,6 @@ function CredentialHealthBanner({ issues, onReauthenticate }: CredentialHealthBa
 const PI_AUTH_PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Anthropic API',
   openai: 'OpenAI API',
-  'openai-codex': 'OpenAI API',
   google: 'Google AI Studio',
   openrouter: 'OpenRouter',
   'azure-openai-responses': 'Azure OpenAI',
@@ -299,6 +298,13 @@ interface ConnectionRowProps {
   isDuplicateAccount?: boolean
 }
 
+function reauthenticationMethod(connection: LlmConnectionWithStatus): ApiSetupMethod | null {
+  if (connection.authType !== 'oauth') return null
+  if (connection.piAuthProvider === 'github-copilot') return 'pi_copilot_oauth'
+  if (connection.providerType === 'anthropic' || connection.piAuthProvider === 'anthropic') return 'claude_oauth'
+  return null
+}
+
 function ConnectionRow({ connection, isLastConnection, onRenameClick, onDelete, onSetDefault, onValidate, onReauthenticate, onEdit, onSetMidStreamBehavior, validationState, validationError, isDuplicateAccount }: ConnectionRowProps) {
   const { t } = useTranslation()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -332,7 +338,7 @@ function ConnectionRow({ connection, isLastConnection, onRenameClick, onDelete, 
     const parts: string[] = []
 
     // Provider type (fall back to legacy 'type' field if providerType missing)
-    // OAuth = subscription (Pro/Plus/Max), API key = API
+    // OAuth = subscription, API key = API
     const provider = connection.providerType || connection.type
     const isSubscription = connection.authType === 'oauth'
     switch (provider) {
@@ -437,12 +443,12 @@ function ConnectionRow({ connection, isLastConnection, onRenameClick, onDelete, 
               <span>{t("settings.ai.setAsDefault")}</span>
             </StyledDropdownMenuItem>
           )}
-          {connection.authType === 'oauth' ? (
+          {reauthenticationMethod(connection) ? (
             <StyledDropdownMenuItem onClick={() => runAfterMenuClose(onReauthenticate)}>
               <RefreshCcw className="h-3.5 w-3.5" />
               <span>{t("settings.ai.reAuthenticate")}</span>
             </StyledDropdownMenuItem>
-          ) : (
+          ) : connection.authType !== 'oauth' && (
             <StyledDropdownMenuItem onClick={() => runAfterMenuClose(onEdit)}>
               <Settings2 className="h-3.5 w-3.5" />
               <span>{t("common.edit")}</span>
@@ -906,15 +912,11 @@ export default function AiSettingsPage() {
   }, [renamingConnection, renameValue, refreshLlmConnections])
 
   const handleReauthenticateConnection = useCallback((connection: LlmConnectionWithStatus) => {
+    const method = reauthenticationMethod(connection)
+    if (!method) return
     openApiSetup(connection.slug)
     apiSetupOnboarding.reset()
-
-    if (connection.authType === 'oauth') {
-      const method = connection.providerType === 'pi'
-                   ? (connection.piAuthProvider === 'github-copilot' ? 'pi_copilot_oauth' : 'pi_chatgpt_oauth')
-                   : 'claude_oauth'
-      apiSetupOnboarding.handleStartOAuth(method, connection.slug)
-    }
+    apiSetupOnboarding.handleStartOAuth(method, connection.slug)
   }, [apiSetupOnboarding, openApiSetup])
 
   const handleEditConnection = useCallback(async (connection: LlmConnectionWithStatus) => {

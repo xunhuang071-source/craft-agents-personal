@@ -106,7 +106,6 @@ function detectProviderFromUrl(baseUrl: string): ProviderIconKey | null {
 function piAuthProviderToIcon(piAuthProvider: string): ProviderIconKey | null {
   switch (piAuthProvider) {
     case 'openai':
-    case 'openai-codex':
       return 'openai'
     case 'anthropic':
       return 'anthropic'
@@ -158,7 +157,7 @@ const PI_AUTH_PROVIDER_DOMAINS: Record<string, string> = {
  *
  * @param providerType - The LLM provider type
  * @param baseUrl - Optional custom base URL for detection
- * @param piAuthProvider - Optional Pi SDK auth provider (e.g. 'openai-codex', 'github-copilot')
+ * @param piAuthProvider - Optional Pi SDK auth provider (e.g. 'openai', 'github-copilot')
  * @returns Icon URL string or null if no matching icon
  */
 export function getProviderIcon(

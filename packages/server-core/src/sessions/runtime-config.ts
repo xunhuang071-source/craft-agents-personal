@@ -30,6 +30,7 @@ function normalizeCustomModels(connection: LlmConnection): Array<Record<string, 
         supportsImages: typeof model.supportsImages === 'boolean' ? model.supportsImages : undefined,
         supportsThinking: model.supportsThinking,
         maxTokens: model.maxOutputTokens,
+        magpie: model.magpie,
       })
     })
     .sort((a, b) => String(a.id).localeCompare(String(b.id)))

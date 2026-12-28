@@ -4,12 +4,8 @@
  * Pi SDK ≥0.81 resolves stored credentials strictly by type (pi-ai auth/resolve.ts):
  * a stored credential owns its provider — ambient/env resolution is consulted only
  * when nothing is stored — and a credential type without a matching provider auth
- * handler resolves to undefined. Two Craft wire shapes trip over this:
+ * handler resolves to undefined. Some providers require credential adaptation:
  *
- * - ChatGPT Plus/Pro (`openai-codex`) is OAuth-only in the SDK catalog, but Craft
- *   performs the OAuth exchange in the main process and ships the bearer access
- *   token as an `api_key` credential — unadapted, every prompt fails with
- *   "No API key found for openai-codex".
  * - Bedrock `iam` credentials match no SDK credential type, and storing them
  *   shadows the ambient AWS env vars Craft injects at spawn — unadapted, the
  *   provider reports unconfigured and prompts fail the same way.

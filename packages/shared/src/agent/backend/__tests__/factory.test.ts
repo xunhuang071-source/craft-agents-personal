@@ -273,8 +273,8 @@ describe('phase4 backend abstraction APIs', () => {
 
     expect(resolveSetupTestConnectionHint({
       provider: 'pi',
-      piAuthProvider: 'openai-codex',
-    })).toEqual({ providerType: 'pi', piAuthProvider: 'openai-codex' });
+      piAuthProvider: 'openai',
+    })).toEqual({ providerType: 'pi', piAuthProvider: 'openai' });
 
     expect(resolveSetupTestConnectionHint({
       provider: 'pi',

@@ -23,7 +23,7 @@ import {
   type BackendHostRuntimeContext,
   type PostInitResult,
 } from '@craft-agent/shared/agent/backend'
-import { getLlmConnection, getLlmConnections, getDefaultLlmConnection, getDefaultThinkingLevel, resetManagedAnthropicAuthEnvVars, resolveMidStreamBehavior, getPersistedUiLanguage, resolveTitleLanguageName } from '@craft-agent/shared/config'
+import { magpieEndpoint, magpieCatalog, getLlmConnection, getLlmConnections, getDefaultLlmConnection, getDefaultThinkingLevel, resetManagedAnthropicAuthEnvVars, resolveMidStreamBehavior, getPersistedUiLanguage, resolveTitleLanguageName } from '@craft-agent/shared/config'
 import type { MidStreamBehavior } from '@craft-agent/shared/config'
 import { PrivilegedExecutionBroker } from '@craft-agent/server-core/services'
 import { isValidWorkingDirectory } from '../utils/path-validation'
@@ -1815,6 +1815,10 @@ export class SessionManager implements ISessionManager {
       onLlmConnectionsChange: () => {
         sessionLog.info(`LLM connections changed in ${workspaceId}`)
         this.broadcastLlmConnectionsChanged()
+        const gateway = getLlmConnection('magpie')
+        if (gateway) void magpieCatalog.refresh(gateway, true).then(changed => {
+          if (changed) this.broadcastLlmConnectionsChanged()
+        })
       },
       onAppThemeChange: (theme) => {
         sessionLog.info(`App theme changed`)
@@ -2926,6 +2930,10 @@ export class SessionManager implements ISessionManager {
     // EditPopover uses tier hints instead of hardcoded Anthropic model names
     // so the right model is selected regardless of the active LLM provider.
     let resolvedModelOption = options?.model || defaultModel
+    if (!options?.model && !options?.branchFromSessionId) {
+      const selected = resolveSessionConnection(options?.llmConnection, wsConfig?.defaults?.defaultLlmConnection)
+      if (selected && magpieEndpoint(selected) && selected.defaultModel) resolvedModelOption = selected.defaultModel
+    }
     if (resolvedModelOption === 'fast' || resolvedModelOption === 'default') {
       const tierConnection = resolveSessionConnection(
         options?.llmConnection,
@@ -3589,6 +3597,7 @@ export class SessionManager implements ISessionManager {
                   ...(supportsImages !== undefined ? { supportsImages } : {}),
                   ...(model.supportsThinking !== undefined ? { supportsThinking: model.supportsThinking } : {}),
                   ...(model.maxOutputTokens !== undefined ? { maxTokens: model.maxOutputTokens } : {}),
+                  ...(model.magpie ? { magpie: model.magpie } : {}),
                 }
               }
               return model.id
@@ -3638,6 +3647,10 @@ export class SessionManager implements ISessionManager {
    * 4. fallback: no connection configured
    */
   private async getOrCreateAgent(managed: ManagedSession): Promise<AgentInstance> {
+    if (!managed.agent && (!managed.llmConnection || managed.llmConnection === 'magpie')) {
+      const gateway = resolveSessionConnection(managed.llmConnection, loadWorkspaceConfig(managed.workspace.rootPath)?.defaults?.defaultLlmConnection)
+      if (gateway?.slug === 'magpie') await magpieCatalog.ready(gateway)
+    }
     // Refresh runtime config in-place when the connection has drifted since
     // the agent was created. May null out `managed.agent` if the in-place
     // refresh fails, in which case the create branch below rebuilds it.
@@ -3945,7 +3958,7 @@ export class SessionManager implements ISessionManager {
         sessionLog.info(msg)
       }
 
-      // Unified auth callback — replaces per-backend onChatGptAuthRequired/onGithubAuthRequired
+      // Unified auth callback
       managed.agent.onBackendAuthRequired = (reason: string) => {
         sessionLog.warn(`Backend auth required for session ${managed.id}: ${reason}`)
         this.sendEvent({

@@ -41,7 +41,7 @@ export interface BackendRuntimeUpdate {
     baseUrl?: string;
     piAuthProvider?: string;
     customEndpoint?: { api: string; supportsImages?: boolean };
-    customModels?: Array<string | { id: string; contextWindow?: number; supportsImages?: boolean; supportsThinking?: boolean; maxTokens?: number }>;
+    customModels?: Array<string | { id: string; contextWindow?: number; supportsImages?: boolean; supportsThinking?: boolean; maxTokens?: number; magpie?: import('../../config/models.ts').ModelDefinition['magpie'] }>;
     [key: string]: unknown;
   };
 }
@@ -636,7 +636,6 @@ export interface AgentBackend {
 
   /**
    * Called when backend-specific authentication is required.
-   * Replaces per-backend callbacks (onChatGptAuthRequired, onGithubAuthRequired).
    * The session layer wires this to surface auth warnings in the UI.
    */
   onBackendAuthRequired: ((reason: string) => void) | null;

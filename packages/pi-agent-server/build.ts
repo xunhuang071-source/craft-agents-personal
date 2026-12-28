@@ -19,6 +19,27 @@ export interface SourceRewrite {
 }
 
 export const SOURCE_REWRITES: readonly SourceRewrite[] = [
+  // Some Magpie Messages streams omit the blank line before the next event.
+  // Keep Pi's incremental UTF-8 decoder, error handling and end checks intact.
+  ...[
+    ['pass gateway framing to Messages', 'iterateAnthropicEvents(response, options?.signal)',
+      'iterateAnthropicEvents(response, options?.signal, model.compat?.magpieEvents)'],
+    ['scope gateway framing to this request', 'function* iterateAnthropicEvents(response, signal)',
+      'function* iterateAnthropicEvents(response, signal, magpieEvents)'],
+    ['pass gateway framing to decoder', 'iterateSseMessages(response.body, signal)',
+      'iterateSseMessages(response.body, signal, magpieEvents)'],
+    ['isolate gateway event decoder', 'function* iterateSseMessages(body, signal)',
+      'function* iterateSseMessages(body, signal, magpieEvents)'],
+    ['split adjacent Magpie events', 'const sse = new SseDecoder();', `const sse = new SseDecoder();
+    if (magpieEvents) {
+        const decode = sse.decodeLine.bind(sse);
+        sse.decodeLine = line => {
+            const prior = line.startsWith('event:') && sse.event && sse.data.length ? sse.flush() : undefined;
+            return decode(line) ?? prior;
+        };
+    }`],
+  ].map(([name, from, to]) => ({ name: name!, from: from!, to: to!,
+    filter: /[\\/]@earendil-works[\\/]pi-ai[\\/]dist[\\/]api[\\/]anthropic-messages\.js$/ })),
   {
     name: 'one compact size recovery with guarded SDK entry point',
     filter: /[\\/]@earendil-works[\\/]pi-coding-agent[\\/]dist[\\/]core[\\/]agent-session\.js$/,

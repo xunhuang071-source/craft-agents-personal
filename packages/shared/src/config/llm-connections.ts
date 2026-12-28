@@ -235,16 +235,21 @@ export interface LlmConnectionWithStatus extends LlmConnection {
 // Helpers
 // ============================================================
 
+/** Retired account connections remain on disk, outside the selectable catalog. */
+export function isLegacyOpenAiOAuth(connection: Pick<LlmConnection, 'providerType' | 'type' | 'piAuthProvider' | 'authType' | 'baseUrl'>): boolean {
+  if (connection.authType !== 'oauth') return false;
+  if (connection.piAuthProvider === 'openai-codex') return true;
+  if (connection.baseUrl?.trim()) return false;
+  return ((connection.providerType as string) || connection.type) === 'openai' ||
+    (connection.providerType === 'pi' && connection.piAuthProvider === 'openai');
+}
+
 /**
  * Returns true when `modelId` must NOT be used as the mini/summarization model
  * given the current auth flavor.
  *
  * - `codex-mini-latest` is always denied (Pi SDK rejects it outright).
- * - When `piAuthProvider === 'openai-codex'` (ChatGPT Plus/Pro OAuth or
- *   ChatGPT-JWT API key), all `*codex-mini*` variants (e.g. `gpt-5.1-codex-mini`)
- *   are denied — the ChatGPT backend refuses them with: "The '<model>' model is
- *   not supported when using Codex with a ChatGPT account."
- *   A regular OpenAI API key uses provider `'openai'`, which is unaffected.
+ * - Legacy account models also exclude codex-mini variants.
  */
 export function isDeniedMiniModelId(modelId: string, piAuthProvider?: string): boolean {
   const bare = modelId.startsWith('pi/') ? modelId.slice(3) : modelId;
@@ -534,8 +539,6 @@ export const PI_PREFERRED_DEFAULTS: Record<string, string[]> = {
   // Opus 5.5 (in the Pi catalog since SDK 0.87.1) is the default for new
   // connections, matching the Claude Agent SDK path; older Opus generations follow.
   anthropic: ['claude-opus-5-5', 'claude-opus-5', 'claude-opus-4-8', 'claude-opus-4-7', 'claude-opus-4-6', 'claude-fable-5-1', 'claude-fable-5', 'claude-sonnet-5', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
-  // GPT-6 Astra entered the Pi catalog in SDK 0.85.1 for both the API-key and
-  // the ChatGPT-account (openai-codex) flows; new connections default to it.
   openai: ['gpt-6-astra', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.2', 'gpt-5.1', 'gpt-5', 'o4-mini', 'o3', 'gpt-4o'],
   'openai-codex': ['gpt-6-astra', 'gpt-6.1-sol', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna', 'gpt-5.5', 'gpt-5.2', 'gpt-5.1', 'gpt-5', 'o4-mini', 'o3', 'gpt-4o'],
   // Stable models first so the connection-setup test (which uses

@@ -20,6 +20,7 @@ import { PanelHeaderCenterButton } from '@/components/ui/PanelHeaderCenterButton
 import { DropdownMenu, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { StyledDropdownMenuContent, StyledDropdownMenuItem, StyledDropdownMenuSeparator } from '@/components/ui/styled-dropdown'
 import { useAppShellContext, usePendingPermission, usePendingCredential, useSessionOptionsFor, useSession as useSessionData } from '@/context/AppShellContext'
+import { rememberLevel, switchedChatLevel } from '@/lib/model-thinking'
 import { rendererPerf } from '@/lib/perf'
 import { isAbsolutePath } from '@/lib/drafts'
 import { navigate, routes } from '@/lib/navigate'
@@ -282,13 +283,6 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
     onAttachmentsChange(sessionId, attachments)
   }, [sessionId, onAttachmentsChange])
 
-  // Session model change handler - persists per-session model and connection
-  const handleModelChange = React.useCallback((model: string, connection?: string) => {
-    if (activeWorkspaceId) {
-      window.electronAPI.setSessionModel(sessionId, activeWorkspaceId, model, connection)
-    }
-  }, [sessionId, activeWorkspaceId])
-
   // Session connection change handler - can only change before first message
   const handleConnectionChange = React.useCallback(async (connectionSlug: string) => {
     try {
@@ -319,6 +313,24 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
 
     return connection?.defaultModel ?? ''
   }, [session?.id, session?.model, session?.llmConnection, workspaceDefaultLlmConnection, llmConnections, connectionUnavailable])
+
+  const effectiveSlug = resolveEffectiveConnectionSlug(session?.llmConnection, workspaceDefaultLlmConnection, llmConnections)
+  const handleThinkingLevelChange = (level: typeof sessionOpts.thinkingLevel) => {
+    if (effectiveSlug === 'magpie' && effectiveModel) {
+      rememberLevel('chat', JSON.stringify([effectiveSlug, effectiveModel]), level)
+    }
+    setOption('thinkingLevel', level)
+  }
+
+  // Restore only on a user-initiated change. Loading a session or refreshing the
+  // catalog must never replace the session's own thinking level.
+  const handleModelChange = React.useCallback((model: string, connection?: string) => {
+    if (!activeWorkspaceId) return
+    window.electronAPI.setSessionModel(sessionId, activeWorkspaceId, model, connection)
+    const slug = connection ?? effectiveSlug
+    const level = switchedChatLevel(llmConnections.find(c => c.slug === slug), model, effectiveSlug, effectiveModel)
+    if (level && level !== sessionOpts.thinkingLevel) setOption('thinkingLevel', level)
+  }, [sessionId, activeWorkspaceId, effectiveSlug, effectiveModel, llmConnections, sessionOpts.thinkingLevel, setOption])
 
   // Working directory for this session
   const workingDirectory = session?.workingDirectory
@@ -757,7 +769,7 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
                 pendingCredential={undefined}
                 onRespondToCredential={onRespondToCredential}
                 thinkingLevel={sessionOpts.thinkingLevel}
-                onThinkingLevelChange={(level) => setOption('thinkingLevel', level)}
+                onThinkingLevelChange={handleThinkingLevelChange}
                 permissionMode={sessionOpts.permissionMode}
                 previousPermissionMode={sessionOpts.previousPermissionMode}
                 onPermissionModeChange={setPermissionMode}
@@ -836,7 +848,7 @@ const ChatPage = React.memo(function ChatPage({ sessionId }: ChatPageProps) {
             pendingCredential={pendingCredential}
             onRespondToCredential={onRespondToCredential}
             thinkingLevel={sessionOpts.thinkingLevel}
-            onThinkingLevelChange={(level) => setOption('thinkingLevel', level)}
+            onThinkingLevelChange={handleThinkingLevelChange}
             permissionMode={sessionOpts.permissionMode}
             previousPermissionMode={sessionOpts.previousPermissionMode}
             onPermissionModeChange={setPermissionMode}

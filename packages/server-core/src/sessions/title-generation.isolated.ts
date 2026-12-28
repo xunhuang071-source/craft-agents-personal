@@ -28,7 +28,7 @@ function setup() {
   const manager = new SessionManager()
   const managed = createManagedSession({
     id: 'title-test',
-    llmConnection: 'chatgpt-plus-test',
+    llmConnection: 'openai-api-test',
     model: 'pi/gpt-5.4',
   }, {
     id: 'ws-test',
@@ -38,24 +38,24 @@ function setup() {
     createdAt: 0,
   }, { messagesLoaded: true })
   managed.messages = [{
-    id: 'user-1', role: 'user', content: 'Fix ChatGPT title regeneration', timestamp: 1,
+    id: 'user-1', role: 'user', content: 'Fix OpenAI title regeneration', timestamp: 1,
   }]
   ;(manager as any).sessions.set(managed.id, managed)
 
   const agent = {
     postInit: mock(async () => undefined),
-    regenerateTitle: mock(async () => 'ChatGPT Title Fix'),
-    generateTitle: mock(async () => 'ChatGPT Title Fix'),
+    regenerateTitle: mock(async () => 'OpenAI Title Fix'),
+    generateTitle: mock(async () => 'OpenAI Title Fix'),
     destroy: mock(() => {}),
   }
   const createAgent = spyOn(backend, 'createBackendFromConnection').mockReturnValue(agent as unknown as backend.AgentBackend)
   spies.push(createAgent)
   spies.push(spyOn(config, 'getLlmConnection').mockReturnValue({
-    slug: 'chatgpt-plus-test',
-    name: 'ChatGPT Plus',
+    slug: 'openai-api-test',
+    name: 'OpenAI API',
     providerType: 'pi',
-    authType: 'oauth',
-    piAuthProvider: 'openai-codex',
+    authType: 'api_key',
+    piAuthProvider: 'openai',
     defaultModel: 'pi/gpt-5.5',
     models: ['pi/gpt-5.4-mini', 'pi/gpt-5.4', 'pi/gpt-5.5'],
     createdAt: 0,
@@ -72,28 +72,28 @@ function setup() {
 describe('temporary title agents', () => {
   it('preserves the cold session model for regenerate-title fallback and cleans up the agent', async () => {
     const { manager, managed, agent, createAgent, sendEvent } = setup()
-    await expect(manager.refreshTitle(managed.id)).resolves.toEqual({ success: true, title: 'ChatGPT Title Fix' })
+    await expect(manager.refreshTitle(managed.id)).resolves.toEqual({ success: true, title: 'OpenAI Title Fix' })
     expect(createAgent.mock.calls[0]![1]).toMatchObject({
       model: 'pi/gpt-5.4', miniModel: 'pi/gpt-5.4-mini', isHeadless: true,
     })
     // Exercise the real factory's model resolver too: the preserved selection
     // must survive resolution, not merely arrive at the factory stub.
     expect(backend.resolveModelForProvider(
-      'pi', createAgent.mock.calls[0]![1].model, config.getLlmConnection('chatgpt-plus-test'),
+      'pi', createAgent.mock.calls[0]![1].model, config.getLlmConnection('openai-api-test'),
     )).toBe('pi/gpt-5.4')
-    expect(agent.regenerateTitle).toHaveBeenCalledWith(['Fix ChatGPT title regeneration'], '', { language: 'English' })
+    expect(agent.regenerateTitle).toHaveBeenCalledWith(['Fix OpenAI title regeneration'], '', { language: 'English' })
     expect(agent.destroy).toHaveBeenCalledTimes(1)
-    expect(managed.name).toBe('ChatGPT Title Fix')
+    expect(managed.name).toBe('OpenAI Title Fix')
     expect(managed.isAsyncOperationOngoing).toBe(false)
-    expect(sendEvent).toHaveBeenCalledWith({ type: 'title_generated', sessionId: managed.id, title: 'ChatGPT Title Fix' }, 'ws-test')
+    expect(sendEvent).toHaveBeenCalledWith({ type: 'title_generated', sessionId: managed.id, title: 'OpenAI Title Fix' }, 'ws-test')
   })
 
   it('preserves the session model when initial title generation also needs a temporary agent', async () => {
     const { manager, managed, agent, createAgent } = setup()
-    await (manager as any).generateTitle(managed, 'Fix ChatGPT title regeneration')
+    await (manager as any).generateTitle(managed, 'Fix OpenAI title regeneration')
     expect(createAgent.mock.calls[0]![1]).toMatchObject({ model: 'pi/gpt-5.4', miniModel: 'pi/gpt-5.4-mini' })
-    expect(agent.generateTitle).toHaveBeenCalledWith('Fix ChatGPT title regeneration', { language: 'English' })
+    expect(agent.generateTitle).toHaveBeenCalledWith('Fix OpenAI title regeneration', { language: 'English' })
     expect(agent.destroy).toHaveBeenCalledTimes(1)
-    expect(managed.name).toBe('ChatGPT Title Fix')
+    expect(managed.name).toBe('OpenAI Title Fix')
   })
 })

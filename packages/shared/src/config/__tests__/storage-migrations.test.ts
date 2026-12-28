@@ -1,25 +1,26 @@
+import { isLegacyOpenAiOAuth } from '../llm-connections'
 import { describe, expect, it } from 'bun:test'
-import { inferModelSelectionMode, shouldMigratePiOpenAiProvider, shouldRepairPiApiKeyCodexProvider } from '../storage'
+import { inferModelSelectionMode, shouldRepairPiApiKeyCodexProvider } from '../storage'
 
-describe('shouldMigratePiOpenAiProvider', () => {
-  it('migrates legacy Pi OAuth OpenAI connections to openai-codex', () => {
-    expect(shouldMigratePiOpenAiProvider({
+describe('isLegacyOpenAiOAuth', () => {
+  it('recognizes legacy Pi OAuth OpenAI connections', () => {
+    expect(isLegacyOpenAiOAuth({
       providerType: 'pi',
       piAuthProvider: 'openai',
       authType: 'oauth',
     })).toBe(true)
   })
 
-  it('does not migrate Pi API key OpenAI connections', () => {
-    expect(shouldMigratePiOpenAiProvider({
+  it('preserves Pi API key OpenAI connections', () => {
+    expect(isLegacyOpenAiOAuth({
       providerType: 'pi',
       piAuthProvider: 'openai',
       authType: 'api_key',
     })).toBe(false)
   })
 
-  it('does not migrate Pi custom endpoint connections', () => {
-    expect(shouldMigratePiOpenAiProvider({
+  it('preserves Pi custom endpoint connections', () => {
+    expect(isLegacyOpenAiOAuth({
       providerType: 'pi',
       piAuthProvider: 'openai',
       authType: 'oauth',
@@ -27,12 +28,12 @@ describe('shouldMigratePiOpenAiProvider', () => {
     })).toBe(false)
   })
 
-  it('does not migrate already-correct openai-codex connections', () => {
-    expect(shouldMigratePiOpenAiProvider({
+  it('recognizes openai-codex OAuth connections', () => {
+    expect(isLegacyOpenAiOAuth({
       providerType: 'pi',
       piAuthProvider: 'openai-codex',
       authType: 'oauth',
-    })).toBe(false)
+    })).toBe(true)
   })
 })
 

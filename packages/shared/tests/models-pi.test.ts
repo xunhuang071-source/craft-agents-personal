@@ -62,7 +62,7 @@ describe('models-pi filtering', () => {
     expect(bedrockIds).toContain('pi/global.anthropic.claude-opus-5-5');
   });
 
-  it('returns GPT-6 Astra from the Pi SDK catalog for OpenAI API keys and ChatGPT accounts', () => {
+  it('returns GPT-6 Astra from the Pi SDK catalog for OpenAI providers', () => {
     // Added in Pi SDK 0.85.1 for `openai` and `openai-codex` only.
     expect(getPiModelsForAuthProvider('openai').map(m => m.id)).toContain('pi/gpt-6-astra');
     expect(getPiModelsForAuthProvider('openai-codex').map(m => m.id)).toContain('pi/gpt-6-astra');

@@ -84,7 +84,8 @@ import { derivePickerMode } from './picker-mode'
 import type { FileAttachment, LoadedSource, LoadedSkill } from '../../../../shared/types'
 import { isPermissionMode, planExecutionMode, type PermissionMode } from '@craft-agent/shared/agent/modes'
 import { useAvailablePermissionModes } from '@/hooks/useAvailablePermissionModes'
-import { type ThinkingLevel, THINKING_LEVELS, getThinkingLevelNameKey } from '@craft-agent/shared/agent/thinking-levels'
+import { chatLevels, nativeLevels } from '@/lib/model-thinking'
+import { type ThinkingLevel, getThinkingLevelNameKey } from '@craft-agent/shared/agent/thinking-levels'
 import { useEscapeInterrupt } from '@/context/EscapeInterruptContext'
 import { hasOpenOverlay } from '@/lib/overlay-detection'
 import { ToolbarStatusSlot } from './ToolbarStatusSlot'
@@ -380,8 +381,6 @@ export function FreeFormInput({
     return connection.models || ANTHROPIC_MODELS
   }, [llmConnections, currentConnection, workspaceDefaultConnection, connectionUnavailable])
 
-  const availableThinkingLevels = THINKING_LEVELS
-
   // Disable thinking selector when the current model explicitly doesn't support it
   const thinkingDisabled = React.useMemo(() => {
     const model = availableModels.find(m => typeof m !== 'string' && m.id === currentModel)
@@ -428,6 +427,7 @@ export function FreeFormInput({
     if (!effectiveConnection) return null
     return llmConnections.find(c => c.slug === effectiveConnection) ?? null
   }, [llmConnections, effectiveConnection])
+  const availableThinkingLevels = chatLevels(effectiveConnectionDetails, currentModel)
 
 
   // Access sessionStatuses and onSessionStatusChange from context for the # menu state picker
@@ -983,15 +983,7 @@ export function FreeFormInput({
       for (const m of c.models?.length ? c.models : c.defaultModel ? [c.defaultModel] : []) {
         const id = typeof m === 'string' ? m : m.id
         const label = stripPiPrefixForDisplay(typeof m === 'string' ? m : m.name || m.id)
-        const levels =
-          typeof m !== 'string' && m.supportsThinking === false
-            ? []
-            : THINKING_LEVELS.map((x) => x.id).filter(
-                (l) =>
-                  typeof m === 'string' ||
-                  ((!m.thinkingLevels || m.thinkingLevels.includes(l)) &&
-                    !(m.thinkingAlwaysOn && l === 'off')),
-              )
+        const levels = nativeLevels(c.slug, m).map(l => l.id)
         items.push({
           type: 'model',
           id: JSON.stringify([c.slug, id]),
@@ -1066,6 +1058,12 @@ export function FreeFormInput({
     // Use workspace slug (not UUID) for SDK skill qualification
     workspaceId: workspaceSlug,
   })
+
+  React.useEffect(() => {
+    if ((modelDropdownOpen || inlineMention.isOpen) && appShellCtx?.llmConnections?.some(c => c.slug === 'magpie')) {
+      void window.electronAPI.listLlmConnections?.().catch(() => {})
+    }
+  }, [modelDropdownOpen, inlineMention.isOpen])
 
   const editItem =
     editingRef &&
@@ -2390,7 +2388,7 @@ export function FreeFormInput({
                   <DropdownMenuSub>
                     <StyledDropdownMenuSubTrigger disabled={thinkingDisabled} className={cn("flex items-center justify-between px-2 py-2 rounded-lg", thinkingDisabled && "opacity-50 cursor-not-allowed")}>
                       <div className="text-left flex-1">
-                        <div className="font-medium text-sm">{t(getThinkingLevelNameKey(thinkingLevel))}</div>
+                        <div className="font-medium text-sm">{availableThinkingLevels.some(l => l.id === thinkingLevel) ? t(getThinkingLevelNameKey(thinkingLevel)) : t('chat.modelPicker.thinkingSection')}</div>
                         <div className="text-xs text-muted-foreground">{thinkingDisabled ? t('thinking.notSupported') : t('thinking.extendedDesc')}</div>
                       </div>
                     </StyledDropdownMenuSubTrigger>

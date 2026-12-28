@@ -25,7 +25,7 @@ export interface BackendRuntimePayload extends Record<string, unknown> {
   /** Custom endpoint protocol config (api type for routing). */
   customEndpoint?: { api: string; supportsImages?: boolean };
   /** Models registered for a custom endpoint. Strings default to 128K context; objects allow overrides. */
-  customModels?: Array<string | { id: string; contextWindow?: number; supportsImages?: boolean; supportsThinking?: boolean; maxTokens?: number }>;
+  customModels?: Array<string | { id: string; contextWindow?: number; supportsImages?: boolean; supportsThinking?: boolean; maxTokens?: number; magpie?: import('../../../config/models.ts').ModelDefinition['magpie'] }>;
 }
 
 export interface BackendResolutionContext {

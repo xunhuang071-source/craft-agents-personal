@@ -22,6 +22,6 @@ describe('managed transport preflight', () => {
       if (slug === 'antigravity-sub') throw new Error('transport unavailable')
     })
     await expect(ensureConnectionReady('antigravity-sub')).rejects.toThrow('transport unavailable')
-    await ensureConnectionReady('chatgpt-plus')
+    await ensureConnectionReady('github-copilot')
   })
 })

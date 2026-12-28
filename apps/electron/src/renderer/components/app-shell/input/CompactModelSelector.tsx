@@ -32,10 +32,8 @@ import {
   resolveEffectiveConnectionSlug,
   type LlmConnectionWithStatus,
 } from '@config/llm-connections'
-import {
-  THINKING_LEVELS,
-  type ThinkingLevel,
-} from '@craft-agent/shared/agent/thinking-levels'
+import { chatLevels } from '@/lib/model-thinking'
+import type { ThinkingLevel } from '@craft-agent/shared/agent/thinking-levels'
 import { ConnectionIcon } from '@/components/icons/ConnectionIcon'
 import { derivePickerMode } from './picker-mode'
 import {
@@ -74,6 +72,12 @@ export function CompactModelSelector({
   const [expandedConnection, setExpandedConnection] = React.useState<string | null>(null)
 
   const appShellCtx = useOptionalAppShellContext()
+  React.useEffect(() => {
+    if ((open) && appShellCtx?.llmConnections?.some(c => c.slug === 'magpie')) {
+      void window.electronAPI.listLlmConnections?.().catch(() => {})
+    }
+  }, [open])
+
   const allConnections = appShellCtx?.llmConnections
   const llmConnections = React.useMemo(
     () => getVisiblePickerConnections(allConnections, isEmptySession, currentConnection),
@@ -125,6 +129,7 @@ export function CompactModelSelector({
     return model.name ?? stripPiPrefixForDisplay(model.id)
   }, [availableModels, currentModel, connectionDefaultModel])
 
+  const availableThinkingLevels = chatLevels(effectiveConnectionDetails, currentModel)
   const thinkingDisabled = React.useMemo(() => {
     const model = availableModels.find(
       m => typeof m !== 'string' && m.id === currentModel,
@@ -399,12 +404,12 @@ export function CompactModelSelector({
           )}
 
           {/* === Thinking section === */}
-          {THINKING_LEVELS.length > 0 && pickerMode !== 'unavailable' && (
+          {availableThinkingLevels.length > 0 && pickerMode !== 'unavailable' && (
             <>
               <div className="px-3 pt-4 pb-1 text-xs font-medium text-foreground/60 uppercase tracking-wide select-none">
                 {t('chat.modelPicker.thinkingSection')}
               </div>
-              {THINKING_LEVELS.map(({ id, nameKey, descriptionKey }) => {
+              {availableThinkingLevels.map(({ id, nameKey, descriptionKey }) => {
                 const isSelected = thinkingLevel === id
                 return (
                   <DrawerClose asChild key={id}>

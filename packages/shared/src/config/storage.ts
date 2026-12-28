@@ -15,6 +15,7 @@ import { initializeDocs } from '../docs/index.ts';
 import { expandPath, toPortablePath, getBundledAssetsDir } from '../utils/paths.ts';
 import { debug } from '../utils/debug.ts';
 import { readJsonFileSync } from '../utils/files.ts';
+import { magpieCatalog } from './magpie.ts';
 import { CONFIG_DIR } from './paths.ts';
 import type { StoredAttachment, StoredMessage } from '@craft-agent/core/types';
 import type { Plan } from '../agent/plan-types.ts';
@@ -42,7 +43,7 @@ import type { Workspace, AuthType } from '@craft-agent/core/types';
 
 // Import LLM connection types and constants
 import type { LlmConnection } from './llm-connections.ts';
-import { isValidProviderAuthCombination, getDefaultModelsForConnection, getDefaultModelForConnection, isPiProvider, toBedrockNativeId, type LlmProviderType } from './llm-connections.ts';
+import { isLegacyOpenAiOAuth, isValidProviderAuthCombination, getDefaultModelsForConnection, getDefaultModelForConnection, isPiProvider, toBedrockNativeId, type LlmProviderType } from './llm-connections.ts';
 import {
   getModelProvider,
   getModelById,
@@ -1602,7 +1603,6 @@ export type {
  * and PiAgent reads the same OAuth tokens via piAuthProvider.
  *
  * Migration rules:
- * - openai + oauth       → pi + openai-codex
  * - openai + api_key     → pi + openai
  * - openai_compat        → pi + openai  (keep baseUrl)
  * - copilot              → pi + github-copilot
@@ -1619,15 +1619,7 @@ function migrateCodexCopilotToPi(config: StoredConfig): boolean {
     const providerStr = connection.providerType as string;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const connAny = connection as any;
-    if (providerStr === 'openai' && connection.authType === 'oauth') {
-      connection.providerType = 'pi';
-      connection.piAuthProvider = 'openai-codex';
-      connection.name = 'ChatGPT Plus (via Pi)';
-      delete connAny.codexPath;
-      connection.defaultModel = undefined; // reset — backfill picks Pi default
-      connection.models = undefined;
-      changed = true;
-    } else if (providerStr === 'openai' && (connection.authType === 'api_key' || connection.authType === 'api_key_with_endpoint')) {
+    if (providerStr === 'openai' && (connection.authType === 'api_key' || connection.authType === 'api_key_with_endpoint')) {
       connection.providerType = 'pi';
       connection.piAuthProvider = 'openai';
       connection.name = 'OpenAI API (via Pi)';
@@ -1665,28 +1657,9 @@ function migrateCodexCopilotToPi(config: StoredConfig): boolean {
   return changed;
 }
 
-/**
- * Backfill models and defaultModel on ALL connections.
- * Ensures built-in connections (anthropic, openai) always have models populated,
- * not just compat connections.
- */
-export function shouldMigratePiOpenAiProvider(connection: Pick<LlmConnection, 'providerType' | 'piAuthProvider' | 'authType' | 'baseUrl'>): boolean {
-  // Legacy cleanup: old ChatGPT Plus OAuth connections may still be tagged as `openai`.
-  // Only migrate those to `openai-codex`.
-  //
-  // IMPORTANT: Do NOT migrate API-key or custom-endpoint connections:
-  // - `api_key` / `api_key_with_endpoint` with `openai` must remain regular OpenAI API auth.
-  // - forcing them to `openai-codex` routes requests to ChatGPT backend auth and breaks on restart.
-  if (!isPiProvider(connection.providerType)) return false;
-  if (connection.piAuthProvider !== 'openai') return false;
-  if (connection.authType !== 'oauth') return false;
-  if (typeof connection.baseUrl === 'string' && connection.baseUrl.trim().length > 0) return false;
-  return true;
-}
-
 export function shouldRepairPiApiKeyCodexProvider(connection: Pick<LlmConnection, 'providerType' | 'piAuthProvider' | 'authType'>): boolean {
   // Repair broken state from previous startup migrations:
-  // API-key connections tagged as `openai-codex` try ChatGPT backend JWT auth and fail.
+  // Restore the API-key provider without changing its credentials.
   if (!isPiProvider(connection.providerType)) return false;
   if (connection.piAuthProvider !== 'openai-codex') return false;
   return connection.authType === 'api_key' || connection.authType === 'api_key_with_endpoint';
@@ -1724,15 +1697,10 @@ function backfillAllConnectionModels(config: StoredConfig): boolean {
   if (!config.llmConnections) return false;
   let changed = false;
   for (const connection of config.llmConnections) {
+    if (isLegacyOpenAiOAuth(connection)) continue;
     // Repair previously broken API-key migration first.
     if (shouldRepairPiApiKeyCodexProvider(connection)) {
       connection.piAuthProvider = 'openai';
-      changed = true;
-    }
-
-    // Migrate only legacy OAuth-backed Pi OpenAI connections to ChatGPT backend provider key.
-    if (shouldMigratePiOpenAiProvider(connection)) {
-      connection.piAuthProvider = 'openai-codex';
       changed = true;
     }
 
@@ -2280,7 +2248,7 @@ function migrateModelDefaultsToConnections(config: StoredConfig): boolean {
   // Cast providerType to string for legacy values removed from LlmProviderType
   if (configAny.modelDefaults.openai) {
     const openaiConn = config.llmConnections.find(c =>
-      (c.providerType as string) === 'openai' || (c.providerType as string) === 'openai_compat'
+      !isLegacyOpenAiOAuth(c) && ((c.providerType as string) === 'openai' || (c.providerType as string) === 'openai_compat')
     );
     if (openaiConn) {
       openaiConn.defaultModel = configAny.modelDefaults.openai;
@@ -2368,7 +2336,7 @@ export function migrateLegacyLlmConnectionsConfig(): void {
     let needsSave = false;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const configAny = config as any;
-    if ('authType' in config) {
+    if ('authType' in config && configAny.authType !== 'codex_oauth') {
       delete configAny.authType;
       needsSave = true;
     }
@@ -2454,6 +2422,7 @@ export function migrateLegacyLlmConnectionsConfig(): void {
   // Legacy migration: if user had authType set, create a connection for them
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const configAny = config as any;
+  if (configAny.authType === 'codex_oauth') return;
   const legacyAuthType = configAny.authType as AuthType | undefined;
   const legacyBaseUrl = configAny.anthropicBaseUrl as string | undefined;
   const legacyCustomModel = configAny.customModel as string | undefined;
@@ -2470,18 +2439,6 @@ export function migrateLegacyLlmConnectionsConfig(): void {
         providerType: 'anthropic',
         authType: 'oauth',
         models: getDefaultModelsForConnection('anthropic'),
-        createdAt: Date.now(),
-      };
-    } else if (legacyAuthType === 'codex_oauth') {
-      // ChatGPT Plus OAuth → Pi backend
-      migrated = {
-        slug: 'codex',
-        name: 'ChatGPT Plus (via Pi)',
-        providerType: 'pi',
-        authType: 'oauth',
-        piAuthProvider: 'openai-codex',
-        modelSelectionMode: 'automaticallySyncedFromProvider',
-        models: getDefaultModelsForConnection('pi', 'openai-codex'),
         createdAt: Date.now(),
       };
     } else if (legacyAuthType === 'codex_api_key') {
@@ -2621,9 +2578,11 @@ function ensureDefaultLlmConnection(config: StoredConfig): boolean {
     return false;
   }
 
-  const defaultExists = config.llmConnections.some(c => c.slug === config.defaultLlmConnection);
+  const selectable = config.llmConnections.filter(c => !isLegacyOpenAiOAuth(c));
+  if (!selectable.length) return false;
+  const defaultExists = selectable.some(c => c.slug === config.defaultLlmConnection);
   if (!config.defaultLlmConnection || !defaultExists) {
-    config.defaultLlmConnection = config.llmConnections[0]!.slug;
+    config.defaultLlmConnection = selectable[0]!.slug;
     return true;
   }
 
@@ -2705,7 +2664,9 @@ export function getLlmConnections(): LlmConnection[] {
   if (!config) return [];
 
   // Return empty array if not migrated yet - caller should call migration on startup
-  return (config.llmConnections ?? []).filter(connection => connection.managedProvider !== 'antigravity');
+  return (config.llmConnections ?? [])
+    .filter(connection => connection.managedProvider !== 'antigravity' && !isLegacyOpenAiOAuth(connection))
+    .map(connection => magpieCatalog.apply(connection));
 }
 
 /**
@@ -2736,6 +2697,8 @@ export function addLlmConnection(connection: LlmConnection): boolean {
   if (config.llmConnections.some(c => c.slug === connection.slug)) {
     return false;
   }
+
+  if (isLegacyOpenAiOAuth(connection)) return false;
 
   // Add connection with timestamp
   config.llmConnections.push({
@@ -2770,6 +2733,7 @@ export function updateLlmConnection(slug: string, updates: Partial<Omit<LlmConne
   if (index === -1) return false;
 
   const existing = connections[index]!;
+  if (isLegacyOpenAiOAuth(existing)) return false;
   const toModelIds = (models?: Array<{ id: string } | string>): string[] =>
     (models ?? []).map(m => typeof m === 'string' ? m : m.id);
 
@@ -2805,6 +2769,7 @@ export function updateLlmConnection(slug: string, updates: Partial<Omit<LlmConne
     // Timestamps
     lastUsedAt: updates.lastUsedAt !== undefined ? updates.lastUsedAt : existing.lastUsedAt,
   };
+  if (isLegacyOpenAiOAuth(connections[index]!)) return false;
 
   const updated = connections[index]!;
   if (updated.providerType === 'pi') {
@@ -2864,11 +2829,12 @@ export function deleteLlmConnection(slug: string): boolean {
   const index = connections.findIndex(c => c.slug === slug);
   if (index === -1) return false;
 
+  if (isLegacyOpenAiOAuth(connections[index]!)) return false;
   connections.splice(index, 1);
 
   // If deleted connection was the default, reset to first remaining or clear
   if (config.defaultLlmConnection === slug) {
-    config.defaultLlmConnection = connections.length > 0 ? connections[0]!.slug : undefined;
+    config.defaultLlmConnection = connections.find(c => !isLegacyOpenAiOAuth(c))?.slug;
   }
 
   saveConfig(config);
@@ -2913,7 +2879,7 @@ export function getDefaultLlmConnection(): string | null {
     return null;
   }
 
-  const available = config.llmConnections.filter(connection => connection.managedProvider !== 'antigravity' && !connection.hiddenFromNewSessions);
+  const available = config.llmConnections.filter(connection => connection.managedProvider !== 'antigravity' && !isLegacyOpenAiOAuth(connection) && !connection.hiddenFromNewSessions);
   return available.find(connection => connection.slug === config.defaultLlmConnection)?.slug ?? available[0]?.slug ?? null;
 }
 
@@ -2932,7 +2898,7 @@ export function setDefaultLlmConnection(slug: string): boolean {
   }
 
   // Verify connection exists
-  if (!config.llmConnections.some(c => c.slug === slug)) {
+  if (!config.llmConnections.some(c => c.slug === slug && !isLegacyOpenAiOAuth(c))) {
     return false;
   }
 

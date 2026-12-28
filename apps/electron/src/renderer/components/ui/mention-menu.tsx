@@ -1,3 +1,4 @@
+import { preferredLevel, rememberLevel } from '@/lib/model-thinking'
 import { MentionEffort } from './mention-effort'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
@@ -280,17 +281,10 @@ export function InlineMentionMenu({
   )
 }
 export function remember(id: string, level: string) {
-  try {
-    localStorage.setItem('craft.mention.level.' + id, level)
-  } catch {}
+  rememberLevel('mention', id, level)
 }
 function preferred(item: MentionItem) {
-  if (!item.levels?.length) return undefined
-  let level = ''
-  try {
-    level = localStorage.getItem('craft.mention.level.' + item.id) || ''
-  } catch {}
-  return item.levels.includes(level) ? level : item.levels.includes('medium') ? 'medium' : item.levels[0]
+  return preferredLevel('mention', item.id, item.levels)
 }
 export interface MentionInputElement {
   getBoundingClientRect: () => DOMRect

@@ -128,6 +128,13 @@ export interface ModelDefinition {
   /** Whether this model supports thinking/reasoning effort. Defaults to true when undefined. */
   supportsThinking?: boolean;
   thinkingLevels?: string[];
+  magpie?: {
+    api: 'openai-responses' | 'openai-completions' | 'anthropic-messages';
+    levels: string[];
+    inputs: string[];
+    parameters: string[];
+    toolCall: boolean;
+  };
   /** Explicit per-model image input capability hint, primarily for custom endpoints. */
   supportsImages?: boolean;
   /** Explicit output limit reported by a managed/custom provider. */

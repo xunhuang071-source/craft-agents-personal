@@ -314,8 +314,6 @@ export class CredentialManager {
     }
   }
 
-  // Note: OpenAI API key methods removed - Codex uses native ChatGPT OAuth flow
-
   // ============================================================
   // LLM Connection Credentials
   // ============================================================

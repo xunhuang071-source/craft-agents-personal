@@ -37,6 +37,7 @@ import { coerceInputText } from './lib/input-text'
 import { getSessionsToRefreshAfterStaleReconnect } from './lib/reconnect-recovery'
 import { formatSessionLoadFailure, shouldTreatSessionLoadFailureAsTransportFallback } from './lib/session-load'
 import { extractWorkspaceSlugFromPath } from '@craft-agent/shared/utils/workspace-slug'
+import { newChatOptions } from '@/lib/model-thinking'
 import { DEFAULT_THINKING_LEVEL } from '@craft-agent/shared/agent/thinking-levels'
 import { initRendererPerf } from './lib/perf'
 import {
@@ -1165,13 +1166,25 @@ export default function App() {
   }, [])
 
   const handleCreateSession = useCallback(async (workspaceId: string, options?: import('../shared/types').CreateSessionOptions): Promise<Session> => {
+    // Send the level with creation so session_created and the first message see the same options.
+    if (!options?.thinkingLevel && (!options?.llmConnection || options.llmConnection === 'magpie')) {
+      const connections = llmConnections.length ? llmConnections
+        : await window.electronAPI.listLlmConnectionsWithStatus().catch(() => [])
+      const magpie = connections.find(c => c.slug === 'magpie')
+      if (magpie) {
+        const defaults = await window.electronAPI.getWorkspaceSettings(workspaceId).catch(() => null)
+        const slug = options?.llmConnection ?? defaults?.defaultLlmConnection
+          ?? (defaults ? undefined : workspaceDefaultLlmConnection) ?? resolveDefaultConnectionSlug(connections)
+        if (slug === magpie.slug) options = newChatOptions(options, magpie, defaults)
+      }
+    }
     const session = await window.electronAPI.createSession(workspaceId, options)
     // Add to per-session atom and metadata map (no sessionsAtom)
     addSession(session)
     syncSessionOptionsFromSession(session)
 
     return session
-  }, [addSession, syncSessionOptionsFromSession])
+  }, [addSession, syncSessionOptionsFromSession, llmConnections, workspaceDefaultLlmConnection, resolveDefaultConnectionSlug])
 
   // Deep link navigation is initialized later after handleInputChange is defined
 

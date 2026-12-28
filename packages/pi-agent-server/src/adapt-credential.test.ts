@@ -23,18 +23,18 @@ async function runtimeWithAdaptedCredential(
  * the SDK) need a second look.
  */
 describe('adaptCredentialForPiSdk', () => {
-  it('rewraps a ChatGPT Plus bearer token as an oauth credential for openai-codex (OAuth-only provider)', () => {
-    const adapted = adaptCredentialForPiSdk('openai-codex', { type: 'api_key', key: 'chatgpt-jwt' });
+  it('rewraps a bearer token as an oauth credential for openai-codex (OAuth-only provider)', () => {
+    const adapted = adaptCredentialForPiSdk('openai-codex', { type: 'api_key', key: 'test-bearer' });
     expect(adapted).toEqual({
       type: 'oauth',
-      access: 'chatgpt-jwt',
+      access: 'test-bearer',
       refresh: '',
       expires: Number.MAX_SAFE_INTEGER,
     });
   });
 
   it('keeps the rewrapped expiry ahead of the SDK refresh check so pi never self-refreshes', () => {
-    const adapted = adaptCredentialForPiSdk('openai-codex', { type: 'api_key', key: 'chatgpt-jwt' });
+    const adapted = adaptCredentialForPiSdk('openai-codex', { type: 'api_key', key: 'test-bearer' });
     // resolveStoredOAuth refreshes when Date.now() >= expires; the main process
     // owns refresh (token_update), so this must never trigger.
     expect(adapted.type).toBe('oauth');
@@ -88,13 +88,13 @@ describe('adaptCredentialForPiSdk', () => {
  * assertions that would have caught the 0.81.1 breakage before release.
  */
 describe('adapted credentials resolve through ModelRuntime', () => {
-  it('openai-codex: adapted bearer token authenticates and models become available', async () => {
-    const runtime = await runtimeWithAdaptedCredential('openai-codex', { type: 'api_key', key: 'chatgpt-jwt' });
-    const auth = await runtime.getAuth('openai-codex');
-    expect(auth?.auth.apiKey).toBe('chatgpt-jwt');
-    expect(runtime.hasConfiguredAuth('openai-codex')).toBe(true);
-    expect(runtime.isUsingOAuth('openai-codex')).toBe(true);
-    expect(runtime.getAvailableSnapshot().some(m => m.provider === 'openai-codex')).toBe(true);
+  it('openai: API key authenticates and models become available', async () => {
+    const runtime = await runtimeWithAdaptedCredential('openai', { type: 'api_key', key: 'sk-test' });
+    const auth = await runtime.getAuth('openai');
+    expect(auth?.auth.apiKey).toBe('sk-test');
+    expect(runtime.hasConfiguredAuth('openai')).toBe(true);
+    expect(runtime.isUsingOAuth('openai')).toBe(false);
+    expect(runtime.getAvailableSnapshot().some(m => m.provider === 'openai')).toBe(true);
   });
 
   it('amazon-bedrock: iam credential is not stored, so ambient AWS env vars keep resolving', async () => {

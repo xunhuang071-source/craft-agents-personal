@@ -11,6 +11,7 @@ export interface CustomEndpointModelOverrides {
   contextWindow?: number
   supportsImages?: boolean
   supportsThinking?: boolean
+  magpie?: { api: CustomEndpointApi | 'openai-responses'; levels: string[] }
   maxTokens?: number
 }
 
@@ -42,6 +43,7 @@ export function normalizeCustomEndpointModelEntry(model: CustomEndpointModelConf
     ...(model.contextWindow !== undefined ? { contextWindow: model.contextWindow } : {}),
     ...(model.supportsImages !== undefined ? { supportsImages: model.supportsImages } : {}),
     ...(model.supportsThinking !== undefined ? { supportsThinking: model.supportsThinking } : {}),
+    ...(model.magpie ? { magpie: model.magpie } : {}),
     ...(model.maxTokens !== undefined ? { maxTokens: model.maxTokens } : {}),
   }
 }
@@ -62,6 +64,7 @@ export function buildCustomEndpointModelDef(
   defaults?: CustomEndpointModelDefaults,
   overrides?: CustomEndpointModelOverrides,
   api?: CustomEndpointApi,
+  baseUrl?: string,
 ) {
   const supportsImages = overrides?.supportsImages ?? defaults?.supportsImages ?? false
   const input: CustomEndpointInput[] = supportsImages ? ['text', 'image'] : ['text']
@@ -75,6 +78,25 @@ export function buildCustomEndpointModelDef(
     contextWindow: overrides?.contextWindow ?? 131_072,
     maxTokens: overrides?.maxTokens && Number.isFinite(overrides.maxTokens) && overrides.maxTokens > 0
       ? Math.floor(overrides.maxTokens) : 8_192,
-    ...(api === 'openai-completions' ? { compat: { supportsStore: false } } : {}),
+    ...(overrides?.magpie ? gatewayOptions(overrides.magpie, baseUrl) : api === 'openai-completions' ? { compat: { supportsStore: false } } : {}),
+  }
+}
+
+// Model-level api overrides the connection default in Pi. Its simple adapters
+// clamp the declared output cap against the estimated remaining context.
+function gatewayOptions({ api, levels }: NonNullable<CustomEndpointModelOverrides['magpie']>, baseUrl?: string) {
+  const choices = ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max']
+  return {
+    api,
+    // The Anthropic adapter appends /v1/messages itself.
+    ...(api === 'anthropic-messages' && baseUrl ? {baseUrl:baseUrl.replace(/\/v1\/?$/, '')} : {}),
+    ...(levels.length ? { thinkingLevelMap: Object.fromEntries(choices.map(level => [level,
+      levels.includes(level) ? (level === 'off' ? 'none' : level) : null,
+    ])) } : {}),
+    compat: api === 'openai-responses'
+      ? { sessionAffinityFormat: 'openai' as const, promptCacheKeyMode: 'auto' as const }
+      : api === 'anthropic-messages'
+        ? { sendSessionAffinityHeaders: true, magpieEvents: true, forceAdaptiveThinking: levels.length > 0 }
+        : { sendSessionAffinityHeaders: true, supportsStore: false },
   }
 }

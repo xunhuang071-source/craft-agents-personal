@@ -22,6 +22,17 @@ function createConfig(): BackendConfig {
 }
 
 describe('PiAgent subprocess error handling', () => {
+  it('rejects retired OpenAI OAuth before starting the subprocess or loading credentials', async () => {
+    for (const piAuthProvider of ['openai', 'openai-codex']) {
+      const agent = new PiAgent({ ...createConfig(), authType: 'oauth', runtime: { piAuthProvider } })
+      try {
+        await expect((agent as any).spawnSubprocess()).rejects.toThrow('This connection is no longer supported')
+      } finally {
+        agent.destroy()
+      }
+    }
+  })
+
   it('maps raw HTML subprocess errors to typed proxy_error events', () => {
     const agent = new PiAgent(createConfig())
 

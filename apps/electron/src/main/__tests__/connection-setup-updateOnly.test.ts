@@ -19,6 +19,7 @@ import type { LlmConnectionSetup } from '@craft-agent/shared/protocol'
 // ============================================================
 
 interface MockDeps {
+  storedSlugs?: string[]
   getLlmConnection: (slug: string) => unknown | null
   deleteLlmCredentials: (slug: string) => Promise<void>
   createBuiltInConnection: (slug: string, baseUrl?: string) => unknown
@@ -39,7 +40,7 @@ function evaluateSetupGuard(
   }
   if (setup.updateOnly) {
     // Handler would clean up orphaned credentials and reject
-    deps.deleteLlmCredentials(setup.slug).catch(() => {})
+    if (!deps.storedSlugs?.includes(setup.slug)) deps.deleteLlmCredentials(setup.slug).catch(() => {})
     return { action: 'reject', error: 'Connection not found. Cannot re-authenticate a non-existent connection.' }
   }
   return { action: 'create' }
@@ -72,7 +73,7 @@ describe('SETUP_LLM_CONNECTION updateOnly guard', () => {
 
   it('updateOnly=true + missing slug → cleans up orphaned credentials', () => {
     evaluateSetupGuard(
-      { slug: 'chatgpt-plus-2', updateOnly: true },
+      { slug: 'github-copilot-2', updateOnly: true },
       {
         getLlmConnection: () => null,
         deleteLlmCredentials: mockDeleteCreds as any,
@@ -80,14 +81,26 @@ describe('SETUP_LLM_CONNECTION updateOnly guard', () => {
         addLlmConnection: () => true,
       },
     )
-    expect(mockDeleteCreds).toHaveBeenCalledWith('chatgpt-plus-2')
+    expect(mockDeleteCreds).toHaveBeenCalledWith('github-copilot-2')
+  })
+
+  it('rejects reauth without clearing credentials for a filtered connection', () => {
+    const result = evaluateSetupGuard({ slug: 'retired', updateOnly: true }, {
+      getLlmConnection: () => null,
+      storedSlugs: ['retired'],
+      deleteLlmCredentials: mockDeleteCreds as any,
+      createBuiltInConnection,
+      addLlmConnection: () => true,
+    })
+    expect(result.action).toBe('reject')
+    expect(mockDeleteCreds).not.toHaveBeenCalled()
   })
 
   it('updateOnly=true + existing slug → updates normally', () => {
     const result = evaluateSetupGuard(
-      { slug: 'chatgpt-plus', updateOnly: true },
+      { slug: 'github-copilot', updateOnly: true },
       {
-        getLlmConnection: () => ({ slug: 'chatgpt-plus', name: 'ChatGPT Plus' }),
+        getLlmConnection: () => ({ slug: 'github-copilot', name: 'GitHub Copilot' }),
         deleteLlmCredentials: mockDeleteCreds as any,
         createBuiltInConnection,
         addLlmConnection: () => true,
@@ -99,7 +112,7 @@ describe('SETUP_LLM_CONNECTION updateOnly guard', () => {
 
   it('default flow (no updateOnly) + missing slug → creates', () => {
     const result = evaluateSetupGuard(
-      { slug: 'chatgpt-plus-2' },
+      { slug: 'github-copilot-2' },
       {
         getLlmConnection: () => null,
         deleteLlmCredentials: mockDeleteCreds as any,
@@ -113,9 +126,9 @@ describe('SETUP_LLM_CONNECTION updateOnly guard', () => {
 
   it('default flow + existing slug → updates', () => {
     const result = evaluateSetupGuard(
-      { slug: 'chatgpt-plus' },
+      { slug: 'github-copilot' },
       {
-        getLlmConnection: () => ({ slug: 'chatgpt-plus' }),
+        getLlmConnection: () => ({ slug: 'github-copilot' }),
         deleteLlmCredentials: mockDeleteCreds as any,
         createBuiltInConnection,
         addLlmConnection: () => true,

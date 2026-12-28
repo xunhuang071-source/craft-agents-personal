@@ -243,6 +243,7 @@ export const piDriver: ProviderDriver = {
           ...(supportsImages !== undefined ? { supportsImages } : {}),
           ...(m.supportsThinking !== undefined ? { supportsThinking: m.supportsThinking } : {}),
           ...(m.maxOutputTokens !== undefined ? { maxTokens: m.maxOutputTokens } : {}),
+          ...(m.magpie ? { magpie: m.magpie } : {}),
         };
       }
       return m.id;

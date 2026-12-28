@@ -40,7 +40,11 @@ describe('SOURCE_REWRITES', () => {
 
   for (const entry of SOURCE_REWRITES) {
     it(`still matches the installed dependency: ${entry.name}`, () => {
-      const path = sources[entry.name];
+      const path = sources[entry.name] ?? [
+        join(sdkDir, 'core', 'agent-session.js'),
+        join(sdkDir, 'core', 'compaction', 'compaction.js'),
+        join(dirname(Bun.resolveSync('@earendil-works/pi-ai', import.meta.dir)), 'api', 'anthropic-messages.js'),
+      ].find(candidate => entry.filter.test(candidate));
       expect(path).toBeDefined();
       expect(entry.filter.test(path!)).toBe(true);
       expect(() => applyRewrite(readFileSync(path!, 'utf8'), entry, path!)).not.toThrow();

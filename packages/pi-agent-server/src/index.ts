@@ -58,7 +58,7 @@ setBedrockProviderModule(bedrockProviderModule);
 
 // Same single-file-bundle problem for OAuth flows: lazyOAuth loads flow modules
 // through a bundler-opaque variable-specifier dynamic import, so toAuth/refresh
-// on any oauth credential (openai-codex, github-copilot) throws
+// on an OAuth credential (such as GitHub Copilot) throws
 // "Cannot find module './<flow>.js'" at runtime — surfaced as
 // "OAuth auth derivation failed". Statically register all flows instead.
 import { registerBunOAuthFlows } from '@earendil-works/pi-ai/bun-oauth';
@@ -143,7 +143,7 @@ interface InitMessage {
   branchFromSessionPath?: string;
   branchFromSdkTurnId?: string;
   customEndpoint?: { api: CustomEndpointApi; supportsImages?: boolean };
-  customModels?: Array<string | { id: string; contextWindow?: number; supportsImages?: boolean; supportsThinking?: boolean; maxTokens?: number }>;
+  customModels?: Array<string | CustomEndpointModelEntry>;
   piAuth?: { provider: string; credential: PiCredential };
 }
 
@@ -155,7 +155,7 @@ interface RuntimeConfigUpdateMessage {
   authType?: string;
   baseUrl?: string;
   customEndpoint?: { api: CustomEndpointApi; supportsImages?: boolean };
-  customModels?: Array<string | { id: string; contextWindow?: number; supportsImages?: boolean; supportsThinking?: boolean; maxTokens?: number }>;
+  customModels?: Array<string | CustomEndpointModelEntry>;
 }
 
 /** Messages from main process (stdin) */
@@ -510,14 +510,8 @@ function registerCustomEndpointModels(
 ): void {
   for (const m of models) {
     customEndpointModelIds.add(m.id);
-    if (m.contextWindow || m.supportsImages !== undefined || m.supportsThinking !== undefined || m.maxTokens !== undefined) {
-      customModelOverrides.set(m.id, {
-        ...(m.contextWindow ? { contextWindow: m.contextWindow } : {}),
-        ...(m.supportsImages !== undefined ? { supportsImages: m.supportsImages } : {}),
-        ...(m.supportsThinking !== undefined ? { supportsThinking: m.supportsThinking } : {}),
-        ...(m.maxTokens !== undefined ? { maxTokens: m.maxTokens } : {}),
-      });
-    }
+    const { id, ...overrides } = m;
+    if (Object.keys(overrides).length) customModelOverrides.set(id, overrides);
   }
   const allIds = [...customEndpointModelIds];
   registry.registerProvider('custom-endpoint', {
@@ -530,6 +524,7 @@ function registerCustomEndpointModels(
       { supportsImages: initConfig?.customEndpoint?.supportsImages === true },
       customModelOverrides.get(id),
       api,
+      baseUrl,
     )),
   });
   debugLog(`Registered custom endpoint: ${baseUrl} with ${allIds.length} model(s) [${allIds.join(', ')}], api: ${api}`);
@@ -631,15 +626,11 @@ async function ensureSession(): Promise<AgentSession> {
   // Build tools: coding tools + web tools wrapped with permission hooks + proxy tools.
   // Search provider is selected based on the user's LLM connection:
   //   - OpenAI/OpenRouter → Responses API built-in web_search
-  //   - ChatGPT Plus (openai-codex) → ChatGPT backend responses endpoint
   //   - Google → Gemini API with googleSearch grounding
   //   - Others → DuckDuckGo fallback
   //
   // IMPORTANT: resolve dynamically on each search call so token_update refreshes
   // are used without recreating the session.
-  // The active model is passed so the ChatGPT backend search provider uses a model the
-  // account supports instead of a hardcoded one (craft-agents-oss#1023). Resolved per call
-  // (alongside the provider) so set_model / token_update refreshes are picked up live.
   const activeSearchModel = () => (initConfig?.model ? stripPiPrefix(initConfig.model) : undefined);
   const searchProvider = {
     get name() {

@@ -57,8 +57,6 @@ import type { ProjectPromptContext } from '../projects/types.ts';
 // Credential manager for token storage
 import { getCredentialManager } from '../credentials/manager.ts';
 
-// ChatGPT OAuth token refresh (used when Pi routes ChatGPT auth)
-import { refreshChatGptTokens } from '../auth/chatgpt-oauth.ts';
 
 // Session-scoped tool callbacks (for SubmitPlan, source auth, etc.)
 import {
@@ -366,17 +364,6 @@ export class PiAgent extends BaseAgent {
   // RPC request counter for unique IDs
   private rpcIdCounter: number = 0;
 
-  // OAuth token refresh (ChatGPT Plus)
-  /**
-   * @deprecated Use onBackendAuthRequired (inherited from BaseAgent) instead.
-   * Kept as a getter/setter alias for backward compatibility.
-   */
-  get onChatGptAuthRequired(): ((reason: string) => void) | null {
-    return this.onBackendAuthRequired;
-  }
-  set onChatGptAuthRequired(cb: ((reason: string) => void) | null) {
-    this.onBackendAuthRequired = cb;
-  }
   private tokenRefreshInProgress: Promise<void> | null = null;
 
   // Global mutex: keyed by connectionSlug so multiple PiAgent instances
@@ -463,6 +450,11 @@ export class PiAgent extends BaseAgent {
    */
   private async spawnSubprocess(): Promise<void> {
     const runtime = getBackendRuntime(this.config);
+    if (this.config.authType === 'oauth' && (runtime.piAuthProvider === 'openai-codex' ||
+        (runtime.piAuthProvider === 'openai' && !runtime.baseUrl?.trim() && !runtime.customEndpoint))) {
+      throw new Error('This connection is no longer supported. Select a different connection.');
+    }
+
     const piServerPath = runtime.paths?.piServer;
     if (!piServerPath) {
       throw new Error('piServerPath not configured. Cannot spawn Pi subprocess.');
@@ -647,7 +639,7 @@ export class PiAgent extends BaseAgent {
    * Returns a provider-aware credential object for the subprocess,
    * or null if no piAuthProvider is configured (falls back to legacy getApiKey).
    *
-   * OAuth tokens from Craft (Claude Max, ChatGPT Plus, Copilot) are passed as
+   * OAuth tokens from Craft (Claude Max, Copilot) are passed as
    * api_key type because they function as bearer tokens that the Pi SDK's provider
    * modules use directly. The OAuth exchange happens on the Craft side; by the time
    * it reaches Pi, it's just an access token.
@@ -776,7 +768,6 @@ export class PiAgent extends BaseAgent {
 
   /**
    * Refresh OAuth tokens and push updated credentials to the running subprocess.
-   * Handles both Copilot (Pi SDK) and ChatGPT Plus token refresh.
    */
   private async refreshAndPushTokens(): Promise<void> {
     if (this.config.authType !== 'oauth') return;
@@ -810,6 +801,7 @@ export class PiAgent extends BaseAgent {
         if (!piAuth) this.onBackendAuthRequired?.('Please sign in again');
         return;
       }
+      if (piAuthProvider !== 'github-copilot') return;
       const stored = await credentialManager.getLlmOAuth(slug);
 
       if (!stored?.refreshToken) {
@@ -819,25 +811,14 @@ export class PiAgent extends BaseAgent {
       }
 
       try {
-        if (piAuthProvider === 'github-copilot') {
-          // Copilot: refresh the short-lived Copilot token using the GitHub access token
-          const { refreshGitHubCopilotToken } = await import('../auth/github-copilot.ts');
-          const newCreds = await refreshGitHubCopilotToken(stored.refreshToken);
-          await credentialManager.setLlmOAuth(slug, {
-            accessToken: newCreds.access,
-            refreshToken: newCreds.refresh,
-            expiresAt: newCreds.expires,
-          });
-        } else {
-          // ChatGPT Plus: use existing refresh utility
-          const newTokens = await refreshChatGptTokens(stored.refreshToken);
-          await credentialManager.setLlmOAuth(slug, {
-            accessToken: newTokens.accessToken,
-            idToken: newTokens.idToken,
-            refreshToken: newTokens.refreshToken,
-            expiresAt: newTokens.expiresAt,
-          });
-        }
+        // Copilot: refresh the short-lived Copilot token using the GitHub access token
+        const { refreshGitHubCopilotToken } = await import('../auth/github-copilot.ts');
+        const newCreds = await refreshGitHubCopilotToken(stored.refreshToken);
+        await credentialManager.setLlmOAuth(slug, {
+          accessToken: newCreds.access,
+          refreshToken: newCreds.refresh,
+          expiresAt: newCreds.expires,
+        });
         this.debug('Token refresh successful');
 
         // Push refreshed credentials to running subprocess

@@ -1,8 +1,6 @@
 /**
  * Shared parser for the OpenAI Responses API format.
  *
- * Both `api.openai.com/v1/responses` and `chatgpt.com/backend-api/codex/responses`
- * return the same shape: output items with text content and URL-citation annotations.
  * OpenRouter also mirrors this format at `openrouter.ai/api/v1/responses`.
  */
 

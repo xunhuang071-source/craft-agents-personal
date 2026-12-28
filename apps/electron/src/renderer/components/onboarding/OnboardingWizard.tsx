@@ -84,7 +84,7 @@ interface OnboardingWizardProps {
  *
  * Manages the step-by-step flow for setting up Craft Agent:
  * 1. Welcome
- * 2. Provider Select (Claude / ChatGPT / Copilot / API Key / Local)
+ * 2. Provider Select (Claude / Copilot / API Key / Local)
  * 3. Credentials (API Key or OAuth) or Local Model
  * 4. Completion
  */

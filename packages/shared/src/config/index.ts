@@ -16,3 +16,5 @@ export {
   createConfigWatcher,
   type ConfigWatcherCallbacks,
 } from './watcher.ts';
+
+export { magpieCatalog, magpieEndpoint } from './magpie.ts'
