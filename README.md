@@ -6,20 +6,20 @@
 
 ## 本版更新
 
-- **压缩与恢复**　Pi 并行生成历史和近期摘要。限流时可转为串行，成功片段可在 24 小时内跨重启复用。手动压缩总时限为 20 分钟，连续 6 分钟无模型输出时中止请求。
-- **后台整理**　达到有效压缩阈值的 65% 且上下文至少有 8 万 tokens 时，空闲 45 秒后开始整理。每次空闲最多处理三段，新消息优先。后台会使用当前模型额度。启动前设置 `CRAFT_PI_IDLE_SUMMARIES=0` 可关闭。
-- **历史回查**　模型可在当前 Pi 分支内按主题、版本、摘要或关键词查询可见原文。片段缓存保存在会话目录，与会话遵循相同的文件同步设置。
+- **Magpie 模型同步**　新对话跟随 Magpie 默认模型，已有对话保留原选择。配置变化时刷新目录，打开菜单时按需更新，离线时保留上次有效清单。
+- **原生协议**　按模型声明的接口依次优先使用 Responses、Messages 和 Chat Completions。同步上下文和输出上限，主对话与 `@模型` 分别记忆思考强度。
+- **登录变更**　移除 Craft 内置的 ChatGPT 独立登录。使用该入口的用户请在升级前准备其他连接。原配置和凭据保留在本机，OpenAI API、Magpie 和 Antigravity 继续可用。
 
-[构建与验证](docs/personal/REVIEW-1.25.md)
+[构建与性能验证](docs/personal/REVIEW-1.26.md)
 
 ## 下载与安装
 
-已安装 v1.25.0 RC1 的用户无需重复安装。
+已安装 v1.26.0 RC1 的用户无需重复安装。
 
-**当前正式版 [wallee-v1.25.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.25.0)**
+**当前正式版 [wallee-v1.26.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.26.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.25.0/Craft-Agents-wallee-v1.25.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.25.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.26.0/Craft-Agents-wallee-v1.26.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.26.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。

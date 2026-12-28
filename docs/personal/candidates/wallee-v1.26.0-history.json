@@ -1,0 +1,14 @@
+[
+  {
+    "schemaVersion": 1,
+    "version": "wallee-v1.26.0-rc.1",
+    "baselineVersion": "wallee-v1.25.0",
+    "sourceCommit": "5199bfb57454d1cb78de50a286f739581a59f97a",
+    "sourceDirty": false,
+    "rendererTreeSha256": "ecf91ce560d953a1fdfc2674c315bb5747d09d878a87e1f48e9a9838c9a6d018",
+    "bootstrapPreloadSha256": "76be7a1446f452b8a36f7c8ae87f8836bffec0cd376cb13882caf80ba5db52fa",
+    "mainSha256": "cea5f5a288213a3e1e24de280e9b925374347645acfad1297df3d6307d3b3fad",
+    "standardPiSha256": "6b3dca29560e53e7b15c7ed2b7c3227fc222857f9beaf37f320de598e81ec899",
+    "archiveSha256": "1de4ed9bccf9c54bf0fd707d945fc541e2366cc23198e40f72ec07ab2592e7ff"
+  }
+]
