@@ -105,6 +105,7 @@ import {
   type SystemPromptOverride,
 } from './system-prompt-override.ts';
 import { readContextUsage, deferContextUsage } from './context-usage.ts';
+import { monitorCompaction, type Phase } from './compaction-monitor.ts';
 import { waitForCompaction, MANUAL_COMPACT_WAIT_MS, PROMPT_COMPACT_WAIT_MS } from './compaction-wait.ts';
 import type { PiCompactResult, PiContextUsagePayload } from '../../shared/src/agent/backend/pi/protocol.ts';
 import { adaptCredentialForPiSdk, type PiCredential } from './adapt-credential.ts';
@@ -250,6 +251,7 @@ type OutboundMessage =
   | OutboundMiniResult
   | OutboundLlmQueryResult
   | OutboundEnsureSessionReadyResult
+  | { type: 'compact_progress'; id: string; phase: Phase; elapsedMs: number; chars: number }
   | OutboundCompactResult
   | OutboundSetAutoCompactionResult
   | OutboundRuntimeConfigUpdateResult
@@ -267,6 +269,7 @@ let toolRefreshSessionFile: string | undefined;
 let piSessionPromptOverride: SystemPromptOverride | null = null;
 // A stop must also cancel a manual compact still waiting for auto-compaction.
 let compactionEpoch = 0;
+let manualRequest: string | undefined;
 let piModelRegistry: PiModelRegistry | null = null;
 let moduleCredentialStore: InMemoryCredentialStore | null = null;
 // Cached runtime build shared by the main session and ephemeral queryLlm
@@ -792,6 +795,11 @@ async function ensureSession(): Promise<AgentSession> {
   const { session } = await createAgentSession(sessionOptions);
   toolDiscovery?.sync(wrapToolsWithHooks(proxyTools));
   piSession = session;
+  monitorCompaction(session, (phase, elapsedMs, chars) => {
+    if (piSession === session && manualRequest) {
+      send({ type: 'compact_progress', id: manualRequest, phase, elapsedMs, chars });
+    }
+  }, initConfig.sessionPath);
   toolRefreshSessionFile = undefined;
   piSessionPromptOverride = systemPromptOverride;
 
@@ -1509,8 +1517,10 @@ async function handlePrompt(msg: Extract<InboundMessage, { type: 'prompt' }>): P
 
     // Wait for any in-flight auto-compaction to avoid race (craft-agents-oss#464)
     const compactionWait = await waitForCompaction(session, { timeoutMs: PROMPT_COMPACT_WAIT_MS, log: debugLog });
+    if (epoch !== compactionEpoch) return;
+    if (piSession !== session) throw new Error('Pi session changed before prompt');
     if (compactionWait.timedOut) {
-      debugLog('Proceeding with prompt while the compaction flag is still set');
+      throw new Error('Compaction is still running. Message not sent. Retry after compaction finishes.');
     }
 
     // Fire prompt — use followUp when session is already streaming so the
@@ -1653,20 +1663,13 @@ async function handleCompact(msg: Extract<InboundMessage, { type: 'compact' }>):
   const startedAt = Date.now();
   try {
     const session = await ensureSession();
-    // Serialize manual /compact behind an in-flight auto-compaction. Public
-    // session.compact() calls agent.abort() and uses its own controller; if
-    // it runs while _runAutoCompaction is suspended, agent state churns and
-    // the SDK's race surface widens. The wait is capped well under the host's
-    // 300 s RPC deadline: a stuck compaction used to eat the whole budget
-    // before compact() even started (craft-agents-oss#1060). Proceeding after
-    // the cap is deliberate, since compact() begins with abort() and thereby
-    // cancels the stale compaction.
+    if (epoch !== compactionEpoch || piSession !== session) throw new Error('Compaction aborted');
+    if (manualRequest) throw new Error('Manual compaction already running');
+    if (session.isCompacting) send({ type: 'compact_progress', id: msg.id, phase: 'waiting', elapsedMs: 0, chars: 0 });
     const wait = await waitForCompaction(session, { timeoutMs: MANUAL_COMPACT_WAIT_MS, log: debugLog });
     if (piSession !== session || epoch !== compactionEpoch) throw new Error('Compaction aborted or session replaced');
-    debugLog(
-      `[compact] Starting manual compaction after ${wait.waitedMs}ms wait` +
-        (wait.timedOut ? ' (prior compaction still flagged; compact() aborts it)' : ''),
-    );
+    if (wait.timedOut || manualRequest) throw new Error('Another compaction is still running. Retry when it finishes.');
+    manualRequest = msg.id;
     const result = await session.compact(msg.customInstructions);
     if (piSession !== session || epoch !== compactionEpoch) throw new Error('Compaction aborted or session replaced');
     debugLog(`[compact] Done in ${Date.now() - startedAt}ms: ${result.tokensBefore} -> ~${result.estimatedTokensAfter} tokens`);
@@ -1691,6 +1694,8 @@ async function handleCompact(msg: Extract<InboundMessage, { type: 'compact' }>):
       success: false,
       errorMessage: errorMsg,
     });
+  } finally {
+    if (manualRequest === msg.id) manualRequest = undefined;
   }
 }
 

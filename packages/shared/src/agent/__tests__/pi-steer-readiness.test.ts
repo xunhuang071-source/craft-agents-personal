@@ -22,8 +22,12 @@ describe('Pi steering readiness', () => {
     const prompted = new Promise<void>((resolve) => { promptSent = resolve; });
     agent.send = (msg: any) => { sent.push(msg); if (msg.type === 'prompt') promptSent(); };
 
-    const done = (async () => { for await (const _ of agent.chatImpl('hello')) { /* drain */ } })();
-    await prompted;
+    const done = (async () => {
+      for await (const event of agent.chatImpl('hello')) {
+        if (event.type === 'error' || event.type === 'typed_error') throw new Error(JSON.stringify(event));
+      }
+    })();
+    await Promise.race([prompted, done.then(() => { throw new Error('Turn ended before prompt'); })]);
     // The prompt is sent, but pi-agent-server may still be creating the Pi session it handles it
     // with, and drops a steer that arrives before ("Steer ignored — no active session").
     expect(agent.isProcessing()).toBe(true);

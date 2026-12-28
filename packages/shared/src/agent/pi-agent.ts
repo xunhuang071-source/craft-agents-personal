@@ -327,13 +327,12 @@ export class PiAgent extends BaseAgent {
   // Invalidates a manual compact continuation if stop/dispose wins its await.
   private compactionEpoch = 0;
 
-  // Host-side deadline for a manual compact RPC. GPT-backed compactions on large
-  // conversations legitimately take 60-120 s (one blocking summary call, no
-  // progress stream); 5 min covers realistic cases. Overridable for tests.
-  private compactTimeoutMs = 300_000;
+  // Both summary calls share the total deadline. The child separately watches model silence.
+  private compactTimeoutMs = 1_200_000;
 
   // Pending compact requests (manual compaction RPC)
   private pendingCompactions: Map<string, {
+    progress: EventQueue;
     resolve: (result: PiCompactResult) => void;
     reject: (error: Error) => void;
   }> = new Map();
@@ -907,13 +906,14 @@ export class PiAgent extends BaseAgent {
   /**
    * Send a JSONL command to the subprocess stdin.
    */
-  private send(cmd: Record<string, unknown>): void {
+  private send(cmd: Record<string, unknown>): boolean {
     if (!this.subprocess?.stdin?.writable) {
       this.debug('Cannot send to subprocess: stdin not writable');
-      return;
+      return false;
     }
     const line = JSON.stringify(cmd);
     this.subprocess.stdin.write(line + '\n');
+    return true;
   }
 
   /**
@@ -1014,6 +1014,17 @@ export class PiAgent extends BaseAgent {
         // Response to an ensure_session_ready request
         this.handleEnsureSessionReadyResult(msg);
         break;
+
+      case 'compact_progress': {
+        const request = this.pendingCompactions.get(String(msg.id));
+        const label = new Map([
+          ['history', '正在整理历史对话'], ['prefix', '正在整理最近一轮对话'],
+          ['reuse', '已复用历史摘要'], ['waiting', '正在等待前一次压缩结束'],
+        ]).get(String(msg.phase));
+        if (request && label) request.progress.enqueue({ type: 'status',
+          message: `Compacting · ${label} · ${Math.floor(Number(msg.elapsedMs) / 1000)} 秒 · ${Number(msg.chars)} 字符` });
+        break;
+      }
 
       case 'compact_result':
         // Response to a compact request
@@ -1159,7 +1170,7 @@ export class PiAgent extends BaseAgent {
     // Manual /compact uses an RPC-owned generator rather than the event queue.
     // Its SDK end arrives before compact_result; only the correlated response
     // may report success (including after a timeout/stop discarded the request).
-    if (eventType === 'compaction_end' && event.reason === 'manual') return;
+    if ((eventType === 'compaction_start' || eventType === 'compaction_end') && event.reason === 'manual') return;
     let adaptedEvent = event;
 
     if (eventType === 'tool_execution_start') {
@@ -1757,7 +1768,7 @@ export class PiAgent extends BaseAgent {
     }
 
     const raw = msg.result as Record<string, unknown> | undefined;
-    if (!raw) {
+    if (!raw || typeof raw.summary !== 'string' || !raw.summary.trim() || !raw.firstKeptEntryId) {
       pending.reject(new Error('Compaction returned no result'));
       return;
     }
@@ -1906,7 +1917,7 @@ export class PiAgent extends BaseAgent {
   /**
    * Ask subprocess to compact the active session context.
    */
-  private async requestCompact(customInstructions?: string): Promise<PiCompactResult> {
+  private async requestCompact(progress: EventQueue, customInstructions?: string): Promise<PiCompactResult> {
     const epoch = this.compactionEpoch;
     await this.ensureSubprocess();
     if (epoch !== this.compactionEpoch) throw new Error('Compaction aborted');
@@ -1924,11 +1935,12 @@ export class PiAgent extends BaseAgent {
         // in-flight summarization instead of leaving it running behind a
         // rejected promise.
         this.compactionEpoch++;
-        this.send({ type: 'abort' });
+        try { this.send({ type: 'abort' }); } catch { /* Transport already closed. */ }
         reject(new Error(`Compaction timed out after ${Math.floor(timeoutMs / 1000)}s and was cancelled`));
       }, timeoutMs);
 
       this.pendingCompactions.set(id, {
+        progress,
         resolve: (result) => {
           clearTimeout(timer);
           resolve(result);
@@ -1939,7 +1951,15 @@ export class PiAgent extends BaseAgent {
         },
       });
 
-      this.send({ type: 'compact', id, customInstructions });
+      try {
+        if (this.send({ type: 'compact', id, customInstructions }) === false) {
+          throw new Error('Pi is disconnected. Compaction did not start.');
+        }
+      } catch (error) {
+        clearTimeout(timer);
+        this.pendingCompactions.delete(id);
+        reject(error);
+      }
     });
   }
 
@@ -2110,7 +2130,14 @@ export class PiAgent extends BaseAgent {
       if (compactMatch) {
         if (compactEpoch !== this.compactionEpoch) throw new Error('Compaction aborted');
         const customInstructions = compactMatch[1]?.trim() || undefined;
-        const compactResult = await this.requestCompact(customInstructions);
+        const progress = new EventQueue();
+        const outcome = this.requestCompact(progress, customInstructions).then(
+          result => ({ result }), error => ({ error }),
+        ).finally(() => progress.complete());
+        yield* progress.drain();
+        const settled = await outcome;
+        if ('error' in settled) throw settled.error;
+        const compactResult = settled.result;
         if (compactEpoch !== this.compactionEpoch) throw new Error('Compaction aborted');
         this.resetPrerequisiteState();
         yield* this.adapter.adaptContextUsage(compactResult, true, compactResult.estimatedTokensAfter);
@@ -2279,7 +2306,10 @@ export class PiAgent extends BaseAgent {
       }
     } catch (error) {
       if (compactMatch) yield { type: 'compaction_failed' };
-      if (error instanceof Error && error.message.includes('abort')) {
+      const stopped = error instanceof Error && (compactMatch
+        ? compactEpoch !== this.compactionEpoch && error.message === 'Compaction aborted'
+        : error.message.includes('abort'));
+      if (stopped) {
         if (compactMatch) yield { type: 'complete' };
         if (this.abortReason === AbortReason.PlanSubmitted) {
           return;

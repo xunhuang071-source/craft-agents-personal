@@ -413,3 +413,14 @@ describe('Pi retry lifecycle event processing', () => {
     expect(next.session.currentStatus).toBeUndefined()
   })
 })
+
+it('updates one compacting row even with a queued follow-up and completes once', () => {
+  const status = { type: 'status', sessionId: SESSION_ID, statusType: 'compacting', message: 'history' } as const
+  const state = applyEvent(makeState(), status)
+  state.session.messages.push({ id: 'next', role: 'user', timestamp: 2, content: 'next', isQueued: true })
+  const progress = applyEvent(state, { ...status, message: 'prefix' })
+  expect(progress.session.messages.map(m => m.content)).toEqual(['prefix', 'next'])
+  const done = applyEvent(progress, { type: 'info', sessionId: SESSION_ID, statusType: 'compaction_complete', message: 'saved' })
+  expect(done.session.messages.map(m => m.content)).toEqual(['saved', 'next'])
+  expect(done.session.currentStatus).toBeUndefined()
+})

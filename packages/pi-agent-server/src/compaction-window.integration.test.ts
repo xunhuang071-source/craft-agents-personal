@@ -23,7 +23,8 @@ function reply(text: string): Response {
   });
 }
 
-for (const { name, historyTokens, window, threshold, expectedCount, failSummary, switchModel } of [
+for (const { name, historyTokens, window, threshold, expectedCount, failSummary, switchModel, manual } of [
+  ...['retry', 'continue'].map(manual => ({ name: `split failure then ${manual}`, manual, historyTokens: 375_453, window: 1_048_576, threshold: 400_000, expectedCount: 1 })),
   { name: 'Kimi-sized old session', historyTokens: 726_216, window: 1_048_576, threshold: 400_000, expectedCount: 2 },
   { name: 'below configured threshold', historyTokens: 380_000, window: 1_048_576, threshold: 400_000, expectedCount: 1 },
   { name: 'smaller model preserves native headroom', historyTokens: 104_000, window: 120_000, threshold: 400_000, expectedCount: 2 },
@@ -43,6 +44,7 @@ for (const { name, historyTokens, window, threshold, expectedCount, failSummary,
       const compact = messages.includes('Create a structured context checkpoint summary') ||
         messages.includes('earlier context from an ongoing conversation');
       requests.push({ compact, messages });
+      if (manual && requests.length === 2) return Response.json({ error: { message: 'prefix refused' } }, { status: 400 });
       if (compact && failSummary) return Response.json({ error: { message: 'fixture rejected summary' } }, { status: 400 });
       return reply(compact ? summary : 'Found the remaining files. Waiting for the naming decision.');
     } });
@@ -80,7 +82,7 @@ for (const { name, historyTokens, window, threshold, expectedCount, failSummary,
           role: 'user', content: `Fixture instruction ${index} ` + 'previous details '.repeat(1900), timestamp: Date.parse(timestamp),
         } });
         append(`assistant${index}`, { type: 'message', message: {
-          role: 'assistant', content: [{ type: 'text', text: `Earlier decision ${index}` }], timestamp: Date.parse(timestamp),
+          role: 'assistant', content: [{ type: 'text', text: `Earlier decision ${index}` + (manual && index === 5 ? 'x'.repeat(90000) : '') }], timestamp: Date.parse(timestamp),
           provider: 'custom-endpoint', api: 'openai-completions', model, stopReason: 'stop',
           usage: { input: 0, output: 10, cacheRead: historyTokens, cacheWrite: 0, totalTokens: historyTokens + 10,
             cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
@@ -105,6 +107,25 @@ for (const { name, historyTokens, window, threshold, expectedCount, failSummary,
         send({ type: 'set_auto_compaction', id: 'enable-again', enabled: true });
         await waitFor(() => rows.some(row => row.id === 'enable-again' && row.success), 'enable again');
       }
+      if (manual) {
+        send({ type: 'compact', id: 'attempt' });
+        await waitFor(() => rows.some(r => r.type === 'compact_result'), 'manual failed');
+        expect(rows.find(r => r.type === 'compact_result')?.success).toBe(false);
+        expect(rows.filter(r => r.type === 'compact_progress').map(r => r.phase)).toEqual(['history', 'prefix']);
+        const afterFailure = await readFile(journal, 'utf8');
+        expect(afterFailure.startsWith(original)).toBe(true);
+        expect(afterFailure).not.toContain('"type":"compaction"');
+        if (manual === 'retry') {
+          send({ type: 'compact', id: 'retry' });
+          await waitFor(() => rows.some(r => r.type === 'compact_result' && r.id === 'retry'), 'resume manual');
+          expect(rows.find(r => r.type === 'compact_result' && r.id === 'retry')?.success).toBe(true);
+          expect(rows.filter(r => r.type === 'compact_progress' && r.id === 'retry').map(r => r.phase)).toEqual(['reuse', 'prefix']);
+          expect(requests).toHaveLength(3);
+          expect(requests[1]?.messages).toEqual(requests[2]?.messages);
+        }
+        expect(await readFile(join(session, 'pi-compaction.log'), 'utf8')).not.toContain('Fixture instruction');
+        requests.length = 0;
+      }
       send({ type: 'prompt', id: 'prompt', message: latest, systemPrompt: 'Handle a disposable synthetic attachment case.' });
       await waitFor(() => rows.some(row => row.type === 'event' && row.event?.type === 'agent_end'), 'finish prompt');
       expect(rows.filter(row => row.type === 'error')).toEqual([]);
@@ -120,7 +141,10 @@ for (const { name, historyTokens, window, threshold, expectedCount, failSummary,
       expect(normal.split(latest)).toHaveLength(2);
       const persisted = await readFile(journal, 'utf8');
       expect(persisted.startsWith(original)).toBe(true);
-      if (expectedCount === 2 && !failSummary) {
+      if (manual === 'retry') {
+        expect(normal).toContain('example.docx');
+        expect(persisted.match(/"type":"compaction"/g)).toHaveLength(1);
+      } else if (expectedCount === 2 && !failSummary) {
         expect(normal).toContain('example.docx');
         expect(normal).toContain('Earlier decision 5');
         expect(normal).not.toContain('Earlier decision 0');

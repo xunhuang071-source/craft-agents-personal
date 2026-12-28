@@ -127,3 +127,31 @@ describe('Pi manual compaction RPC', () => {
     expect(events.some(e => e.type === 'info' || e.type === 'context_usage')).toBe(false);
   });
 });
+
+it('reports only matching progress, surfaces provider aborts and accepts a new request', async () => {
+  const agent = makeAgent();
+  expect(agent.compactTimeoutMs).toBe(1_200_000);
+  let failed = false;
+  agent.send = (msg: any) => {
+    if (msg.type !== 'compact') return;
+    for (const id of ['stale', msg.id]) agent.handleLine(JSON.stringify({
+      type: 'compact_progress', id, phase: 'prefix', elapsedMs: 320000, chars: 976,
+    }));
+    agent.handleCompactResult(failed ? { id: msg.id, success: true, result }
+      : { id: msg.id, success: false, errorMessage: 'provider aborted stream' });
+    failed = true;
+  };
+  const first = await collect(agent.chatImpl('/compact'));
+  expect(first.map(e => e.type)).toEqual(['status', 'compaction_failed', 'error', 'complete']);
+  expect(first[0].message).toContain('320');
+  expect(agent.isCompactionInFlight()).toBeFalse();
+  expect((await collect(agent.chatImpl('/compact'))).map(e => e.type)).toEqual(['status', 'context_usage', 'info', 'complete']);
+});
+
+it('fails immediately when the transport is gone and releases the turn', async () => {
+  const agent = makeAgent();
+  const events = await collect(agent.chatImpl('/compact'));
+  expect(events.map(e => e.type)).toEqual(['compaction_failed', 'error', 'complete']);
+  expect(agent.pendingCompactions.size).toBe(0);
+  expect(agent.isProcessing()).toBeFalse();
+});

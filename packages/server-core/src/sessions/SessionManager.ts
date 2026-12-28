@@ -8926,7 +8926,7 @@ export class SessionManager implements ISessionManager {
         this.sendEvent({
           type: 'status',
           sessionId,
-          message: event.message,
+          message: event.message.replace(/^Compacting · /, ''),
           statusType: event.message.includes('Compacting') ? 'compacting' : undefined
         }, workspaceId)
         break

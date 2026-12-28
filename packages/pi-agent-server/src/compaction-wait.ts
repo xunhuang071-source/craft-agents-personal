@@ -27,13 +27,12 @@ export interface CompactionWaitOptions {
 
 /**
  * Budget for waiting on a prior compaction before a manual /compact starts.
- * Well under the host's 300 s compact RPC deadline (PiAgent.compactTimeoutMs)
- * so the manual compaction itself, which can take 60-120 s, still fits.
+ * Do not preempt an active SDK compaction with a second writer.
  */
 export const MANUAL_COMPACT_WAIT_MS = 120_000;
 
-/** Budget for waiting on a prior compaction before a prompt; matches the host deadline. */
-export const PROMPT_COMPACT_WAIT_MS = 300_000;
+/** Budget for waiting on a prior compaction before a prompt; allows normal long-running summaries. */
+export const PROMPT_COMPACT_WAIT_MS = 1_210_000;
 
 const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 

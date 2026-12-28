@@ -84,6 +84,11 @@ export function handleComplete(
     })
   }
 
+  // Success already converted the status to info. A leftover active status is transient.
+  if (session.currentStatus?.statusType === 'compacting') {
+    updatedMessages = updatedMessages.filter(m => m.role !== 'status' || m.statusType !== 'compacting')
+  }
+
   // Clear isQueued from any user messages once the turn completes. Pi's steer
   // path never emits a 'processing' status update to clear it (the message is
   // injected mid-stream and absorbed into the current response), so this is
@@ -257,7 +262,13 @@ export function handleStatus(
     statusType: event.statusType,
   }
 
-  const updatedSession = appendMessage(session, statusMessage)
+  // A queued follow-up can sit after this transient line. Keep it in place.
+  const index = event.statusType === 'compacting'
+    ? session.messages.findIndex(m => m.role === 'status' && m.statusType === 'compacting')
+    : -1
+  const updatedSession = index >= 0
+    ? { ...session, messages: session.messages.map((m, i) => i === index ? { ...m, content: event.message } : m) }
+    : appendMessage(session, statusMessage)
 
   return {
     state: {
