@@ -1342,6 +1342,8 @@ export function FreeFormInput({
     if (disableSend) return false
 
     for (const { ref } of references(input)) {
+      // Image IDs come from a separate catalog; the host checks it at tool execution.
+      if (ref.kind === 'model' && ref.image) continue
       const item = referenceItems.find(
         (it) =>
           it.refData?.kind === ref.kind &&
@@ -1784,7 +1786,7 @@ export function FreeFormInput({
         <div className="contents" onClickCapture={e=>{
           const badge=(e.target as Element).closest<HTMLElement>('[data-mention-text]')
           const raw=badge?.dataset.mentionText, value=raw&&decodeReference(raw)
-          if(!value||value.kind!=='model'||!badge||!raw)return
+          if(!value||value.kind!=='model'||value.image||!badge||!raw)return
           const i=Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[data-mention-text]')).filter(el=>el.dataset.mentionText===raw).indexOf(badge)
           const found=references(input).filter(x=>x.raw===raw)[i]
           if(found){e.stopPropagation();inlineMention.close();editRef({value,raw,at:found.start,anchor:badge.getBoundingClientRect()})}

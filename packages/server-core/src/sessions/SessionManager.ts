@@ -11,7 +11,7 @@ import { validateFilePath, getWorkspaceAllowedDirs } from '@craft-agent/server-c
 import { createScopedLogger, CONSOLE_LOGGER, type PlatformServices, type Logger } from '@craft-agent/server-core/runtime'
 import { basename, dirname, join } from 'path'
 import { existsSync } from 'fs'
-import { readFile, writeFile, mkdir } from 'fs/promises'
+import { readFile, writeFile, mkdir, realpath } from 'fs/promises'
 import { randomUUID } from 'node:crypto'
 import { childTarget } from './child-target'
 import { type AgentEvent, type ChatOptions, getPermissionMode, setPermissionMode, clampPermissionMode, planExecutionMode, parsePermissionMode, hydratePreviousPermissionMode, getPermissionModeDiagnostics, type PermissionMode, unregisterSessionScopedToolCallbacks, mergeSessionScopedToolCallbacks, AbortReason, type AuthRequest, type AuthResult, type CredentialAuthRequest, type BrowserPaneFns, generateConversationSummary, resolveKeepBackgroundTasksAlive } from '@craft-agent/shared/agent'
@@ -4775,10 +4775,8 @@ export class SessionManager implements ISessionManager {
           const active = () => managed.isProcessing && !managed.stopRequested && managed.imageChoice === choice && getPermissionMode(managed.id) !== 'safe'
           if (!choice || !active()) throw Error('图片工具不可用')
           const dir = getSessionStoragePath(managed.workspace.rootPath, managed.id)
-          const allowed = getWorkspaceAllowedDirs(managed.workspace.id)
-          allowed.push(dir)
-          if (managed.workingDirectory) allowed.push(managed.workingDirectory)
-          return drawImage(args, choice, dir, path => validateFilePath(path, allowed), active)
+          const root = await realpath(dir)
+          return drawImage(args, choice, root, path => validateFilePath(path, [root]), active)
         },
         sendAgentMessageFn: (sessionId: string, message: string, attachments?: Array<{ path: string; name?: string }>) =>
           this.deliverAgentMessage(managed, sessionId, message, attachments),
