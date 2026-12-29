@@ -97,6 +97,11 @@ export function attachSessionSelfManagementBindings(
     enumerable: true,
   });
 
+  Object.defineProperty(context, 'generateImage', {
+    get: () => getSessionScopedToolCallbacks(sessionId)?.generateImageFn,
+    configurable: true, enumerable: true,
+  });
+
   Object.defineProperty(context, 'sendAgentMessage', {
     get() {
       return getSessionScopedToolCallbacks(sessionId)?.sendAgentMessageFn;

@@ -594,6 +594,8 @@ export interface ElectronAPI {
   setEnable1MContext(enabled: boolean): Promise<void>
 
   // RTK token optimization
+  getImageModels(): Promise<{ models: string[]; selected?: string }>
+  setImageModel(id: string): Promise<void>
   getAuxiliary(): Promise<AuxiliarySettings>
   setAuxiliary(value: AuxiliarySettings): Promise<AuxiliarySettings>
   testAuxiliary(workspaceId:string,sessionId?:string): Promise<{model:string;ms:number}>

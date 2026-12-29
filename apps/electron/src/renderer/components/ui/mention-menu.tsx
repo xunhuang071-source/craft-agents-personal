@@ -3,7 +3,7 @@ import { MentionEffort } from './mention-effort'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
-import { Bot, MessagesSquare } from 'lucide-react'
+import { Bot, Image as ImageIcon, MessagesSquare } from 'lucide-react'
 import { rank, tabs, titles, type Tab, type Usage } from '@/lib/mention-ranking'
 import { encodeReference, type Reference } from '@craft-agent/shared/mentions'
 import { SkillAvatar } from '@/components/ui/skill-avatar'
@@ -24,6 +24,7 @@ export interface MentionItem {
   description?: string
   refData?: Reference
   levels?: string[]
+  image?: boolean
   priority?: number
   recent?: number
   status?: string
@@ -105,9 +106,22 @@ export function InlineMentionMenu({
     try {
       usage = JSON.parse(localStorage.getItem(key) || '{}') ?? {}
     } catch {}
+  const [images, setImages] = React.useState<MentionItem[]>([])
+  React.useEffect(() => {
+    if (!open || !window.electronAPI?.getImageModels) return
+    let active = true
+    window.electronAPI.getImageModels().then(({ models }) => {
+      if (active) setImages(models.map(id => {
+        const label = id.split('/').slice(1).join('/')
+        return { id: `image:${id}`, label, description: id, type: 'model', image: true,
+          refData: { kind: 'model', id, label, connection: 'magpie', image: true } }
+      }))
+    }).catch(() => { if (active) setImages([]) })
+    return () => { active = false }
+  }, [open])
   const flatItems = open
     ? rank(
-        sections.flatMap((s) => s.items),
+        sections.flatMap((s) => s.items).concat(images),
         tab,
         filter,
         usage,
@@ -129,7 +143,7 @@ export function InlineMentionMenu({
       )
     } catch {}
     const ref = item.refData
-    onSelect(ref?.kind === 'model' ? { ...item, refData: { ...ref, level: preferred(item) } } : item)
+    onSelect(ref?.kind === 'model' && !ref.image ? { ...item, refData: { ...ref, level: preferred(item) } } : item)
     onOpenChange(false)
   }
   React.useEffect(() => {
@@ -251,7 +265,7 @@ export function InlineMentionMenu({
               ) : item.source ? (
                 <SourceAvatar source={item.source} size="sm" />
               ) : item.type === 'model' ? (
-                <Bot size={15} className="shrink-0" />
+                item.image ? <ImageIcon size={15} className="shrink-0" /> : <Bot size={15} className="shrink-0" />
               ) : (
                 <MessagesSquare size={15} className="shrink-0" />
               )}

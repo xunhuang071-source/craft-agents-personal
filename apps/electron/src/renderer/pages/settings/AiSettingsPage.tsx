@@ -1181,6 +1181,7 @@ export default function AiSettingsPage() {
                       ...o, description: o.descriptionKey ? t(o.descriptionKey) : o.description,
                     }))}
                   />
+                  {llmConnections.some(c => c.slug === 'magpie') && <ImageModelSetting />}
                   <SettingsMenuSelectRow
                     label={t("settings.ai.thinking")}
                     description={t("settings.ai.thinkingDesc")}
@@ -1451,4 +1452,34 @@ function AuxiliarySettings() {
       </SettingsRow>
     </SettingsCard>
   </SettingsSection>
+}
+
+function ImageModelSetting() {
+  const { i18n } = useTranslation()
+  const zh = i18n.language.startsWith('zh')
+  const [data, setData] = useState<{ models: string[]; selected?: string }>()
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    window.electronAPI.getImageModels().then(value => { if (active) setData(value) })
+      .catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [])
+  const missing = data?.selected && !data.models.includes(data.selected)
+  return <SettingsMenuSelectRow
+    label={zh ? '默认图片模型' : 'Default image model'}
+    description={failed ? (zh ? '无法读取或保存图片模型' : 'Image settings unavailable') :
+      missing ? (zh ? '原模型已不可用，请重新选择' : 'Selected model unavailable') : 'Magpie'}
+    value={missing ? '' : data?.selected || ''}
+    onValueChange={async id => {
+      try {
+        await window.electronAPI.setImageModel(id)
+        setData(current => current && { ...current, selected: id })
+        setFailed(false)
+      } catch { setFailed(true) }
+    }}
+    options={[{ value: '', label: zh ? '未设置' : 'Not set' }, ...(data?.models ?? []).map(id => ({
+      value: id, label: id.split('/').slice(1).join('/'), description: id.split('/')[0],
+    }))]}
+  />
 }

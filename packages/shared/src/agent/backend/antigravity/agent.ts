@@ -1,3 +1,4 @@
+import { getSessionToolDefs } from '@craft-agent/session-tools-core';
 import { notionRequested } from '../../../mcp/notion-pages.ts';
 import type { AgentEvent, ContextUsageSnapshot } from '@craft-agent/core/types';
 import { readFile, stat } from 'node:fs/promises';
@@ -317,6 +318,7 @@ export class AntigravityAgent extends BaseAgent {
     const callbacks = getSessionScopedToolCallbacks(this._sessionId);
     const sessionTools = getSessionToolProxyDefs().filter(tool => {
       if (tool.name === 'mcp__session__spawn_session') return !!this.onSpawnSession && this.getPermissionMode() !== 'safe';
+      if (tool.name === 'mcp__session__generate_image') return !!callbacks?.generateImageFn && this.getPermissionMode() !== 'safe';
       if (tool.name === 'mcp__session__list_background_tasks') return !!callbacks?.listBackgroundTasksFn;
       if (tool.name === 'mcp__session__browser_tool') return getBrowserToolEnabled();
       if (tool.name === 'mcp__session__get_session_info') return !!callbacks?.getSessionInfoFn;
@@ -375,6 +377,15 @@ export class AntigravityAgent extends BaseAgent {
     } else if (result.type === 'modify') input = result.input;
     else if (result.type !== 'allow') return result.type === 'block' ? { content: result.reason, isError: true } : denied;
     if (!available() || this.getPermissionMode() !== context.permissionMode) return denied;
+    if (name === 'mcp__session__generate_image') {
+      const draw = getSessionScopedToolCallbacks(this._sessionId)?.generateImageFn;
+      if (!draw || this.getPermissionMode() === 'safe') return denied;
+      const schema = getSessionToolDefs().find(tool => tool.name === 'generate_image')?.inputSchema;
+      const args = schema?.safeParse(input);
+      if (!args?.success) return denied;
+      try { return { content: await draw(args.data as Parameters<typeof draw>[0]), isError: false }; }
+      catch (error) { return { content: String(error), isError: true }; }
+    }
     if (name === 'mcp__session__list_background_tasks') {
       const callbacks = getSessionScopedToolCallbacks(this._sessionId);
       const id = input.sessionId ?? this._sessionId;

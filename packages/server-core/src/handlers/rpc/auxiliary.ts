@@ -1,3 +1,4 @@
+import { imageModels } from '../../services/magpie-images'
 import { RPC_CHANNELS } from '@craft-agent/shared/protocol'
 import { loadStoredConfig, saveConfig, getLlmConnections, getDefaultLlmConnection, getLlmConnection, CONFIG_DIR } from '@craft-agent/shared/config/storage'
 import { getCredentialManager } from '@craft-agent/shared/credentials'
@@ -25,6 +26,16 @@ export async function retireDecisions(root = CONFIG_DIR, credentials = getCreden
 }
 export function registerAuxiliaryHandlers(server: RpcServer, deps: HandlerDeps) {
   void retireDecisions().catch(() => deps.platform.logger?.warn('Auxiliary migration incomplete; retry on next start'))
+  server.handle(RPC_CHANNELS.auxiliary.IMAGES, async () => ({
+    models: await imageModels(), selected: loadStoredConfig()?.imageModel,
+  }))
+  server.handle(RPC_CHANNELS.auxiliary.SET_IMAGE, async (_ctx, id: string) => {
+    if (id !== '' && !(await imageModels()).includes(id)) throw Error('图片模型不可用')
+    const config = loadStoredConfig()
+    if (!config) throw Error('Missing settings')
+    config.imageModel = id || undefined
+    saveConfig(config)
+  })
   const read = (): AuxiliarySettings => loadStoredConfig()?.auxiliaryModel ?? {thinking:'off'}
   server.handle(RPC_CHANNELS.auxiliary.GET,async () => read())
   server.handle(RPC_CHANNELS.auxiliary.SET,async (_ctx,value: AuxiliarySettings) => {

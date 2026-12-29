@@ -11,6 +11,7 @@
  * one entry in SESSION_TOOL_DEFS.
  */
 
+import { successResponse, errorResponse } from './response.ts';
 import { z } from 'zod';
 import { zodToJsonSchema } from 'zod-to-json-schema';
 import type { SessionToolContext } from './context.ts';
@@ -331,6 +332,11 @@ export const ListBackgroundTasksSchema = z.object({
 });
 
 // Inter-session messaging
+export const ImageRequestSchema = z.object({
+  prompt: z.string().trim().min(1), images: z.array(z.string()).max(8).optional(),
+  size: z.string().optional(), resolution: z.enum(['1K','2K','4K']).optional(), model: z.string().optional(),
+});
+
 export const SendAgentMessageSchema = z.object({
   sessionId: z.string().describe('Target session ID to send the message to'),
   message: z.string().describe('The message to send to the target session'),
@@ -769,6 +775,15 @@ export const SESSION_TOOL_DEFS: SessionToolDef[] = [
   { name: 'list_sessions', description: TOOL_DESCRIPTIONS.list_sessions, inputSchema: ListSessionsSchema, executionMode: 'registry', safeMode: 'allow', readOnly: true, handler: handleListSessions },
   { name: 'list_background_tasks', description: TOOL_DESCRIPTIONS.list_background_tasks, inputSchema: ListBackgroundTasksSchema, executionMode: 'registry', safeMode: 'allow', readOnly: true, handler: handleListBackgroundTasks },
   // Inter-session messaging
+  {
+    name: 'generate_image', executionMode: 'registry', safeMode: 'block', inputSchema: ImageRequestSchema,
+    description: 'Generate or edit an image. Supply local image paths, never base64. Only set model if explicitly requested. Show saved path via image-preview.',
+    handler: async (ctx, input) => {
+      if (!ctx.generateImage) return errorResponse('Image tool unavailable');
+      try { return successResponse(await ctx.generateImage(ImageRequestSchema.parse(input))); }
+      catch (e) { return errorResponse(e instanceof Error ? e.message : 'Image generation failed'); }
+    },
+  },
   { name: 'send_agent_message', description: TOOL_DESCRIPTIONS.send_agent_message, inputSchema: SendAgentMessageSchema, executionMode: 'registry', safeMode: 'block', handler: handleSendAgentMessage },
   // Messaging gateway tools
   { name: 'list_messaging_channels', description: TOOL_DESCRIPTIONS.list_messaging_channels, inputSchema: ListMessagingChannelsSchema, executionMode: 'registry', safeMode: 'allow', readOnly: true, handler: handleListMessagingChannels },

@@ -18,6 +18,7 @@ export function rank<
     description?: string
     priority?: number
     recent?: number
+    image?: boolean
   },
 >(items: T[], tab: Tab, q: string, usage: Usage, now = Date.now()) {
   const query = q.trim().toLowerCase()
@@ -53,16 +54,19 @@ export function rank<
     })
     .sort((a, b) => b.score - a.score)
     .map((x) => x.item)
-  if (tab !== 'all' || query) return sorted
+  // Partition after matching so usage, exact hits and interleaving never promote image models.
+  const images = sorted.filter(item => item.image)
+  const ordinary = sorted.filter(item => !item.image)
+  if (tab !== 'all' || query) return ordinary.concat(images)
   const result: T[] = []
-  for (let i = 0; i < sorted.length; i++) {
-    if (i >= 2 && sorted[i].type === result[i - 1].type && sorted[i].type === result[i - 2].type) {
+  for (let i = 0; i < ordinary.length; i++) {
+    if (i >= 2 && ordinary[i].type === result[i - 1].type && ordinary[i].type === result[i - 2].type) {
       let j = i + 1
-      while (j < sorted.length && sorted[j].type === sorted[i].type) j++
-      if (j === sorted.length) return result.concat(sorted.slice(i))
-      sorted.splice(i, 0, ...sorted.splice(j, 1))
+      while (j < ordinary.length && ordinary[j].type === ordinary[i].type) j++
+      if (j === ordinary.length) return result.concat(ordinary.slice(i), images)
+      ordinary.splice(i, 0, ...ordinary.splice(j, 1))
     }
-    result.push(sorted[i])
+    result.push(ordinary[i])
   }
-  return result
+  return result.concat(images)
 }

@@ -1,5 +1,5 @@
 export type Reference = { label: string; id: string } & (
-  | { kind: 'model'; connection: string; level?: string }
+  | { kind: 'model'; connection: string; level?: string; image?: true }
   | { kind: 'conversation'; from?: string; to?: string; files?: string[]; send?: boolean }
 )
 export function encodeReference(ref: Reference) {
@@ -16,6 +16,7 @@ export function decodeReference(raw: string): Reference | undefined {
     if (r.kind === 'model') {
       if (
         !valid(r.connection) ||
+        (r.image !== undefined && (r.image !== true || r.connection !== 'magpie' || r.level !== undefined)) ||
         (r.level !== undefined && !['off', 'low', 'medium', 'high', 'xhigh', 'max'].includes(r.level))
       )
         return

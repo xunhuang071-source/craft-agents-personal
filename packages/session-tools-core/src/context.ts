@@ -393,6 +393,7 @@ export interface SessionToolContext {
    * a truthful ack (delivered immediately vs. queued behind a busy turn) instead
    * of an unconditional "message sent".
    */
+  generateImage?(args: {prompt:string; images?:string[]; size?:string; resolution?:string; model?:string}): Promise<string>;
   sendAgentMessage?(sessionId: string, message: string, attachments?: Array<{ path: string; name?: string }>): Promise<SendAgentMessageResult>;
 
   /**

@@ -56,6 +56,7 @@ import {
 export interface StoredConfig {
   auxiliaryModel?: import('../agent/auxiliary.ts').AuxiliarySettings;
   auxiliaryMigration?: 1;
+  imageModel?: string;
   // LLM Connections (authoritative source for auth and model config)
   llmConnections?: LlmConnection[];
   defaultLlmConnection?: string;  // Slug of default connection for new sessions

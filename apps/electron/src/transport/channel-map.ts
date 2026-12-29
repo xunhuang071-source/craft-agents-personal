@@ -312,6 +312,8 @@ export const CHANNEL_MAP = {
   setEnable1MContext: invoke(RPC_CHANNELS.caching.SET_ENABLE_1M_CONTEXT),
 
   // RTK token optimization
+  getImageModels: invoke(RPC_CHANNELS.auxiliary.IMAGES),
+  setImageModel: invoke(RPC_CHANNELS.auxiliary.SET_IMAGE),
   getAuxiliary: invoke(RPC_CHANNELS.auxiliary.GET),
   setAuxiliary: invoke(RPC_CHANNELS.auxiliary.SET),
   testAuxiliary: invoke(RPC_CHANNELS.auxiliary.TEST),
