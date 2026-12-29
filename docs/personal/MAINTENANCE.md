@@ -8,6 +8,12 @@
 - Release：正式程序 ZIP、SHA256SUMS、release-manifest.json、文件清单与安全审查报告。
 - 版本规则：wallee-v1.0.0；修复升补丁位，兼容新功能升次版本，不兼容变化单独说明。标签发布后不覆盖或移动。
 
+## wallee-v1.30.0 · 2026-12-29
+
+[正式组件锁](baselines/wallee-v1.30.0.json) 对应 RC1 原包。重建使用 `0a8f311e` 源码、`wallee-v1.29.0-rc.1` 组件锁和 `magpie` 差异审计范围。更新主进程、界面和负责注册润色与取消请求的 bootstrap-preload.cjs。标准 Pi 程序包、浏览器预加载脚本和网络拦截器沿用上一版。回退版本为 wallee-v1.29.0。
+
+[构建与验证](REVIEW-1.30.md)
+
 ## wallee-v1.29.0 · 2026-12-29
 
 [正式组件锁](baselines/wallee-v1.29.0.json) 对应 RC1 原包。重建使用 `03333c98` 源码、`wallee-v1.28.0` 组件锁和 `magpie` 差异审计范围。更新主进程、界面和标准 Pi 程序包。Pi SDK 保持 1.11.0，预加载脚本及网络拦截器保持原样。回退版本为 wallee-v1.28.0。

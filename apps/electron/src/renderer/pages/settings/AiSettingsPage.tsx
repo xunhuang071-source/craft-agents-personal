@@ -1,3 +1,6 @@
+import { supportsPromptPolish } from '@craft-agent/shared/agent/auxiliary'
+import { chatLevels } from '@/lib/model-thinking'
+import { DEFAULT_POLISH, readPolishSettings, savePolishSettings, type PolishSettings } from '@/components/app-shell/input/prompt-polish'
 import { useAtomValue } from 'jotai'
 import { activeSessionIdAtom } from '@/atoms/sessions'
 import type { AuxiliarySettings as AuxConfig } from '../../../shared/types'
@@ -50,6 +53,7 @@ import {
   SettingsMenuSelectRow,
   SettingsToggle,
   SettingsInput,
+  SettingsTextarea,
 } from '@/components/settings'
 import { useOnboarding } from '@/hooks/useOnboarding'
 import { RtkUpdateDialog, type RtkStatusInfo } from '@/components/RtkUpdateDialog'
@@ -1451,6 +1455,7 @@ function AuxiliarySettings() {
         <Button size="sm" variant="outline" disabled={busy || !data || !activeWorkspaceId} onClick={test}>{zh?'测试':'Test'}</Button>
       </SettingsRow>
     </SettingsCard>
+    <PolishModelSettings />
   </SettingsSection>
 }
 
@@ -1482,4 +1487,69 @@ function ImageModelSetting() {
       value: id, label: id.split('/').slice(1).join('/'), description: id.split('/')[0],
     }))]}
   />
+}
+
+/** Independent of the chat / summary model. Shared across all local windows. */
+function PolishModelSettings() {
+  const { llmConnections } = useAppShellContext()
+  const { t, i18n } = useTranslation()
+  const zh = i18n.language.startsWith('zh')
+  const [settings, setSettings] = useState(readPolishSettings)
+  const [editing, setEditing] = useState<string | null>(null)
+  const options = llmConnections.filter(c => !c.hiddenFromNewSessions && (c.isAuthenticated || c.authType === 'none'))
+    .flatMap(c => getModelOptionsForConnection(c).filter(m => supportsPromptPolish(c, m.value)).map(m => ({
+      value: JSON.stringify({ connection: c.slug, model: m.value }), label: `${m.label || m.value} · ${c.name}`, description: m.value,
+    })))
+  const value = settings.target ? JSON.stringify(settings.target) : 'none'
+  if (settings.target && !options.some(o => o.value === value)) {
+    options.push({ value, label: `${settings.target.model} · ${zh ? '不可用' : 'Unavailable'}`, description: settings.target.connection })
+  }
+  const levelsFor = (target: PolishSettings['target']) => target
+    ? chatLevels(llmConnections.find(c => c.slug === target.connection), target.model) : []
+  const levels = levelsFor(settings.target)
+  function update(change: Partial<PolishSettings>) {
+    const next = { ...readPolishSettings(), ...change }
+    try {
+      savePolishSettings(next)
+      setSettings(next)
+      setEditing(null)
+    } catch { toast.error(zh ? '保存失败，原配置未改动' : 'Could not save prompt settings') }
+  }
+  useEffect(() => {
+    const refresh = () => setSettings(readPolishSettings())
+    window.addEventListener('storage', refresh)
+    return () => window.removeEventListener('storage', refresh)
+  }, [])
+  return <div data-prompt-polish-settings className="space-y-2 pt-2">
+    <SettingsCard>
+      <SettingsMenuSelectRow label={zh ? '提示词优化' : 'Prompt polish'} value={value}
+        description={zh ? '全局独立模型。仅发送输入框文字、批注与对应引文。' : 'Separate global model. Only the draft, comments and quoted text are sent.'}
+        options={[{ value: 'none', label: zh ? '选择模型' : 'Select model' }, ...options]}
+        onValueChange={v => {
+          const target: PolishSettings['target'] = v === 'none' ? undefined : JSON.parse(v)
+          const choices = levelsFor(target)
+          update({ target, thinking: choices.find(x => x.id === 'off')?.id ?? choices[0]?.id ?? 'off' })
+        }} />
+      {levels.length > 0 && <SettingsMenuSelectRow label={zh ? '润色思考强度' : 'Polish thinking level'} value={settings.thinking}
+        options={levels.map(x => ({ value: x.id, label: t(x.nameKey), description: t(x.descriptionKey) }))}
+        onValueChange={v => update({ thinking: v as ThinkingLevel })} />}
+      <SettingsRow label={zh ? '润色元提示词' : 'Polish instructions'}
+        description={settings.instruction === DEFAULT_POLISH ? (zh ? '使用内置指令' : 'Built-in') : (zh ? '自定义指令' : 'Custom')}>
+        <Button size="sm" variant="outline" onClick={() => setEditing(settings.instruction)}>{zh ? '编辑' : 'Edit'}</Button>
+      </SettingsRow>
+    </SettingsCard>
+    <Dialog open={editing !== null} onOpenChange={open => { if (!open) setEditing(null) }}>
+      <DialogContent className="sm:max-w-[580px]">
+        <DialogHeader><DialogTitle>{zh ? '润色元提示词' : 'Polish instructions'}</DialogTitle>
+          <DialogDescription>{zh ? '适用于普通输入和批注。系统保留引用，自动补充必要时逐个提问的 Grill Me 提醒。' : 'Used for drafts and comments. References are preserved and a conditional Grill Me reminder is appended.'}</DialogDescription>
+        </DialogHeader>
+        <SettingsTextarea rows={11} className="[&_textarea]:max-h-[50vh]" value={editing ?? ''} onChange={setEditing} />
+        <DialogFooter>
+          <Button variant="ghost" className="mr-auto" onClick={() => setEditing(DEFAULT_POLISH)}>{zh ? '恢复默认' : 'Restore default'}</Button>
+          <Button variant="outline" onClick={() => setEditing(null)}>{t('common.cancel')}</Button>
+          <Button disabled={!editing?.trim()} onClick={() => update({ instruction: editing!.trim() })}>{t('common.save')}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </div>
 }

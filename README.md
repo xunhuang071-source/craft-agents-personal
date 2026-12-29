@@ -6,20 +6,20 @@
 
 ## 本版更新
 
-- **等待模型回复**　可见的加载动画共用一个计时器。窗口隐藏、动画不可见或系统开启减少动态效果时，计时器停止运行。
-- **长会话保存**　macOS 在文件系统支持克隆时复用未变化的消息块，写入修改部分后原子替换文件。保留原有会话格式。
-- **多会话更新**　合并连续到达的回复片段。权限请求、错误和完成状态仍及时显示。减少屏幕外历史消息的重复绘制。
+- **一键润色**　在「设置 → AI → 辅助模型 → 提示词优化」单独选择模型、思考强度和元提示词。点击输入框上方的星光 T，优化结果直接填回输入框，保留批注、附件和引用，等待确认后再发送。
+- **撤销与切换**　生成时再次点击即可取消。生成后点击可恢复原稿，再点可取回模型首次生成的版本。若在等待中继续输入，旧结果不会覆盖新内容。
+- **咒语菜单**　魔法棒集中显示全部咒语。菜单按名称和内容匹配图标，也可手动选择。保留已有咒语、置顶顺序、快捷键和编辑功能。
 
-[构建与验证](docs/personal/REVIEW-1.29.md)
+[构建与验证](docs/personal/REVIEW-1.30.md)
 
 ## 下载与安装
 
-已安装 v1.29.0 RC1 的用户无需重复安装。
+已安装 v1.30.0 RC1 的用户无需重复安装。
 
-**当前正式版 [wallee-v1.29.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.29.0)**
+**当前正式版 [wallee-v1.30.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.30.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.29.0/Craft-Agents-wallee-v1.29.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.29.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.30.0/Craft-Agents-wallee-v1.30.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.30.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。

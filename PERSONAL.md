@@ -1,6 +1,6 @@
 # Wallee 的 Craft Agents 社区版
 
-当前公开版本为 **wallee-v1.29.0**，发布于 2026 年 12 月 29 日。已安装 v1.29.0 RC1 的用户无需重复安装。
+当前公开版本为 **wallee-v1.30.0**，发布于 2026 年 12 月 29 日。已安装 v1.30.0 RC1 的用户无需重复安装。
 
 - [公开首页与安装入口](README.md)
 - [版本日志](docs/personal/CHANGELOG.md)

@@ -11,14 +11,15 @@ if (!baseArg || !outArg || !/^wallee-v\d+\.\d+\.\d+-rc\.\d+$/.test(version || ''
 const base = fs.realpathSync(baseArg), out = path.resolve(outArg), app = path.join(out, 'Craft Agents.app')
 if (fs.existsSync(out) || out.startsWith('/Applications/') || app === base || app.startsWith(base + path.sep) || base.startsWith(app + path.sep)) throw Error('Choose a fresh, non-overlapping candidate directory')
 const perf = /^wallee-v1\.29\.0-rc\.\d+$/.test(version)
-const current = perf || /^wallee-v1\.2[78]\.0-rc\.\d+$/.test(version)
+const polish = /^wallee-v1\.30\.0-rc\.\d+$/.test(version)
+const current = polish || perf || /^wallee-v1\.2[78]\.0-rc\.\d+$/.test(version)
 const magpie = current || /^wallee-v1\.26\.0-rc\.\d+$/.test(version)
 const integrated = magpie || /^wallee-v1\.25\.0-rc\.\d+$/.test(version)
 const compactionCandidate = integrated || /^wallee-v1\.23\.1-rc\.\d+$/.test(version)
 const focusCandidate = /^wallee-v1\.23\.0-rc\.[123]$/.test(version)
 const rendererOnly = focusCandidate || ['wallee-v1.22.0-rc.4', 'wallee-v1.22.0-rc.5', 'wallee-v1.22.0-rc.6'].includes(version)
 const rebuildMain = compactionCandidate || !rendererOnly && (!baseLock || (version.startsWith('wallee-v1.22.0-rc.') && Number(version.split('.').at(-1)) >= 3))
-const inputVersion = perf ? 'wallee-v1.28.0' : current ? 'wallee-v1.26.0' : magpie ? 'wallee-v1.25.0' : integrated ? 'wallee-v1.23.1-rc.2' : compactionCandidate ? 'wallee-v1.23.0' : version === 'wallee-v1.23.0-rc.3' ? 'wallee-v1.23.0-rc.2' : version === 'wallee-v1.23.0-rc.2' ? 'wallee-v1.23.0-rc.1' : focusCandidate ? 'wallee-v1.22.0' : version === 'wallee-v1.22.0-rc.6' ? 'wallee-v1.22.0-rc.5' : rendererOnly ? 'wallee-v1.22.0-rc.3' : version.startsWith('wallee-v1.22.0-rc.') ? (baseLock ? 'wallee-v1.22.0-rc.1' : 'wallee-v1.21.1') : baseLock && version.startsWith('wallee-v1.21.1-rc.') ? 'wallee-v1.21.0' : baseLock ? 'wallee-v1.21.0-rc.4' : 'wallee-v1.20.0-rc.4'
+const inputVersion = polish ? 'wallee-v1.29.0-rc.1' : perf ? 'wallee-v1.28.0' : current ? 'wallee-v1.26.0' : magpie ? 'wallee-v1.25.0' : integrated ? 'wallee-v1.23.1-rc.2' : compactionCandidate ? 'wallee-v1.23.0' : version === 'wallee-v1.23.0-rc.3' ? 'wallee-v1.23.0-rc.2' : version === 'wallee-v1.23.0-rc.2' ? 'wallee-v1.23.0-rc.1' : focusCandidate ? 'wallee-v1.22.0' : version === 'wallee-v1.22.0-rc.6' ? 'wallee-v1.22.0-rc.5' : rendererOnly ? 'wallee-v1.22.0-rc.3' : version.startsWith('wallee-v1.22.0-rc.') ? (baseLock ? 'wallee-v1.22.0-rc.1' : 'wallee-v1.21.1') : baseLock && version.startsWith('wallee-v1.21.1-rc.') ? 'wallee-v1.21.0' : baseLock ? 'wallee-v1.21.0-rc.4' : 'wallee-v1.20.0-rc.4'
 const lockPath = baseLock ? path.resolve(baseLock) : path.join(root, `docs/personal/${inputVersion.includes('-rc.') ? 'candidates' : 'baselines'}/${inputVersion}.json`), baseline = JSON.parse(fs.readFileSync(lockPath, 'utf8'))
 if (baseline.version !== inputVersion) throw Error('Review the stable baseline before using this build')
 const work = path.join(root, '.personal-build'); fs.mkdirSync(work, { recursive: true })
@@ -48,7 +49,7 @@ lock.previousAcceptance = baseline.acceptance
 lock.acceptance = { version, installedByUser: false, manualReview: 'pending', publicationAuthorizedByUser: false }
 if (rebuildMain) lock.expectedBuild.mainSha256 = sha(main)
 const pi = path.join(staging, 'pi')
-if (compactionCandidate) {
+if (compactionCandidate && !polish) {
   run(bun, ['packages/pi-agent-server/build.ts', pi])
   lock.expectedBuild.standardPiSha256 = sha(path.join(pi, 'index.js'))
 }
@@ -56,7 +57,7 @@ fs.mkdirSync(out)
 const relRenderer = 'Contents/Resources/app/dist/renderer'
 fs.cpSync(base, app, { recursive: true, preserveTimestamps: true, verbatimSymlinks: true, filter: source => { const rel = path.relative(base, source); return rel !== relRenderer && !rel.startsWith(relRenderer + path.sep) } })
 fs.cpSync(renderer, path.join(app, relRenderer), { recursive: true, preserveTimestamps: true })
-if (compactionCandidate) fs.copyFileSync(path.join(pi, 'index.js'), path.join(app, 'Contents/Resources/app/resources/pi-agent-server/index.js'))
+if (compactionCandidate && !polish) fs.copyFileSync(path.join(pi, 'index.js'), path.join(app, 'Contents/Resources/app/resources/pi-agent-server/index.js'))
 if (rebuildMain) fs.copyFileSync(main, path.join(app, relMain))
 if (magpie) {
   run(path.join(root,'node_modules/.bin/esbuild'), ['apps/electron/src/preload/bootstrap.ts','--bundle','--platform=node','--format=cjs',`--outfile=${path.join(app,relPreload)}`,'--external:electron'])

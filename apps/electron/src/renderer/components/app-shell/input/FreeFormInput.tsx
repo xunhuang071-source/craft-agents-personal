@@ -1,3 +1,4 @@
+import { usePromptPolish, type PolishControl, type PolishState } from './PromptPolish'
 import { FollowUpChips } from './FollowUpChips'
 import { ReadingSpacer } from '../ChatReading'
 import { ReferenceEditor } from '@/components/ui/reference-editor'
@@ -168,6 +169,8 @@ export interface FreeFormInputProps {
   inputValue?: string
   /** Callback when input value changes */
   onInputChange?: (value: string) => void
+  polishControl?: React.Ref<PolishControl>
+  onPolishState?: (state: PolishState) => void
   spellToggleRef?: React.Ref<(slot: number, prompt: string) => void>
   onSpellBlocksChange?: (blocks: readonly ChatSpellBlock[]) => void
   /** Persisted attachment draft for this session (seeds local state on session switch) */
@@ -281,6 +284,8 @@ export function FreeFormInput({
   enabledModes = ['safe', 'ask', 'allow-all'],
   inputValue,
   onInputChange,
+  polishControl,
+  onPolishState,
   spellToggleRef,
   onSpellBlocksChange,
   attachmentsValue,
@@ -687,12 +692,26 @@ export function FreeFormInput({
   }, [disabled, onInputChange, onRequestExpand, richInputRef, setInput])
   React.useImperativeHandle(spellToggleRef, () => toggleSpell, [toggleSpell])
 
+  const replacePolished = React.useCallback((next: ChatSpellDraft) => {
+    if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current)
+    richInputRef.current?.replaceDraft?.(next.text, next.blocks)
+    setInput(next.text, next.blocks)
+    prevInputValueRef.current = next.text
+    onInputChange?.(next.text)
+    onRequestExpand?.()
+  }, [onInputChange, onRequestExpand, richInputRef, setInput])
+  const { clear: resetPolish, cancel: cancelPolish, pair: polishPair } = usePromptPolish({
+    sessionId, control: polishControl, report: onPolishState, draft, editor: richInputRef,
+    notes: followUpItems, replace: replacePolished, disabled: !!disabled,
+  })
+
   const clearInputDraft = React.useCallback(() => {
+    resetPolish()
     setInput('', [])
     if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current)
     onInputChange?.('')
     prevInputValueRef.current = ''
-  }, [onInputChange, setInput])
+  }, [onInputChange, setInput, resetPolish])
 
   const handleToggleModelVision = useModelVisionToggle()
 
@@ -1371,6 +1390,7 @@ export function FreeFormInput({
     }
 
     const attachmentSnapshot = attachments
+    cancelPolish()
 
     submitting.current = true
     try {
@@ -1387,6 +1407,7 @@ export function FreeFormInput({
       submitting.current = false
     }
     if (inputRef.current !== input || attachmentsRef.current !== attachmentSnapshot) return true
+    resetPolish()
     setInput('', [])
     setAttachments([])
     // Clear draft immediately (cancel any pending debounced sync)
@@ -1401,7 +1422,7 @@ export function FreeFormInput({
     })
 
     return true
-  }, [referenceItems, attachments, followUpItems, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, skills, sources, optimisticSourceSlugs, onSourcesChange, setInput])
+  }, [resetPolish, cancelPolish, richInputRef, referenceItems, attachments, followUpItems, disabled, disableSend, onInputChange, onAttachmentsChange, onSubmit, skills, sources, optimisticSourceSlugs, onSourcesChange, setInput])
 
   // Listen for craft:submit-input events (simulate pressing the Send button)
   React.useEffect(() => {
@@ -1535,7 +1556,9 @@ export function FreeFormInput({
     // Get previous input value before updating state
     const prevValue = inputRef.current
 
-    const blocks = spellBlocksRef.current.flatMap(block => {
+    const pair = polishPair.current
+    const snapshot = pair && (nextValue === pair.original.text ? pair.original : nextValue === pair.generated.text ? pair.generated : null)
+    const blocks = snapshot?.blocks ?? spellBlocksRef.current.flatMap(block => {
       const range = ranges.find(item => item.slot === block.slot)
       return range ? [{ ...range, original: block.original }] : []
     }).sort((a, b) => a.start - b.start)
@@ -1558,7 +1581,7 @@ export function FreeFormInput({
         onSourcesChange(newSlugs)
       }
     }
-  }, [setInput, syncToParent, sources, optimisticSourceSlugs, onSourcesChange])
+  }, [polishPair, setInput, syncToParent, sources, optimisticSourceSlugs, onSourcesChange])
 
   // Handle input with cursor position (for menu detection)
   const handleRichInput = React.useCallback((value: string, cursorPosition: number) => {

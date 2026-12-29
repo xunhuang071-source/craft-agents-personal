@@ -596,6 +596,8 @@ export interface ElectronAPI {
   // RTK token optimization
   getImageModels(): Promise<{ models: string[]; selected?: string }>
   setImageModel(id: string): Promise<void>
+  polishPrompt(id: string, input: string, system: string, settings: AuxiliarySettings): Promise<string>
+  cancelPromptPolish(id: string): Promise<void>
   getAuxiliary(): Promise<AuxiliarySettings>
   setAuxiliary(value: AuxiliarySettings): Promise<AuxiliarySettings>
   testAuxiliary(workspaceId:string,sessionId?:string): Promise<{model:string;ms:number}>

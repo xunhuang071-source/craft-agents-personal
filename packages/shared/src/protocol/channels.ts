@@ -323,7 +323,11 @@ export const RPC_CHANNELS = {
     GET_ENABLE_1M_CONTEXT: 'caching:getEnable1MContext',
     SET_ENABLE_1M_CONTEXT: 'caching:setEnable1MContext',
   },
-  auxiliary: { IMAGES: 'auxiliary:images', SET_IMAGE: 'auxiliary:setImage', GET: 'auxiliary:get', SET: 'auxiliary:set', TEST: 'auxiliary:test' },
+  auxiliary: {
+    POLISH: 'auxiliary:polish', CANCEL_POLISH: 'auxiliary:cancelPolish',
+    IMAGES: 'auxiliary:images', SET_IMAGE: 'auxiliary:setImage',
+    GET: 'auxiliary:get', SET: 'auxiliary:set', TEST: 'auxiliary:test',
+  },
   rtk: {
     GET_ENABLED: 'rtk:getEnabled',
     SET_ENABLED: 'rtk:setEnabled',
