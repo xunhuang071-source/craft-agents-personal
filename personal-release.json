@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "wallee-v1.26.0",
+  "version": "wallee-v1.28.0",
   "repository": "https://github.com/xunhuang071-source/craft-agents-personal",
   "platform": "darwin-arm64",
   "applicationId": "com.lukilabs.craft-agent",
@@ -14,14 +14,14 @@
     "oauthDefines": "empty; user credentials are never build inputs"
   },
   "expectedBuild": {
-    "mainSha256": "cea5f5a288213a3e1e24de280e9b925374347645acfad1297df3d6307d3b3fad",
-    "standardPiSha256": "6b3dca29560e53e7b15c7ed2b7c3227fc222857f9beaf37f320de598e81ec899"
+    "mainSha256": "b680424e9a7975f7cd0292faaaa774b70da7075890bad11d566b74435c39392d",
+    "standardPiSha256": "f3a17e3d1055bf47f2c8ffc9e160435e8f72da0d5016c4dfa8324decaccff6bb"
   },
   "frozen": {
-    "rendererTreeSha256": "ecf91ce560d953a1fdfc2674c315bb5747d09d878a87e1f48e9a9838c9a6d018",
+    "rendererTreeSha256": "5a99b1e3522605a7e099c9574dbb73e62479cfdf5dbff71f52111e040602fd4e",
     "infoPlistSha256": "23f4b5895fbad9212625548867e7b120557536d2e56b24fe96a9ad65419b2dc1",
     "files": {
-      "Contents/Resources/app/dist/bootstrap-preload.cjs": "76be7a1446f452b8a36f7c8ae87f8836bffec0cd376cb13882caf80ba5db52fa",
+      "Contents/Resources/app/dist/bootstrap-preload.cjs": "1b67898253b04c951fb70e2cd367a52869be42d50e60d0b9c5e8cbb23a807ae5",
       "Contents/Resources/app/dist/browser-toolbar-preload.cjs": "5778078b69762ac5edd8af94a820088c1ecfe02b4e26ace134ae6ea3d7a84049",
       "Contents/Resources/app/dist/interceptor.cjs": "6be0e75c93561e565f96a36636a6cf6048206cdb1750e544544060a05015820c",
       "Contents/Resources/app/dist/resources/docs/sources.md": "52fd72e595b7c3c4bd6d2cd9e9fd36d584154689076bceec45f619dca8713301",
@@ -56,17 +56,6 @@
     }
   },
   "previousAcceptance": {
-    "version": "wallee-v1.25.0",
-    "candidateVersion": "wallee-v1.25.0-rc.1",
-    "installedByUser": true,
-    "installedVerifiedOn": "2026-12-28",
-    "acceptedOn": "2026-12-28",
-    "manualReview": "Installed application matches verified v1.25.0 RC1 inventory.",
-    "publicationAuthorizedByUser": true,
-    "sourceCommit": "02bc0f3eeaa6d7ed34cf2a49b71a1a9ca2f37207",
-    "distribution": "macOS arm64 ZIP"
-  },
-  "acceptance": {
     "version": "wallee-v1.26.0",
     "candidateVersion": "wallee-v1.26.0-rc.1",
     "installedByUser": true,
@@ -75,6 +64,17 @@
     "manualReview": "Installed application matches verified v1.26.0 RC1 inventory.",
     "publicationAuthorizedByUser": true,
     "sourceCommit": "5199bfb57454d1cb78de50a286f739581a59f97a",
+    "distribution": "macOS arm64 ZIP"
+  },
+  "acceptance": {
+    "version": "wallee-v1.28.0",
+    "candidateVersion": "wallee-v1.28.0-rc.2",
+    "installedByUser": true,
+    "installedVerifiedOn": "2026-12-29",
+    "acceptedOn": "2026-12-29",
+    "manualReview": "Installed application matches verified v1.28.0 RC2 inventory.",
+    "publicationAuthorizedByUser": true,
+    "sourceCommit": "fa3eed3da5a5db6216251bdbcdfed4b4cba57501",
     "distribution": "macOS arm64 ZIP"
   },
   "piSdkUpgrade": {
@@ -114,8 +114,8 @@
     "scope": "this repository, its release history and code-only distribution artifacts",
     "officialActionsEnabled": false,
     "userProfileIncluded": false,
-    "latestAuthorizedRelease": "wallee-v1.26.0",
-    "latestAuthorizationDate": "2026-12-28"
+    "latestAuthorizedRelease": "wallee-v1.28.0",
+    "latestAuthorizationDate": "2026-12-29"
   },
   "readingUpdate": {
     "baselineVersion": "wallee-v1.21.0",
@@ -372,5 +372,15 @@
     "buildScript": "scripts/personal-build-mentions-candidate.mjs",
     "history": "docs/personal/candidates/wallee-v1.26.0-history.json",
     "releasedIn": "wallee-v1.26.0"
+  },
+  "imageAndReliabilityUpdate": {
+    "baselineVersion": "wallee-v1.26.0",
+    "buildBaseline": "wallee-v1.26.0",
+    "sourceCommit": "fa3eed3da5a5db6216251bdbcdfed4b4cba57501",
+    "candidateVersion": "wallee-v1.28.0-rc.2",
+    "archiveSha256": "2202a0f2334728a339ff62e58c53793d6babdb1960c4c152e709215e371355a0",
+    "buildScript": "scripts/personal-build-mentions-candidate.mjs",
+    "history": "docs/personal/candidates/wallee-v1.28.0-history.json",
+    "releasedIn": "wallee-v1.28.0"
   }
 }

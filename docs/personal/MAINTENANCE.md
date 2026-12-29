@@ -8,6 +8,12 @@
 - Release：正式程序 ZIP、SHA256SUMS、release-manifest.json、文件清单与安全审查报告。
 - 版本规则：wallee-v1.0.0；修复升补丁位，兼容新功能升次版本，不兼容变化单独说明。标签发布后不覆盖或移动。
 
+## wallee-v1.28.0 · 2026-12-29
+
+[正式组件锁](baselines/wallee-v1.28.0.json) 对应 RC2 原包。重建使用源码 `fa3eed3d`、v1.26.0 正式锁和 `magpie` 差异审计范围。回退版本为 v1.26.0。
+
+[构建与验证](REVIEW-1.28.md)
+
 ## wallee-v1.26.0 · 2026-12-28
 
 [正式组件锁](baselines/wallee-v1.26.0.json) 对应 RC1 原包。重建使用源码 `5199bfb5`、v1.25.0 正式锁和 `magpie` 差异审计范围。回退版本为 v1.25.0。

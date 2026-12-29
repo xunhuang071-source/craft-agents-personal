@@ -1,0 +1,38 @@
+[
+  {
+    "schemaVersion": 1,
+    "version": "wallee-v1.27.0-rc.1",
+    "baselineVersion": "wallee-v1.26.0",
+    "sourceCommit": "addfd110ea34115a8f94df3270f39c68274c8d7f",
+    "sourceDirty": false,
+    "rendererTreeSha256": "e46b8bab0f0bac900b6db7b00e1d20fb610640cdd1c5af54856d1118e9d0a9a7",
+    "bootstrapPreloadSha256": "bd94168b017c24c4a959718256035f8e82a8229b3fe3d2602b52e53292e00069",
+    "mainSha256": "e94fa7978521280a5be20259c3cc197c35a00be98a6c4dab6dfaa06489769437",
+    "standardPiSha256": "58d69a5f623bf2ef0dd53f9a4b99439ae817c18175c3bf1f831cd66ff982d6ab",
+    "archiveSha256": "b91d9cb6465e6548e88405aac18cb61227cf309693dae82407492e0a3bbecc75"
+  },
+  {
+    "schemaVersion": 1,
+    "version": "wallee-v1.28.0-rc.1",
+    "baselineVersion": "wallee-v1.26.0",
+    "sourceCommit": "d94a59ba969d4f461d74f578787f4b455bd17516",
+    "sourceDirty": false,
+    "rendererTreeSha256": "ff86e4e390b843c06ebea08e754276b6bbe37b47301f7ded097a2b717c38be28",
+    "bootstrapPreloadSha256": "1b67898253b04c951fb70e2cd367a52869be42d50e60d0b9c5e8cbb23a807ae5",
+    "mainSha256": "ac0882f55abb23f597addbc7d70f36464e321c91a1d9ae08d9eeac9aa1673454",
+    "standardPiSha256": "f3a17e3d1055bf47f2c8ffc9e160435e8f72da0d5016c4dfa8324decaccff6bb",
+    "archiveSha256": "67ce0dbafde2517e91569796a147ad22bfae37d3755bc6e39bf48b8e1e0ddb69"
+  },
+  {
+    "schemaVersion": 1,
+    "version": "wallee-v1.28.0-rc.2",
+    "baselineVersion": "wallee-v1.26.0",
+    "sourceCommit": "fa3eed3da5a5db6216251bdbcdfed4b4cba57501",
+    "sourceDirty": false,
+    "rendererTreeSha256": "5a99b1e3522605a7e099c9574dbb73e62479cfdf5dbff71f52111e040602fd4e",
+    "bootstrapPreloadSha256": "1b67898253b04c951fb70e2cd367a52869be42d50e60d0b9c5e8cbb23a807ae5",
+    "mainSha256": "b680424e9a7975f7cd0292faaaa774b70da7075890bad11d566b74435c39392d",
+    "standardPiSha256": "f3a17e3d1055bf47f2c8ffc9e160435e8f72da0d5016c4dfa8324decaccff6bb",
+    "archiveSha256": "2202a0f2334728a339ff62e58c53793d6babdb1960c4c152e709215e371355a0"
+  }
+]
