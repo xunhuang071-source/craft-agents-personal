@@ -4,6 +4,43 @@ import type { LLMQueryRequest, LLMQueryResult } from './llm-tool.ts'
 
 export type Target = { connection: string; model: string }
 export type AuxiliarySettings = { target?: Target; thinking: ThinkingLevel }
+
+// Keep this list browser-safe. The server resolves the exact model and API from Pi's catalog.
+const polishProviders = new Set([
+  'openai', 'anthropic', 'google', 'deepseek', 'openrouter', 'xai', 'groq', 'cerebras',
+  'minimax', 'minimax-cn', 'moonshotai', 'moonshotai-cn', 'zai', 'zai-coding-cn',
+  'qwen-token-plan', 'qwen-token-plan-cn', 'qwen-token-plan-individual', 'qwen-token-plan-individual-cn',
+  'kimi-coding', 'together', 'fireworks', 'nvidia', 'huggingface',
+])
+
+/** Apply to catalog entries. Credential availability is checked separately. */
+export function supportsPromptPolish(c: LlmConnection, model: string): boolean {
+  if (typeof model !== 'string' || !model.trim() || c.hiddenFromNewSessions || c.managedProvider) return false
+  if (c.baseUrl) {
+    try {
+      const url = new URL(c.baseUrl)
+      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return false
+      // Mirror the server's magpieEndpoint check without importing the filesystem-backed catalog.
+      if (c.slug === 'magpie' && (c.providerType !== 'pi_compat' || c.authType !== 'none' ||
+        url.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+        !/^\/agent\/craft-agents\/v1\/?$/.test(url.pathname))) return false
+    } catch { return false }
+  }
+  if (c.providerType === 'pi_compat') {
+    if (!c.baseUrl || !['none', 'api_key', 'api_key_with_endpoint'].includes(c.authType)) return false
+    if (c.slug === 'magpie') {
+      const entry = c.models?.find(m => typeof m !== 'string' && m.id === model)
+      if (entry && typeof entry !== 'string' && entry.magpie) {
+        if (entry.magpie.inputs?.length && !entry.magpie.inputs.includes('text')) return false
+        return ['openai-responses', 'anthropic-messages', 'openai-completions'].includes(entry.magpie.api)
+      }
+    }
+    return c.customEndpoint?.api === 'openai-completions' || c.customEndpoint?.api === 'anthropic-messages'
+  }
+  if (c.authType !== 'api_key') return false
+  return c.providerType === 'anthropic' || (c.providerType === 'pi' && polishProviders.has(c.piAuthProvider ?? ''))
+}
+
 export function catalog(connections: LlmConnection[]) {
   return connections.filter(c => c.providerType !== 'antigravity_acp' && !c.hiddenFromNewSessions).flatMap(c => {
     const models = c.models?.length ? c.models : getModelsForProviderType(c.providerType, c.piAuthProvider)

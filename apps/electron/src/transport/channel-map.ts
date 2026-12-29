@@ -314,6 +314,8 @@ export const CHANNEL_MAP = {
   // RTK token optimization
   getImageModels: invoke(RPC_CHANNELS.auxiliary.IMAGES),
   setImageModel: invoke(RPC_CHANNELS.auxiliary.SET_IMAGE),
+  polishPrompt: invoke(RPC_CHANNELS.auxiliary.POLISH),
+  cancelPromptPolish: invoke(RPC_CHANNELS.auxiliary.CANCEL_POLISH),
   getAuxiliary: invoke(RPC_CHANNELS.auxiliary.GET),
   setAuxiliary: invoke(RPC_CHANNELS.auxiliary.SET),
   testAuxiliary: invoke(RPC_CHANNELS.auxiliary.TEST),

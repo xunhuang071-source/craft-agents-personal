@@ -1,3 +1,4 @@
+import { PolishButton, type PolishControl, type PolishState } from './PromptPolish'
 import * as React from 'react'
 import { cn } from '@/lib/utils'
 import { CHAT_LAYOUT } from '@/config/layout'
@@ -56,6 +57,8 @@ export function ChatInputZone({
   const [autoOpenLabelId, setAutoOpenLabelId] = React.useState<string | null>(null)
   const shouldShowOptionBadges = showOptionBadges ?? !compactMode
   const selectionActions = browserSelectionActions && <BrowserSelectionActions {...browserSelectionActions} />
+  const polishControl = React.useRef<PolishControl>(null)
+  const [polishState, setPolishState] = React.useState<PolishState>('empty')
   const spellToggleRef = React.useRef<((slot: number, prompt: string) => void) | null>(null)
   const [spellState, setSpellState] = React.useState<{ sessionId: string; slots: number[] }>()
   const handleSpellBlocksChange = React.useCallback((blocks: readonly ChatSpellBlock[]) => {
@@ -64,11 +67,14 @@ export function ChatInputZone({
       previous.slots.every((slot, index) => slots[index] === slot) ? previous : { sessionId, slots })
   }, [sessionId])
   const spellActions = !inputProps.structuredInput && !inputProps.disabled && (
-    <ChatSpellActions
-      key={sessionId}
-      activeSlots={spellState?.sessionId === sessionId ? spellState.slots : []}
-      onToggle={(slot, prompt) => spellToggleRef.current?.(slot, prompt)}
-    />
+    <div className="flex min-w-[68px] flex-1 items-center justify-end gap-2">
+      <PolishButton state={polishState} onClick={() => polishControl.current?.toggle()} />
+      <ChatSpellActions
+        key={sessionId}
+        activeSlots={spellState?.sessionId === sessionId ? spellState.slots : []}
+        onToggle={(slot, prompt) => spellToggleRef.current?.(slot, prompt)}
+      />
+    </div>
   )
   const inputResetKey = `${sessionId}::${inputProps.structuredInput?.type ?? 'freeform'}`
 
@@ -131,6 +137,8 @@ export function ChatInputZone({
       >
         <InputContainer
           {...inputProps}
+          polishControl={polishControl}
+          onPolishState={setPolishState}
           spellToggleRef={spellToggleRef}
           onSpellBlocksChange={handleSpellBlocksChange}
           compactMode={compactMode}

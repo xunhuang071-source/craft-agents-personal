@@ -70,6 +70,8 @@ export interface RichTextInputProps extends Omit<React.HTMLAttributes<HTMLDivEle
 }
 
 export interface RichTextInputHandle {
+  readonly composing?: boolean
+  replaceDraft?: (text: string, ranges: readonly ChatSpellRange[]) => void
   focus: () => void
   blur: () => void
   /** The text value */
@@ -603,10 +605,37 @@ export const RichTextInput = React.forwardRef<RichTextInputHandle, RichTextInput
       }
     }, [sources, skills, workspaceId])
 
+    // Native editing transactions keep the replacement separate from typed edits.
+    const replaceDraft = React.useCallback((text: string, ranges: readonly ChatSpellRange[]) => {
+      const root = divRef.current
+      if (!root || isComposing.current) return
+      root.focus({ preventScroll: true })
+      const selection = window.getSelection()
+      if (!selection || document.activeElement !== root) return
+      selection.selectAllChildren(root)
+      const html = editorHTML(text, ranges, skills, sources, workspaceId)
+      isInternalUpdate.current = true
+      try {
+        // Render through the same escaped text and badge renderer as a normal draft.
+        const applied = document.execCommand('insertHTML', false, html)
+        const observed: ChatSpellRange[] = []
+        if (!applied || getTextFromElement(root, observed) !== (text || '\n') ||
+            spellRangeSignature(observed) !== spellRangeSignature(ranges)) root.innerHTML = html
+        lastValueRef.current = text
+        lastSpellSignatureRef.current = spellRangeSignature(ranges)
+        lastMentionSignatureRef.current = getMentionSignature(text, skillSlugs, sourceSlugs)
+        cursorPositionRef.current = text.length
+        pendingCursorRef.current = null
+        setCursorPosition(root, text.length)
+      } finally { isInternalUpdate.current = false }
+    }, [skills, sources, workspaceId, skillSlugs, sourceSlugs])
+
     // Expose imperative handle
     React.useImperativeHandle(forwardedRef, () => ({
       focus: () => divRef.current?.focus(),
       blur: () => divRef.current?.blur(),
+      get composing() { return isComposing.current },
+      replaceDraft,
       get value() { return lastValueRef.current },
       get selectionStart() { return cursorPositionRef.current },
       setValue: (newValue: string) => {
@@ -642,15 +671,17 @@ export const RichTextInput = React.forwardRef<RichTextInputHandle, RichTextInput
         return rect
       },
       get element() { return divRef.current },
-    }), [])
+    }), [replaceDraft])
 
     // Handle input events
-    const handleInput = React.useCallback(() => {
-      if (isComposing.current) return
+    const handleInput = React.useCallback((event?: React.FormEvent<HTMLDivElement>) => {
+      if (isComposing.current || isInternalUpdate.current) return
       if (!divRef.current) return
 
       const ranges: ChatSpellRange[] = []
-      const newText = getTextFromElement(divRef.current, ranges)
+      const native = event?.nativeEvent as InputEvent | undefined
+      const history = native?.inputType === 'historyUndo' || native?.inputType === 'historyRedo'
+      const newText = history && divRef.current.innerHTML === '<br>' ? '' : getTextFromElement(divRef.current, ranges)
       const cursorPos = getCursorPosition(divRef.current, cursorPositionRef.current)
 
       lastValueRef.current = newText
@@ -670,7 +701,7 @@ export const RichTextInput = React.forwardRef<RichTextInputHandle, RichTextInput
       }
 
       onChange(newText, ranges)
-      onInput?.(newText, cursorPos)
+      if (!history) onInput?.(newText, cursorPos)
     }, [onChange, onInput, skills, sources, skillSlugs, sourceSlugs, workspaceId])
 
     // Handle composition (IME)

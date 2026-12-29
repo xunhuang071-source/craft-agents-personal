@@ -40,6 +40,7 @@ export const KEYS = {
   tabs: 'tabs', // Used as: tabs-${workspaceId}
 
   // Chat input
+  promptPolish: 'prompt-polish',
   chatSpells: 'chat-spells',
   chatSpellDraft: 'chat-spell-draft',
 

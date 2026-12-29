@@ -1,4 +1,5 @@
 import { imageModels } from '../../services/magpie-images'
+import { PromptPolisher } from '../../services/prompt-polish'
 import { RPC_CHANNELS } from '@craft-agent/shared/protocol'
 import { loadStoredConfig, saveConfig, getLlmConnections, getDefaultLlmConnection, getLlmConnection, CONFIG_DIR } from '@craft-agent/shared/config/storage'
 import { getCredentialManager } from '@craft-agent/shared/credentials'
@@ -26,6 +27,10 @@ export async function retireDecisions(root = CONFIG_DIR, credentials = getCreden
 }
 export function registerAuxiliaryHandlers(server: RpcServer, deps: HandlerDeps) {
   void retireDecisions().catch(() => deps.platform.logger?.warn('Auxiliary migration incomplete; retry on next start'))
+  const polisher = new PromptPolisher(getLlmConnections, slug => getCredentialManager().getLlmApiKey(slug))
+  server.handle(RPC_CHANNELS.auxiliary.POLISH, async (ctx, id: string, input: string, system: string, settings: AuxiliarySettings) =>
+    polisher.polish(ctx.clientId, id, input, system, settings))
+  server.handle(RPC_CHANNELS.auxiliary.CANCEL_POLISH, async (ctx, id: string) => polisher.cancel(ctx.clientId, id))
   server.handle(RPC_CHANNELS.auxiliary.IMAGES, async () => ({
     models: await imageModels(), selected: loadStoredConfig()?.imageModel,
   }))

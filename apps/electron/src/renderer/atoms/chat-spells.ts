@@ -1,4 +1,5 @@
 import { atom } from 'jotai'
+import { findSpellIcon, type SpellIconId } from '@/lib/chat-spell-icons'
 import { get, getKeyString, KEYS, setRaw } from '@/lib/local-storage'
 
 export const PIN_LIMIT = 3
@@ -8,6 +9,20 @@ export interface ChatSpell {
   pinned: boolean
   name: string
   prompt: string
+  icon?: SpellIconId
+}
+
+export function pinnedFirst(spells: ChatSpell[]): ChatSpell[] {
+  return [...spells.filter(spell => spell.pinned), ...spells.filter(spell => !spell.pinned)]
+}
+
+export function moveSpell(spells: ChatSpell[], index: number, direction: -1 | 1): ChatSpell[] {
+  const to = index + direction
+  if (!spells[index] || spells[to]?.pinned !== spells[index].pinned) return spells
+  const next = spells.slice()
+  next[index] = spells[to]
+  next[to] = spells[index]
+  return next
 }
 
 const defaults = [
@@ -16,13 +31,13 @@ const defaults = [
   { name: 'MECE', prompt: '' },
 ]
 
-function readSpells(): ChatSpell[] {
-  const value = get<unknown>(KEYS.chatSpells, defaults)
+export function parseSpells(value: unknown): ChatSpell[] {
   const entries = Array.isArray(value) ? value : defaults
   const legacy = entries.every(item => item?.pinned === undefined)
   const slots = new Set<number>()
   let pins = 0
-  return entries.flatMap((item, index) => {
+  // Legacy drafts identify blocks by their original index, before grouping by pin.
+  const spells = entries.flatMap((item, index) => {
     const spell = typeof item?.name === 'string' && typeof item.prompt === 'string' ? item : defaults[index]
     if (!spell) return []
     let slot = Number.isSafeInteger(item?.slot) && item.slot >= 0 ? item.slot : index
@@ -30,8 +45,14 @@ function readSpells(): ChatSpell[] {
     slots.add(slot)
     const pinned = pins < PIN_LIMIT && (legacy || item?.pinned === true)
     if (pinned) pins++
-    return [{ slot, pinned, name: spell.name, prompt: spell.prompt }]
+    const icon = findSpellIcon(spell.icon)?.id
+    return [{ slot, pinned, name: spell.name, prompt: spell.prompt, ...(icon && { icon }) }]
   })
+  return pinnedFirst(spells)
+}
+
+function readSpells(): ChatSpell[] {
+  return parseSpells(get<unknown>(KEYS.chatSpells, defaults))
 }
 
 const storedSpellsAtom = atom(readSpells())

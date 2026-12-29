@@ -154,12 +154,15 @@ export const LOCAL_ONLY_CHANNELS = new Set<string>([
   RPC_CHANNELS.caching.GET_ENABLE_1M_CONTEXT,
   RPC_CHANNELS.caching.SET_ENABLE_1M_CONTEXT,
 
-  // rtk — token-optimization opt-in
+  // Auxiliary tasks use locally configured models.
+  RPC_CHANNELS.auxiliary.POLISH,
+  RPC_CHANNELS.auxiliary.CANCEL_POLISH,
   RPC_CHANNELS.auxiliary.IMAGES,
   RPC_CHANNELS.auxiliary.SET_IMAGE,
   RPC_CHANNELS.auxiliary.GET,
   RPC_CHANNELS.auxiliary.SET,
   RPC_CHANNELS.auxiliary.TEST,
+  // rtk — token-optimization opt-in
   RPC_CHANNELS.rtk.GET_ENABLED,
   RPC_CHANNELS.rtk.SET_ENABLED,
   RPC_CHANNELS.rtk.GET_STATUS,
