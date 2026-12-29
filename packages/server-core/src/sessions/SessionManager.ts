@@ -1324,6 +1324,8 @@ export class SessionManager implements ISessionManager {
   private initGate = new InitGate()
   // O(1) index: taskId → sessionId for background task output lookup (avoids O(n) session scan)
   private taskOutputIndex: Map<string, string> = new Map()
+  private readonly taskCacheSessions = new Set<string>()
+  private taskCacheTimer?: ReturnType<typeof setInterval>
   /**
    * WS2 keep-alive flag (default ON, opt-out via `CRAFT_KEEP_BG_AGENTS_ALIVE=0`).
    * When true, a persistent streaming query keeps the subprocess alive across
@@ -5893,6 +5895,7 @@ export class SessionManager implements ISessionManager {
         isTemporary = true
         sessionLog.info(`refreshTitle: Created temporary agent for session ${sessionId}`)
       } catch (error) {
+        agent?.destroy() // postInit failed before the normal finally block
         sessionLog.error(`refreshTitle: Failed to create temporary agent:`, error)
         return { success: false, error: 'Failed to create agent for title generation' }
       }
@@ -6281,6 +6284,11 @@ export class SessionManager implements ISessionManager {
 
     // Cancel any pending persistence write (session is being deleted, no need to save)
     sessionPersistenceQueue.cancel(sessionId)
+
+    this.taskCacheSessions.delete(sessionId)
+    for (const tid of managed.backgroundTaskOutputs.keys()) {
+      if (this.taskOutputIndex.get(tid) === sessionId) this.taskOutputIndex.delete(tid)
+    }
 
     // Clean up session-scoped tool callbacks to prevent memory accumulation
     unregisterSessionScopedToolCallbacks(sessionId)
@@ -7543,6 +7551,14 @@ export class SessionManager implements ISessionManager {
       this.setProcessing(managed, false)
       managed.stopRequested = false  // Reset for next turn
 
+      // Only auth retry consumes the original attachment bytes. Keep the transcript and
+      // stored attachment references intact, including for SDK/session recovery.
+      if (reason === 'complete' && !managed.authRetryInProgress && !managed.pendingAuthRequestId
+          && !managed.pendingAuthRequest && !managed.sourceOAuthTurn && !managed.autoRetryTimer
+          && !managed.messageQueue.length && !managed.pendingQueueReplays && !managed.replaying) {
+        managed.lastSentAttachments = undefined
+      }
+
       // 1b. Orphan backstop: with the default per-turn subprocess model, any
       // background sub-agent still marked `running` dies when this turn's
       // subprocess is torn down. Flip those registry entries to `orphaned` so a
@@ -7878,6 +7894,26 @@ export class SessionManager implements ISessionManager {
     return { success: true }
   }
 
+  // The last completion may be the session's last event. Sweep only sessions with
+  // terminal results, without opening histories or touching any agent runtime.
+  private scheduleTaskCacheCleanup(sessionId: string): void {
+    this.taskCacheSessions.add(sessionId)
+    if (this.taskCacheTimer) return
+    this.taskCacheTimer = setInterval(() => this.sweepTaskCaches(), 5 * 60_000)
+    this.taskCacheTimer.unref?.()
+  }
+
+  private sweepTaskCaches(): void {
+    for (const id of this.taskCacheSessions) {
+      const managed = this.sessions.get(id)
+      if (!managed || !this.evictStaleBackgroundTasks(managed)) this.taskCacheSessions.delete(id)
+    }
+    if (!this.taskCacheSessions.size) {
+      clearInterval(this.taskCacheTimer)
+      this.taskCacheTimer = undefined
+    }
+  }
+
   /**
    * Evict stale entries from both background-task maps to bound memory.
    * - backgroundTaskOutputs: completed outputs older than 1h (existing behavior).
@@ -7885,20 +7921,22 @@ export class SessionManager implements ISessionManager {
    *   entries are never evicted here (they are resolved on completion or orphaned
    *   at turn end).
    */
-  private evictStaleBackgroundTasks(managed: ManagedSession): void {
+  private evictStaleBackgroundTasks(managed: ManagedSession): boolean {
+    let pending = false
     const ONE_HOUR = 3_600_000
     const now = Date.now()
     for (const [tid, info] of managed.backgroundTaskOutputs) {
       if (now - info.completedAt > ONE_HOUR) {
         managed.backgroundTaskOutputs.delete(tid)
-        this.taskOutputIndex.delete(tid)
-      }
+        if (this.taskOutputIndex.get(tid) === managed.id) this.taskOutputIndex.delete(tid)
+      } else pending = true
     }
     for (const [tid, info] of managed.backgroundTaskRegistry) {
-      if (info.status !== 'running' && info.completedAt && now - info.completedAt > ONE_HOUR) {
-        managed.backgroundTaskRegistry.delete(tid)
-      }
+      if (info.status === 'running' || info.completedAt === undefined) continue
+      if (now - info.completedAt > ONE_HOUR) managed.backgroundTaskRegistry.delete(tid)
+      else pending = true
     }
+    return pending
   }
 
   /**
@@ -7927,6 +7965,7 @@ export class SessionManager implements ISessionManager {
       }
     }
     if (orphaned > 0) {
+      this.scheduleTaskCacheCleanup(sessionId)
       sessionLog.info(`[bg-lifecycle] turn ended — orphaned ${orphaned} still-running background task(s)`, {
         sessionId,
       })
@@ -7992,8 +8031,10 @@ export class SessionManager implements ISessionManager {
     try {
       const content = await readFile(info.outputFile, 'utf-8')
       // Delete after successful read to prevent memory leak
-      managed!.backgroundTaskOutputs.delete(taskId)
-      this.taskOutputIndex.delete(taskId)
+      if (managed?.backgroundTaskOutputs.get(taskId) === info) {
+        managed.backgroundTaskOutputs.delete(taskId)
+        if (this.taskOutputIndex.get(taskId) === sessionId) this.taskOutputIndex.delete(taskId)
+      }
       return content
     } catch (err) {
       sessionLog.error(`Failed to read task output file: ${info.outputFile}`, err)
@@ -8576,6 +8617,7 @@ export class SessionManager implements ISessionManager {
         isTemporary = true
         sessionLog.info(`[generateTitle] Created temporary agent for session ${managed.id}`)
       } catch (error) {
+        agent?.destroy() // postInit failed before the normal finally block
         sessionLog.error(`[generateTitle] Failed to create temporary agent:`, error)
         return
       }
@@ -9268,7 +9310,8 @@ export class SessionManager implements ISessionManager {
             status: event.status,
           })
 
-          this.evictStaleBackgroundTasks(managed)
+          if (running?.kind === 'shell') managed.backgroundShellCommands.delete(event.taskId)
+          this.scheduleTaskCacheCleanup(sessionId)
         }
         // Forward to renderer for UI update
         this.sendEvent({
@@ -9336,7 +9379,8 @@ export class SessionManager implements ISessionManager {
 
       case 'shell_backgrounded':
         // Store the command for later process killing
-        if (event.command && managed) {
+        const shell = managed?.backgroundTaskRegistry.get(event.shellId)
+        if (event.command && managed && (!shell || shell.status === 'running')) {
           managed.backgroundShellCommands.set(event.shellId, event.command)
           sessionLog.info(`Stored command for shell ${event.shellId}: ${event.command.slice(0, 50)}...`)
         }
@@ -10164,6 +10208,11 @@ export class SessionManager implements ISessionManager {
       }
     }
     this.automationSystems.clear()
+
+    clearInterval(this.taskCacheTimer)
+    this.taskCacheTimer = undefined
+    this.taskCacheSessions.clear()
+    this.taskOutputIndex.clear()
 
     // Clear all pending delta flush timers
     for (const [sessionId, timer] of this.deltaFlushTimers) {

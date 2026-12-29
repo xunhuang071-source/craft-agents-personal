@@ -29,6 +29,7 @@ describe('background task completion surfacing (idle keep-alive)', () => {
   })
 
   afterEach(() => {
+    sm.cleanup()
     rmSync(tmpRoot, { recursive: true, force: true })
   })
 
@@ -69,6 +70,68 @@ describe('background task completion surfacing (idle keep-alive)', () => {
     const managed = (sm as unknown as { sessions: Map<string, unknown> }).sessions.get(sessionId)!
     await (sm as unknown as { processEvent: (m: unknown, e: unknown) => Promise<void> }).processEvent(managed, event)
   }
+
+  it('expires terminal results without a new completion, preserving live work and newer owners', async () => {
+    const first = buildSession('first', { processing: true })
+    const second = buildSession('second', { processing: true })
+    const host = sm as any
+    const done = { type: 'task_completed', taskId: 'same', status: 'completed', summary: 'saved' } as const
+    await fireTaskCompleted(first.id, done)
+    await fireTaskCompleted(second.id, done)
+    registerRunningTask(first.id, 'live')
+    const old = Date.now() - 3_601_000
+    first.backgroundTaskRegistry.get('live')!.startTime = old
+    first.backgroundTaskRegistry.get('same')!.completedAt = old
+    first.backgroundTaskOutputs.get('same')!.completedAt = old
+    first.agent = { dispose: () => { throw Error('live backend disposed') } } as any
+    first.pendingAuthRequestId = 'auth'
+    first.messageQueue.push({ message: 'later' })
+    host.sweepTaskCaches()
+    expect(first.backgroundTaskOutputs.size).toBe(0)
+    expect(sm.listBackgroundTasks(first.id).map(t => t.taskId)).toEqual(['live'])
+    expect(first.pendingAuthRequestId).toBe('auth')
+    expect(first.messageQueue).toHaveLength(1)
+    expect(host.taskOutputIndex.get('same')).toBe(second.id)
+    expect(host.taskCacheSessions.has(first.id)).toBe(false)
+    expect(host.taskCacheTimer).toBeDefined()
+    second.backgroundTaskOutputs.get('same')!.completedAt = old
+    second.backgroundTaskRegistry.get('same')!.completedAt = old
+    host.sweepTaskCaches()
+    expect(host.taskOutputIndex.size).toBe(0)
+    expect(host.taskCacheTimer).toBeUndefined()
+  })
+
+  it('drops finished shell commands even when launch notification arrives late', async () => {
+    const managed = buildSession('shell-order', { processing: true })
+    const launch = (shellId: string) => (sm as any).processEvent(managed, { type: 'shell_backgrounded', shellId, command: 'build' })
+    await launch('first')
+    await launch('active')
+    for (const taskId of ['first', 'late']) await fireTaskCompleted(managed.id, { type: 'task_completed', status: 'completed', taskId })
+    await launch('late')
+    expect([...managed.backgroundShellCommands.keys()]).toEqual(['active'])
+  })
+
+  it('releases retry bytes only on clean completion, preserving the stored transcript', async () => {
+    const managed = buildSession('bytes', { processing: true })
+    const host = sm as any
+    host.persistSession = () => {}
+    const bytes = [{ base64: 'image' }] as any
+    managed.lastSentAttachments = bytes
+    managed.lastSentStoredAttachments = [{ storedPath: 'copy.png' }] as any
+    managed.authRetryInProgress = true
+    await host.onProcessingStopped(managed.id, 'complete')
+    expect(managed.lastSentAttachments).toBe(bytes)
+    managed.authRetryInProgress = false
+    managed.pendingAuthRequestId = 'permission'
+    await host.onProcessingStopped(managed.id, 'complete')
+    expect(managed.lastSentAttachments).toBe(bytes)
+    managed.pendingAuthRequestId = undefined
+    await host.onProcessingStopped(managed.id, 'interrupted')
+    expect(managed.lastSentAttachments).toBe(bytes)
+    await host.onProcessingStopped(managed.id, 'complete')
+    expect(managed.lastSentAttachments).toBeUndefined()
+    expect(managed.lastSentStoredAttachments?.[0]?.storedPath).toBe('copy.png')
+  })
 
   it('surfaces a completed task to an idle keep-alive session with intent + output file', async () => {
     const sessionId = 'idle-complete'

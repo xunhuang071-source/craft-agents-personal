@@ -176,7 +176,8 @@ export class PiAgent extends BaseAgent {
   // Subprocess process handle
   private subprocess: ChildProcess | null = null;
   private readline: ReadlineInterface | null = null;
-  private subprocessReady: Promise<void> | null = null;
+  private startup: Promise<void> | null = null;
+  private subprocessEpoch = 0;
   private subprocessReadyResolve: (() => void) | null = null;
 
   // Pi session ID (managed by subprocess, reported back)
@@ -436,13 +437,16 @@ export class PiAgent extends BaseAgent {
    */
   private async ensureSubprocess(): Promise<void> {
     // Hosts lazily prepare app-managed transports. Ordinary connections remain unchanged.
+    const epoch = this.subprocessEpoch;
     await ensureConnectionReady(this.config.connectionSlug);
-    if (this.subprocess && this.subprocessReady) {
-      await this.subprocessReady;
-      return;
-    }
-
-    await this.spawnSubprocess();
+    if (epoch !== this.subprocessEpoch) throw new Error('Pi startup cancelled');
+    // Chat, title generation and auxiliary queries can overlap before credentials resolve.
+    if (this.startup) return this.startup;
+    if (this.subprocess) return;
+    const startup = this.spawnSubprocess();
+    this.startup = startup;
+    try { await startup; }
+    finally { if (this.startup === startup) this.startup = null; }
   }
 
   /**
@@ -466,10 +470,7 @@ export class PiAgent extends BaseAgent {
     this.debug(`Spawning Pi subprocess: ${nodePath} ${piServerPath}`);
     this.resetSubprocessErrorDedup();
 
-    // Set up ready promise before spawning
-    this.subprocessReady = new Promise<void>((resolve) => {
-      this.subprocessReadyResolve = resolve;
-    });
+    const epoch = this.subprocessEpoch;
 
     // Build session ID and session dir path upfront (used for spawn env + init command)
     const sessionId = this.config.session?.id || `agent-${Date.now()}`;
@@ -513,6 +514,7 @@ export class PiAgent extends BaseAgent {
     // Derive AWS env vars from the piAuth credential (single fetch, no race).
     const awsEnv = this.buildAwsEnv(piAuth, runtime);
 
+    if (epoch !== this.subprocessEpoch) throw new Error('Pi startup cancelled');
     // Spawn the subprocess
     const child = spawn(nodePath, args, {
       cwd,
@@ -530,6 +532,7 @@ export class PiAgent extends BaseAgent {
     });
 
     this.subprocess = child;
+    const ready = new Promise<void>(resolve => { this.subprocessReadyResolve = resolve; });
 
     // Set up readline for JSONL parsing from stdout
     this.readline = createInterface({
@@ -538,7 +541,7 @@ export class PiAgent extends BaseAgent {
     });
 
     this.readline.on('line', (line: string) => {
-      this.handleLine(line);
+      if (this.subprocess === child) this.handleLine(line);
     });
 
     // Always capture stderr into a bounded ring buffer so callers (e.g. the
@@ -555,10 +558,15 @@ export class PiAgent extends BaseAgent {
 
     // Handle subprocess exit
     child.on('exit', (code, signal) => {
-      this.handleSubprocessExit(code, signal);
+      if (this.subprocess === child) this.handleSubprocessExit(code, signal);
     });
 
     child.on('error', (error) => {
+      if (this.subprocess !== child) return;
+      if (!child.pid) {
+        this.handleSubprocessExit(null, null);
+        return;
+      }
       this.debug(`Subprocess error: ${error.message}`);
       this.resetSubprocessErrorDedup();
       this.eventQueue.enqueue({ type: 'error', message: `Pi subprocess error: ${error.message}` });
@@ -599,7 +607,8 @@ export class PiAgent extends BaseAgent {
     });
 
     // Wait for subprocess to report ready
-    await this.subprocessReady;
+    await ready;
+    if (this.subprocess !== child) throw new Error('Pi subprocess stopped during startup');
     this.debug('Pi subprocess is ready');
 
     // Ensure auto-compaction is explicitly enabled for embedded sessions.
@@ -611,6 +620,7 @@ export class PiAgent extends BaseAgent {
       this.debug(`Failed to configure PI auto-compaction (continuing): ${error instanceof Error ? error.message : String(error)}`);
     }
 
+    if (this.subprocess !== child) throw new Error('Pi subprocess stopped during startup');
     this.assertBackendSessionToolParity();
     this.sentProxyTools = null;
     this.syncProxyTools();
@@ -926,6 +936,7 @@ export class PiAgent extends BaseAgent {
           this.config.onSdkSessionIdUpdate?.(this.piSessionId!);
         }
         this.subprocessReadyResolve?.();
+        this.subprocessReadyResolve = null;
         break;
 
       case 'event':
@@ -1811,11 +1822,11 @@ export class PiAgent extends BaseAgent {
     this.subprocess = null;
     this.readline = null;
     this.resetSubprocessErrorDedup();
-    this.subprocessReady = null;
+    this.subprocessReadyResolve?.();
     this.subprocessReadyResolve = null;
 
-    // If we were processing, emit error + complete
-    if (this._isProcessing) {
+    // Startup failures propagate through ensureSubprocess, including its resume fallback.
+    if (this._isProcessing && !this.startup) {
       const exitReason = signal ? `signal ${signal}` : `code ${code}`;
       this.eventQueue.enqueue({
         type: 'error',
@@ -1824,8 +1835,10 @@ export class PiAgent extends BaseAgent {
       this.eventQueue.complete();
     }
 
-    // Reject utility calls and clear their deadline timers.
-    const exitReason = signal ? `signal ${signal}` : `code ${code}`;
+    this.rejectSubprocessRequests(signal ? `signal ${signal}` : `code ${code}`);
+  }
+
+  private rejectSubprocessRequests(exitReason: string): void {
     this.rejectAllPendingEphemeral(
       new Error(`Pi subprocess exited unexpectedly (${exitReason})`),
     );
@@ -1946,12 +1959,8 @@ export class PiAgent extends BaseAgent {
     });
   }
 
-  /**
-   * Ask subprocess to enable/disable auto-compaction.
-   */
+  // Called only from spawnSubprocess after ready. Awaiting startup here would wait on ourselves.
   private async requestSetAutoCompaction(enabled: boolean): Promise<boolean> {
-    await this.ensureSubprocess();
-
     const id = `set-auto-compaction-${++this.rpcIdCounter}`;
     const timeoutMs = 15_000;
 
@@ -2082,6 +2091,7 @@ export class PiAgent extends BaseAgent {
     // A per-turn thinking override (adaptive thinking) is sent before the prompt and the
     // session level restored when the turn ends (Pi applies thinking per subprocess session).
     let turnThinkingOverride: ThinkingLevel | undefined;
+    const startupEpoch = this.subprocessEpoch;
     try {
       // Ensure subprocess is spawned and ready
       try {
@@ -2091,7 +2101,7 @@ export class PiAgent extends BaseAgent {
         this.debug(`Failed to spawn Pi subprocess: ${errorMsg}`);
 
         // If resume failed, clear and try fresh
-        if (this.piSessionId && !options?.isRetry) {
+        if (this.piSessionId && !options?.isRetry && this.subprocessEpoch === startupEpoch) {
           this.piSessionId = null;
           this.killSubprocess();
           this.clearSessionForRecovery();
@@ -2593,6 +2603,8 @@ export class PiAgent extends BaseAgent {
    * Used before an idle runtime restart so we don't leave transient children behind.
    */
   private async killSubprocessGracefully(timeoutMs = 2_000): Promise<void> {
+    this.subprocessEpoch++;
+    this.startup = null;
     this.cancelPendingCompactions();
     this.rejectAllPendingEphemeral(new Error('Pi subprocess stopped'));
 
@@ -2632,14 +2644,16 @@ export class PiAgent extends BaseAgent {
       ]);
     }
 
+    if (this.subprocess && this.subprocess !== child) return;
     if (this.readline) {
       this.readline.close();
       this.readline = null;
     }
     if (this.subprocess === child) {
+      this.rejectSubprocessRequests('restart');
       this.subprocess = null;
     }
-    this.subprocessReady = null;
+    this.subprocessReadyResolve?.();
     this.subprocessReadyResolve = null;
     this.callbackPort = 0;
     this.preToolMetadataByCallId.clear();
@@ -2664,8 +2678,10 @@ export class PiAgent extends BaseAgent {
   }
 
   private killSubprocess(): void {
+    this.subprocessEpoch++;
+    this.startup = null;
     this.cancelPendingCompactions();
-    this.rejectAllPendingEphemeral(new Error('Pi subprocess stopped'));
+    this.rejectSubprocessRequests('shutdown');
 
     if (this.readline) {
       this.readline.close();
@@ -2683,7 +2699,7 @@ export class PiAgent extends BaseAgent {
       this.subprocess = null;
     }
 
-    this.subprocessReady = null;
+    this.subprocessReadyResolve?.();
     this.subprocessReadyResolve = null;
     this.callbackPort = 0;
     this.preToolMetadataByCallId.clear();

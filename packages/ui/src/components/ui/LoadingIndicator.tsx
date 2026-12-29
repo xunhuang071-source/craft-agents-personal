@@ -1,3 +1,4 @@
+import { watchSpinner } from "./spinner-clock"
 import * as React from "react"
 import { useTranslation } from "react-i18next"
 import { cn } from "../../lib/utils"
@@ -27,7 +28,7 @@ export interface SpinnerProps {
  * - Uses currentColor (inherits text color from parent)
  * - Uses em sizing (scales with font-size)
  * - 3x3 grid of cubes with staggered scale animation
- * - Pure CSS animation (no JS state)
+ * - One shared clock across visible grids
  *
  * Usage:
  * ```tsx
@@ -42,8 +43,13 @@ export interface SpinnerProps {
  */
 export function Spinner({ className }: SpinnerProps) {
   const { t } = useTranslation()
+  const grid = React.useRef<HTMLSpanElement>(null)
+  React.useEffect(() => {
+    if (grid.current) return watchSpinner(grid.current)
+  }, [])
   return (
     <span
+      ref={grid}
       className={cn("spinner", className)}
       role="status"
       aria-label={t("common.loading")}
@@ -80,7 +86,7 @@ export interface LoadingIndicatorProps {
  * Inherits text color and size from parent element.
  *
  * Features:
- * - Animated 3x3 dot grid spinner (CSS-only)
+ * - Animated 3x3 dot grid spinner
  * - Optional label text
  * - Optional elapsed time display
  */

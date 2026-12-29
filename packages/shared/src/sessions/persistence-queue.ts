@@ -1,10 +1,8 @@
-import { snapshotPath } from './recovery.ts'
-import { writeFile, rename } from 'fs/promises'
-import { dirname } from 'path'
+import { SnapshotWriter } from './incremental.ts'
 import type { StoredSession, SessionHeader } from './types.js'
 import { getSessionFilePath, ensureSessionsDir, ensureSessionDir } from './storage.js'
 import { toPortablePath } from '../utils/paths.js'
-import { historyMessage, createSessionHeader, makeSessionPathPortable, readSessionHeader } from './jsonl.js'
+import { createSessionHeader, readSessionHeader } from './jsonl.js'
 import { debug } from '../utils/debug.js'
 
 interface PendingWrite {
@@ -58,6 +56,8 @@ function mergeHeaderWithExternalMetadata(localHeader: SessionHeader, diskHeader:
  * would otherwise write to the same session file concurrently.
  */
 class SessionPersistenceQueue {
+  private writer = new SnapshotWriter()
+  lastWriteBytes = 0
   private failures = new Map<string, Error>()
   private pending = new Map<string, PendingWrite>()
   private writeInProgress = new Map<string, Promise<void>>()
@@ -137,18 +137,6 @@ class SessionPersistenceQueue {
         debug(`[PersistenceQueue] Session ${sessionId} metadata mismatch detected (${mode}${baseline})`)
       }
 
-      const persistableMessages = storageSession.messages
-      // Use original absolute sessionDir (before toPortablePath) for path replacement
-      const sessionDir = dirname(filePath)
-      const lines = [
-        makeSessionPathPortable(JSON.stringify(header), sessionDir),
-        ...persistableMessages.map(m => makeSessionPathPortable(JSON.stringify(historyMessage(m)), sessionDir)),
-      ]
-
-      // Atomic write: write to a unique snapshot then rename over the real file.
-      // If the process crashes mid-write, only the snapshot is incomplete —
-      // the original session.jsonl remains intact.
-      //
       // Update signature BEFORE the write so that fs.watch events fired
       // during rename are correctly identified as self-writes.
       // Without this, onSessionMetadataChange sees the stale signature
@@ -156,9 +144,7 @@ class SessionPersistenceQueue {
       const finalSignature = getHeaderMetadataSignature(header)
       this.lastWrittenHeaderSignature.set(sessionId, finalSignature)
 
-      const tmpFile = snapshotPath(filePath)
-      await writeFile(tmpFile, lines.join('\n') + '\n', { flag: 'wx' })
-      await rename(tmpFile, filePath)
+      this.lastWriteBytes = await this.writer.write(filePath, header, storageSession.messages)
       this.failures.delete(sessionId)
       debug(`[PersistenceQueue] Wrote session ${sessionId}`)
     } catch (error) {
@@ -202,6 +188,7 @@ class SessionPersistenceQueue {
       debug(`[PersistenceQueue] Cancelled pending write for session ${sessionId}`)
     }
     this.failures.delete(sessionId)
+    this.writer.forget(sessionId)
     this.lastWrittenHeaderSignature.delete(sessionId)
   }
 

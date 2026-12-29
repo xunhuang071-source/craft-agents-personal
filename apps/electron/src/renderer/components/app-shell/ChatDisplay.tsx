@@ -357,9 +357,23 @@ function ProcessingIndicator({ startTime, statusMessage }: ProcessingIndicatorPr
     Math.floor(Math.random() * PROCESSING_MESSAGE_KEYS.length)
   )
 
-  // Update elapsed time every second using provided startTime
+  const indicator = React.useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = React.useState(true)
+  const [mountedAt] = React.useState(Date.now)
   React.useEffect(() => {
-    const start = startTime || Date.now()
+    const node = indicator.current
+    if (!node || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(entries => {
+      setVisible(entries[entries.length - 1].isIntersecting)
+    }, { root: node.closest('[data-radix-scroll-area-viewport]'), rootMargin: '64px 0px' })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+
+  // Recompute wall time immediately on return instead of ticking offscreen.
+  React.useEffect(() => {
+    if (!visible) return
+    const start = startTime || mountedAt
     // Set initial elapsed immediately
     setElapsed(Math.floor((Date.now() - start) / 1000))
 
@@ -367,11 +381,11 @@ function ProcessingIndicator({ startTime, statusMessage }: ProcessingIndicatorPr
       setElapsed(Math.floor((Date.now() - start) / 1000))
     }, 1000)
     return () => clearInterval(interval)
-  }, [startTime])
+  }, [startTime, mountedAt, visible])
 
   // Cycle through messages every 10 seconds (only when not showing status)
   React.useEffect(() => {
-    if (statusMessage) return  // Don't cycle when showing status
+    if (!visible || statusMessage) return
     const interval = setInterval(() => {
       setMessageIndex(prev => {
         // Pick a random different message
@@ -383,13 +397,13 @@ function ProcessingIndicator({ startTime, statusMessage }: ProcessingIndicatorPr
       })
     }, 10000)
     return () => clearInterval(interval)
-  }, [statusMessage])
+  }, [statusMessage, visible])
 
   // Use status message if provided, otherwise cycle through default messages
   const displayMessage = statusMessage || t(PROCESSING_MESSAGE_KEYS[messageIndex])
 
   return (
-    <div className="flex items-center gap-2 px-3 py-1 -mb-1 text-[13px] text-muted-foreground">
+    <div ref={indicator} data-chat-distant={visible ? undefined : ""} className="flex items-center gap-2 px-3 py-1 -mb-1 text-[13px] text-muted-foreground">
       {/* Spinner in same location as TurnCard chevron */}
       <div className="w-3 h-3 flex items-center justify-center shrink-0">
         <Spinner className="text-[10px]" />
@@ -658,6 +672,22 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   // Current match index for navigation (internal state, exposed via ref)
   const [currentMatchIndex, setCurrentMatchIndex] = useState(0)
   const turnRefs = React.useRef<Map<string, HTMLDivElement>>(new Map())
+  // The grouper reuses completed turn objects. Preserve their ref callbacks
+  // so a streamed token does not detach and reattach every historic row.
+  const turnRef = useMemo(() => {
+    const refs = new WeakMap<Turn, React.RefCallback<HTMLDivElement>>()
+    return (turn: Turn, key: string) => {
+      let ref = refs.get(turn)
+      if (!ref) {
+        ref = el => {
+          if (el) turnRefs.current.set(key, el)
+          else turnRefs.current.delete(key)
+        }
+        refs.set(turn, ref)
+      }
+      return ref
+    }
+  }, [])
   // Inject ::highlight() styles at runtime to avoid LightningCSS build warnings
   // (the optimizer doesn't recognize ::highlight as a valid pseudo-element yet)
   React.useEffect(() => {
@@ -815,8 +845,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
 
   // Extract unique turn IDs that have matches (for highlighting)
   const matchingTurnIds = useMemo(() => {
-    const uniqueTurnIds = new Set(matchingOccurrences.map(m => m.turnId))
-    return Array.from(uniqueTurnIds)
+    return new Set(matchingOccurrences.map(m => m.turnId))
   }, [matchingOccurrences])
 
   // With CSS Custom Highlight API, navigation is driven by logical matches — no DOM verification needed.
@@ -889,7 +918,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
     if (!searchQuery.trim() || !isSearchActive || !cssHighlights) return
 
     const query = searchQuery.toLowerCase()
-    const matchingTurnIdSet = new Set(matchingTurnIds)
+    const matchingTurnIdSet = matchingTurnIds
     if (matchingTurnIdSet.size === 0) return
 
     const rafId = requestAnimationFrame(() => {
@@ -1447,6 +1476,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
   const startIndex = Math.max(0, allTurns.length - visibleTurnCount)
   const turns = allTurns.slice(startIndex)
   const hasMoreAbove = startIndex > 0
+  const lastUserIndex = turns.findLastIndex(turn => turn.type === 'user')
 
   const assistantTurnIndexByMessageId = useMemo(() => {
     const map = new Map<string, number>()
@@ -1653,16 +1683,21 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                   {turns.map((turn, index) => {
                     // Compute turn key and check if it's a search match
                     const turnKey = getTurnKey(turn)
-                    const isCurrentMatch = isSearchActive && matchingTurnIds[currentMatchIndex] === turnKey
-                    const isAnyMatch = isSearchActive && matchingTurnIds.includes(turnKey)
+                    const isCurrentMatch = isSearchActive && matchingOccurrences[currentMatchIndex]?.turnId === turnKey
+                    const isAnyMatch = isSearchActive && matchingTurnIds.has(turnKey)
 
+                    // Keep the live tail, interactive auth and annotated replies fully laid out.
+                    const history = !isSearchActive && index < turns.length - 1 && (
+                      (turn.type === 'user' && !turn.message.isPending && !turn.message.isQueued) ||
+                      (turn.type === 'assistant' && turn.isComplete && !turn.isStreaming && !turn.response?.annotations?.length)
+                    )
                     // User turns - render with MemoizedMessageBubble
                     // Extra padding creates visual separation from AI responses
                     if (turn.type === 'user') {
                       return (
                         <div
-                          key={turnKey} data-reading-turn={turnKey}
-                          ref={el => { if (el) turnRefs.current.set(turnKey, el); else turnRefs.current.delete(turnKey) }}
+                          key={turnKey} data-reading-turn={turnKey} data-chat-history={history ? "" : undefined}
+                          ref={turnRef(turn, turnKey)}
                           className={cn(
                             compactMode ? "pt-2 pb-1" : CHAT_LAYOUT.userMessagePadding,
                             "rounded-lg transition-all duration-200",
@@ -1686,7 +1721,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                       return (
                         <div
                           key={turnKey} data-reading-turn={turnKey}
-                          ref={el => { if (el) turnRefs.current.set(turnKey, el); else turnRefs.current.delete(turnKey) }}
+                          ref={turnRef(turn, turnKey)}
                           className={cn(
                             "rounded-lg transition-all duration-200",
                             isCurrentMatch && "ring-2 ring-info ring-offset-2 ring-offset-background",
@@ -1716,11 +1751,11 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                     // mt-2 matches ResponseCard spacing for visual consistency
                     if (turn.type === 'auth-request') {
                       // Interactive only if no user message follows
-                      const isAuthInteractive = !turns.slice(index + 1).some(t => t.type === 'user')
+                      const isAuthInteractive = index > lastUserIndex
                       return (
                         <div
                           key={turnKey} data-reading-turn={turnKey}
-                          ref={el => { if (el) turnRefs.current.set(turnKey, el); else turnRefs.current.delete(turnKey) }}
+                          ref={turnRef(turn, turnKey)}
                           className={cn(
                             "mt-2 rounded-lg transition-all duration-200",
                             isCurrentMatch && "ring-2 ring-info ring-offset-2 ring-offset-background",
@@ -1738,14 +1773,14 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                     }
 
                     // Check if this is the last response (for Accept Plan button visibility)
-                    const isLastResponse = index === turns.length - 1 || !turns.slice(index + 1).some(t => t.type === 'user')
+                    const isLastResponse = index > lastUserIndex
 
                     // Assistant turns - render with TurnCard (buffered streaming)
                     const assistantUiKey = getAssistantTurnUiKey(turn, index)
                     return (
                       <div
-                        data-note-margin style={{position:"relative"}} key={turnKey} data-reading-turn={turnKey}
-                        ref={el => { if (el) turnRefs.current.set(turnKey, el); else turnRefs.current.delete(turnKey) }}
+                        data-note-margin style={{position:"relative"}} key={turnKey} data-reading-turn={turnKey} data-chat-history={history ? "" : undefined}
+                        ref={turnRef(turn, turnKey)}
                         className={cn(
                           "pt-2",
                           "rounded-lg transition-all duration-200",
@@ -1943,7 +1978,7 @@ export const ChatDisplay = React.forwardRef<ChatDisplayHandle, ChatDisplayProps>
                 {/* Processing Indicator - always visible while processing */}
                 {session.isProcessing && (() => {
                   // Find the last user message timestamp for accurate elapsed time
-                  const lastUserMsg = [...session.messages].reverse().find(m => m.role === 'user')
+                  const lastUserMsg = session.messages.findLast(m => m.role === 'user')
                   return (
                     <ProcessingIndicator
                       startTime={lastUserMsg?.timestamp}

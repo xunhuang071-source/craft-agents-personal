@@ -1829,15 +1829,23 @@ export function ResponseCard({
     }
   }, [activeAnnotationDetail, activeAnnotation, closeSelectionMenu])
 
+  const markedRoot = useRef<HTMLElement | null>(null)
   useEffect(() => {
     const root = contentLayerRef.current
-    if (!root) {
-      setAnnotationOverlay({ rects: [], chips: [] })
+    // Most responses have no annotations. Avoid DOM walks, fresh empty state
+    // and one resize listener per response on every displayed streaming update.
+    if (!root || !renderedAnnotations.length) {
+      if (markedRoot.current) {
+        clearAnnotationMarks(markedRoot.current)
+        clearBlockAnnotationMarkers(markedRoot.current)
+        markedRoot.current = null
+        setAnnotationOverlay({ rects: [], chips: [] })
+      }
       return
     }
+    markedRoot.current = root
 
     const computeGeometry = () => {
-      if (!renderedAnnotations.length) return { rects: [], chips: [] }
       const geometry = computeAnnotationOverlayGeometry({
         root,
         renderedAnnotations,
@@ -1858,11 +1866,6 @@ export function ResponseCard({
       clearAnnotationMarks(root)
       clearBlockAnnotationMarkers(root)
 
-      if (!renderedAnnotations.length) {
-        setAnnotationOverlay({ rects: [], chips: [] })
-        return
-      }
-
       const next = computeGeometry()
       for (const annotation of renderedAnnotations) {
         applyBlockAnnotationMarker(root, annotation)
@@ -1872,7 +1875,6 @@ export function ResponseCard({
 
     // Fast path: coordinates only, no DOM mutation. Used by scroll/resize.
     const recomputeOverlayCoords = () => {
-      if (!renderedAnnotations.length) return
       setAnnotationOverlay(computeGeometry())
     }
 

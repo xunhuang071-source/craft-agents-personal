@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { PiAgent } from '../pi-agent.ts'
 import type { BackendConfig } from '../backend/types.ts'
 import { AbortReason } from '../core/session-lifecycle.ts'
@@ -22,6 +25,74 @@ function createConfig(): BackendConfig {
 }
 
 describe('PiAgent subprocess error handling', () => {
+  it('starts one real child, reuses it, and survives reconnect and exit before ready', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pi-startup-'))
+    const script = join(dir, 'child.mjs')
+    const starts = join(dir, 'starts')
+    writeFileSync(script, `
+      import { appendFileSync } from 'node:fs'
+      import { createInterface } from 'node:readline'
+      appendFileSync(${JSON.stringify(starts)}, 'x')
+      for await (const line of createInterface({input:process.stdin})) {
+        const { type, id } = JSON.parse(line)
+        if (type === 'init') console.log(JSON.stringify({type:'ready',sessionId:'sdk-id'}))
+        if (type === 'set_auto_compaction') console.log(JSON.stringify({type:'set_auto_compaction_result',id,success:true,enabled:true}))
+        if (type === 'shutdown') break
+      }
+    `)
+    const agent = new PiAgent({ ...createConfig(), runtime: { paths: { piServer: script, node: process.execPath } } }) as any
+    agent.resolvedCwd = () => dir
+    agent.getPiAuth = async () => ({ provider: 'test' })
+    try {
+      await Promise.all(Array.from({ length: 8 }, () => agent.ensureSubprocess()))
+      await agent.ensureSubprocess()
+      expect(readFileSync(starts, 'utf8')).toBe('x')
+      expect(agent.getSessionId()).toBe('sdk-id')
+      await agent.reconnect()
+      await agent.ensureSubprocess()
+      expect(readFileSync(starts, 'utf8')).toBe('xx')
+      expect(agent.pendingAutoCompactionToggles.size).toBe(0)
+      await agent.reconnect()
+      writeFileSync(script, 'process.stdin.once("data", () => process.exit(1))')
+      await expect(agent.ensureSubprocess()).rejects.toThrow('stopped during startup')
+      expect(agent.getSessionId()).toBe('sdk-id')
+      expect(agent.startup).toBeNull()
+    } finally {
+      agent.destroy()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('shares startup across concurrent requests and allows a fresh attempt after failure', async () => {
+    const agent = new PiAgent(createConfig()) as any
+    let starts = 0
+    let reject!: (error: Error) => void
+    const gate = new Promise<void>((_, fail) => { reject = fail })
+    agent.spawnSubprocess = async () => { if (++starts === 1) await gate }
+    try {
+      const attempts = Promise.allSettled(Array.from({ length: 8 }, () => agent.ensureSubprocess()))
+      await new Promise<void>(resolve => setImmediate(resolve))
+      reject(Error('credentials unavailable'))
+      expect((await attempts).every(result => result.status === 'rejected')).toBe(true)
+      expect(starts).toBe(1)
+      await agent.ensureSubprocess()
+      expect(starts).toBe(2)
+    } finally { agent.destroy() }
+  })
+
+  it('cannot spawn after destruction while credentials are still resolving', async () => {
+    const agent = new PiAgent({ ...createConfig(), runtime: { paths: { piServer: 'unused' } } }) as any
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    agent.getPiAuth = async () => { await held; return { provider: 'test' } }
+    const pending = agent.ensureSubprocess()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    agent.destroy()
+    release()
+    await expect(pending).rejects.toThrow('startup cancelled')
+    expect(agent.subprocess).toBeNull()
+  })
+
   it('rejects retired OpenAI OAuth before starting the subprocess or loading credentials', async () => {
     for (const piAuthProvider of ['openai', 'openai-codex']) {
       const agent = new PiAgent({ ...createConfig(), authType: 'oauth', runtime: { piAuthProvider } })

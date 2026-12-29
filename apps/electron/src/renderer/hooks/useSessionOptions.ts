@@ -10,7 +10,7 @@
  * 3. Add UI control in FreeFormInput.tsx (or wherever needed)
  */
 
-import type { PermissionMode } from '../../shared/types'
+import type { PermissionMode, Session } from '../../shared/types'
 import type { ThinkingLevel } from '@craft-agent/shared/agent/thinking-levels'
 import { DEFAULT_THINKING_LEVEL } from '@craft-agent/shared/agent/thinking-levels'
 
@@ -49,3 +49,23 @@ export function mergeSessionOptions(
   }
 }
 
+
+/** Reconcile a snapshot with at most one copy, preserving permission versions. */
+export function syncSessionOptions(
+  previous: Map<string, SessionOptions>,
+  sessions: readonly Pick<Session, 'id' | 'permissionMode' | 'thinkingLevel'>[],
+) {
+  let next = previous
+  for (const session of sessions) {
+    const current = next.get(session.id)
+    const permissionMode = session.permissionMode ?? defaultSessionOptions.permissionMode
+    const thinkingLevel = session.thinkingLevel ?? defaultSessionOptions.thinkingLevel
+    const remove = permissionMode === defaultSessionOptions.permissionMode &&
+      thinkingLevel === defaultSessionOptions.thinkingLevel && current?.permissionModeVersion == null
+    if (remove ? !current : current?.permissionMode === permissionMode && current.thinkingLevel === thinkingLevel) continue
+    if (next === previous) next = new Map(previous)
+    if (remove) next.delete(session.id)
+    else next.set(session.id, { ...current, permissionMode, thinkingLevel })
+  }
+  return next
+}

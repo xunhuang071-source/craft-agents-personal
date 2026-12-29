@@ -373,20 +373,42 @@ export const invalidateHistoryAtom = atom(null, (get, set, ids: Iterable<string>
 
 // A creation event can race both the first streamed message and createSession().
 // A summary can supply missing metadata but never proves the transcript complete.
-export const applySessionSummaryAtom = atom(null, (get, set, row: Session, newerEvents: boolean, stale: boolean) => {
-  const current = get(sessionAtomFamily(row.id))
-  const next = current ? {
-    ...current, ...row,
-    ...(newerEvents ? current : {}),
-    workspaceName: current.workspaceName || row.workspaceName,
-    messages: current.messages,
-  } : row
-  set(sessionAtomFamily(row.id), next)
-  publishSessionMeta(get, set, row.id, next)
+export type SessionSummaryUpdate = { row: Session, newerEvents: boolean, stale: boolean }
+export const applySessionSummariesAtom = atom(null, (get, set, updates: SessionSummaryUpdate[]) => {
+  const previous = get(sessionMetaMapAtom)
+  let metadata = previous
   const ids = get(sessionIdsAtom)
-  if (!ids.includes(row.id)) set(sessionIdsAtom, [row.id, ...ids])
-  if (stale) set(invalidateHistoryAtom, [row.id])
-  return next
+  const known = new Set(ids)
+  const added: string[] = []
+  const invalidate: string[] = []
+  const created: Session[] = []
+  for (const { row, newerEvents, stale } of updates) {
+    const target = sessionAtomFamily(row.id)
+    const current = get(target)
+    const next = current ? {
+      ...current, ...row,
+      ...(newerEvents ? current : {}),
+      workspaceName: current.workspaceName || row.workspaceName,
+      messages: current.messages,
+    } : row
+    set(target, next)
+    const prior = metadata.get(row.id)
+    const meta = extractSessionMeta(next)
+    if (!prior || !sameMeta(prior, meta, false)) {
+      if (metadata === previous) metadata = new Map(previous)
+      metadata.set(row.id, meta)
+    }
+    if (!known.has(row.id)) {
+      added.push(row.id)
+      known.add(row.id)
+    }
+    if (stale) invalidate.push(row.id)
+    else created.push(next)
+  }
+  if (metadata !== previous) set(sessionMetaMapAtom, metadata)
+  if (added.length) set(sessionIdsAtom, [...added.reverse(), ...ids])
+  if (invalidate.length) set(invalidateHistoryAtom, invalidate)
+  return created
 })
 
 /**
@@ -650,7 +672,7 @@ async function loadSessionMessages(
   get: Getter,
   set: Setter,
   sessionId: string,
-  options?: { force?: boolean; recover?: boolean },
+  options?: { force?: boolean; recover?: boolean; flushPending?: () => void },
 ): Promise<Session | null> {
   const force = options?.force ?? false
 
@@ -687,6 +709,9 @@ async function loadSessionMessages(
       return null
     }
 
+    // A delta buffered during recovery must count as a live edit before the
+    // identity check below can let the older snapshot replace the session.
+    options?.flushPending?.()
     // Merge messages and disk-only fields into existing session, preserving in-memory UI state.
     // The renderer's atom is authoritative for UI fields (hasUnread, isFlagged, etc.)
     // because optimistic updates may have changed them since the disk write.
@@ -748,8 +773,8 @@ async function loadSessionMessages(
 
 // Unlike a manual force reload, recovery shares pending panel reads and keeps
 // the current loaded flag until a response arrives, preserving the reading anchor.
-export const recoverSessionMessagesAtom = atom(null, (get, set, id: string) =>
-  loadSessionMessages(get, set, id, { recover: true }))
+export const recoverSessionMessagesAtom = atom(null, (get, set, id: string, flushPending?: () => void) =>
+  loadSessionMessages(get, set, id, { recover: true, flushPending }))
 
 export const ensureSessionMessagesLoadedAtom = atom(
   null,

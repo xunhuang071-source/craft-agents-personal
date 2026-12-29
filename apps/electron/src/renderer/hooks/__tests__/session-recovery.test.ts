@@ -27,7 +27,11 @@ function row(id: string, extras: Partial<Session> = {}): Session {
 test('one snapshot serves a burst of created and stalled sessions, without reading history', async () => {
   const store = createStore()
   const synced: string[] = []
-  const read = createSummaryReader(store, s => synced.push(s.id))
+  let listWrites = 0, orderWrites = 0, optionWrites = 0
+  const read = createSummaryReader(store, sessions => {
+    optionWrites++
+    synced.push(...sessions.map(s => s.id))
+  })
   const messages = [msg('anchor')]
   store.set(addSessionAtom, row('old', { messages, isProcessing: true, lastReadMessageId: 'anchor' }))
   const rows = Array.from({ length: 20 }, (_, i) => row(`new${i}`, { name: `worker ${i}`, messageCount: 15 }))
@@ -36,7 +40,10 @@ test('one snapshot serves a burst of created and stalled sessions, without readi
     getSessions: async () => { lists++; return [...rows, row('ignore'), row('old', { isProcessing: false })] },
     getSessionMessages: async id => { histories++; return row(id, { messages: [...messages, msg('new')] }) },
   })
+  store.sub(sessionMetaMapAtom, () => listWrites++)
+  store.sub(sessionIdsAtom, () => orderWrites++)
   await Promise.all([...rows.map(s => read(s.id, 'created')), read('old', 'stale'), read('new0', 'created')])
+  expect([listWrites, orderWrites, optionWrites]).toEqual([1, 1, 1])
   expect([lists, histories, synced.length]).toEqual([1, 0, 20])
   expect(store.get(sessionIdsAtom)).toHaveLength(21)
   expect(store.get(sessionMetaMapAtom).has('ignore')).toBe(false)
@@ -181,4 +188,33 @@ test('recovery keeps live completion and the loaded flag while waiting for histo
   await done
   expect(store.get(sessionAtomFamily('open'))?.messages).toEqual([...before.messages, final])
   expect(store.get(sessionMetaMapAtom).get('open')?.isProcessing).toBe(false)
+})
+
+test('a buffered delta arriving during a recovery prevents replacement by a stale terminal snapshot', async () => {
+  const store = createStore()
+  const gate = Promise.withResolvers<Session>()
+  api({ getSessionMessages: () => gate.promise })
+  const stream = msg('live', { role: 'assistant', isStreaming: true, content: 'ab' })
+  const before = row('a', { isProcessing: true, messages: [stream] })
+  store.set(addSessionAtom, before)
+  const done = store.set(recoverSessionMessagesAtom, 'a', () => {
+    store.set(updateSessionAtom, 'a', () => ({ ...before, messages: [{ ...stream, content: 'abc' }] }))
+  })
+  gate.resolve(row('a', { isProcessing: false, messages: [msg('prefix')] }))
+  await done
+  const current = store.get(sessionAtomFamily('a'))
+  expect(current?.isProcessing).toBe(true)
+  expect(current?.messages.map(m => m.content)).toEqual(['prefix', 'abc'])
+})
+
+test('a stale summary must check pending edits before accepting a server snapshot', async () => {
+  const store = createStore()
+  const running = row('worker', { isProcessing: true })
+  store.set(addSessionAtom, running)
+  api({ getSessions: async () => [row('worker', { isProcessing: false })] })
+  const read = createSummaryReader(store, () => {}, id => {
+    store.set(updateSessionAtom, id, () => ({ ...running, messages: [msg('live')] }))
+  })
+  expect(await read('worker', 'stale')).toBe('failed')
+  expect(store.get(sessionAtomFamily('worker'))?.isProcessing).toBe(true)
 })

@@ -1,7 +1,7 @@
 import type { getDefaultStore } from 'jotai'
 import type { Session, StoredAttachment } from '../../shared/types'
 import { visibleSessionIdsAtom } from '../atoms/panel-stack'
-import { applySessionSummaryAtom, invalidateHistoryAtom, loadedSessionsAtom, sessionAtomFamily, sessionIdsAtom } from '../atoms/sessions'
+import { applySessionSummariesAtom, type SessionSummaryUpdate, invalidateHistoryAtom, loadedSessionsAtom, sessionAtomFamily, sessionIdsAtom } from '../atoms/sessions'
 
 type Store = ReturnType<typeof getDefaultStore>
 export type RecoveryResult = 'refreshed' | 'preserved_stale_messages' | 'failed'
@@ -29,7 +29,7 @@ export async function recoverVisibleSessions(store: Store, refresh: (id: string)
 
 // One metadata snapshot per burst. Requests arriving during a read need a newer
 // snapshot, so collect them for one trailing batch instead of sharing stale data.
-export function createSummaryReader(store: Store, syncOptions: (session: Session) => void) {
+export function createSummaryReader(store: Store, syncOptions: (sessions: Session[]) => void, flushPending?: (id: string) => void) {
   type Request = {
     target: ReturnType<typeof sessionAtomFamily>
     reason: 'created' | 'stale'
@@ -52,9 +52,12 @@ export function createSummaryReader(store: Store, syncOptions: (session: Session
       }
       if (!before.size) return
       const rows = await window.electronAPI.getSessions()
+      const updates: SessionSummaryUpdate[] = []
+      const accepted: Request[] = []
       for (const row of rows) {
         const requests = batch.get(row.id)
         if (!requests || !before.has(row.id)) continue
+        flushPending?.(row.id)
         const target = sessionAtomFamily(row.id)
         const live = requests.filter(r => r.target === target)
         if (!live.length) continue
@@ -63,9 +66,13 @@ export function createSummaryReader(store: Store, syncOptions: (session: Session
         if (stale && current !== before.get(row.id)) continue
         if (stale && store.get(visibleSessionIdsAtom).has(row.id)) continue
         if (!stale && alreadyCreated(row.id)) continue
-        const summary = store.set(applySessionSummaryAtom, row, current !== before.get(row.id), stale)
-        if (!stale) syncOptions(summary)
-        for (const request of live) request.result = 'refreshed'
+        updates.push({ row, newerEvents: current !== before.get(row.id), stale })
+        accepted.push(...live)
+      }
+      if (updates.length) {
+        const created = store.set(applySessionSummariesAtom, updates)
+        if (created.length) syncOptions(created)
+        for (const request of accepted) request.result = 'refreshed'
       }
     } catch (error) {
       console.error('[SessionRecovery] Could not refresh session summaries', error)

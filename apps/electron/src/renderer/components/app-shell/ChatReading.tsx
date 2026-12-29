@@ -1,5 +1,6 @@
 import * as React from 'react'
 import './chat-reading.css'
+import { observeChatTurns } from './chat-turn-viewport'
 
 type Position = { top: number; count: number; total: number; anchor?: string; offset: number }
 // No transcript or user text. Missing entries follow the tail, including new chats.
@@ -36,8 +37,9 @@ export function ChatReading({
   React.useLayoutEffect(() => {
     const viewport = marker.current?.closest<HTMLElement>('[data-radix-scroll-area-viewport]')
     const content = viewport?.firstElementChild
-    if (!viewport || !content) return
-    const rows = () => Array.from(content.querySelectorAll<HTMLElement>('[data-reading-turn]'))
+    const list = marker.current?.parentElement
+    if (!viewport || !content || !list) return
+    const { rows, disconnect } = observeChatTurns(viewport, list)
     const saved = positions.get(id)
     following.current = !saved && !search
     let lastHeight = viewport.scrollHeight
@@ -86,7 +88,7 @@ export function ChatReading({
       if (following.current) viewport.scrollTop = viewport.scrollHeight
       else if (pending) {
         const row = pending.anchor
-          ? content.querySelector<HTMLElement>(`[data-reading-turn="${CSS.escape(pending.anchor)}"]`)
+          ? list.querySelector<HTMLElement>(`[data-reading-turn="${CSS.escape(pending.anchor)}"]`)
           : null
         viewport.scrollTop = row
           ? viewport.scrollTop +
@@ -156,6 +158,7 @@ export function ChatReading({
     viewport.addEventListener('wheel', unstick, { passive: true })
     viewport.addEventListener('scroll', scroll)
     return () => {
+      disconnect()
       observer.disconnect()
       viewport.removeEventListener('wheel', unstick)
       viewport.removeEventListener('scroll', scroll)

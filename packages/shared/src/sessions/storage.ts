@@ -740,6 +740,8 @@ export async function clearPendingPlanExecution(
   workspaceRootPath: string,
   sessionId: string
 ): Promise<void> {
+  const header = readSessionHeader(getSessionFilePath(workspaceRootPath, sessionId));
+  if (header && !header.pendingPlanExecution) return;
   const session = loadSession(workspaceRootPath, sessionId);
   // Nothing pending (the common case: this runs on every user message): no rewrite. Rewriting the
   // whole file here raced concurrent sends on the shared .tmp path and could revert newer writes.
@@ -757,7 +759,7 @@ export function getPendingPlanExecution(
   workspaceRootPath: string,
   sessionId: string
 ): { planPath: string; draftInputSnapshot?: string; awaitingCompaction: boolean; executionDispatched: boolean } | null {
-  const session = loadSession(workspaceRootPath, sessionId);
+  const session = readSessionHeader(getSessionFilePath(workspaceRootPath, sessionId)) ?? loadSession(workspaceRootPath, sessionId);
   if (!session?.pendingPlanExecution) return null;
   return {
     ...session.pendingPlanExecution,

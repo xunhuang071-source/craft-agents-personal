@@ -9,9 +9,10 @@ import { useSetAtom, useStore, useAtomValue, useAtom } from 'jotai'
 import type { Session, Workspace, SessionEvent, Message, FileAttachment, StoredAttachment, PermissionRequest, CredentialRequest, CredentialResponse, SetupNeeds, SessionStatus, NewChatActionParams, ContentBadge, LlmConnectionWithStatus, PermissionModeState } from '../shared/types'
 import type { SessionDraft, DraftAttachmentRef } from '@craft-agent/shared/config'
 import type { SessionOptions, SessionOptionUpdates } from './hooks/useSessionOptions'
-import { defaultSessionOptions, mergeSessionOptions } from './hooks/useSessionOptions'
+import { defaultSessionOptions, mergeSessionOptions, syncSessionOptions } from './hooks/useSessionOptions'
 import { generateMessageId } from '../shared/types'
 import { useEventProcessor } from './event-processor'
+import { createDeltaBatch } from './event-processor/delta-batch'
 import type { AgentEvent, Effect } from './event-processor'
 import { AppShell } from '@/components/app-shell/AppShell'
 import { SessionDeleteCard, type SessionDeleteRequest, type SessionDeleteChoice } from '@/components/app-shell/SessionDeleteCard'
@@ -427,8 +428,7 @@ export default function App() {
 
   const applyPermissionModeState = useCallback((sessionId: string, state: PermissionModeState, source: 'event' | 'reconcile') => {
     setSessionOptions(prev => {
-      const next = new Map(prev)
-      const current = next.get(sessionId) ?? defaultSessionOptions
+      const current = prev.get(sessionId) ?? defaultSessionOptions
       const currentVersion = current.permissionModeVersion ?? -1
 
       if (state.modeVersion < currentVersion) {
@@ -455,6 +455,9 @@ export default function App() {
         )
       }
 
+      if (currentVersion === state.modeVersion && current.permissionMode === state.permissionMode &&
+          current.previousPermissionMode === state.previousPermissionMode) return prev
+      const next = new Map(prev)
       next.set(sessionId, {
         ...current,
         permissionMode: state.permissionMode,
@@ -479,52 +482,34 @@ export default function App() {
   }, [applyPermissionModeState])
 
   // Event processor hook - handles all agent events through pure functions
-  const { processAgentEvent, clearStreamingState } = useEventProcessor()
+  const { processAgentEvent, clearStreamingState, getStreamingState } = useEventProcessor()
+  const deltaBatch = useRef<ReturnType<typeof createDeltaBatch> | null>(null)
 
-  const syncSessionOptionsFromSession = useCallback((session: Session) => {
-    setSessionOptions(prev => {
-      const next = new Map(prev)
-      const current = next.get(session.id)
-      const merged = {
-        ...defaultSessionOptions,
-        ...current,
-        permissionMode: session.permissionMode ?? defaultSessionOptions.permissionMode,
-        thinkingLevel: session.thinkingLevel ?? DEFAULT_THINKING_LEVEL,
-      }
-
-      const hasNonDefaultMode = merged.permissionMode !== defaultSessionOptions.permissionMode
-      const hasNonDefaultThinking = merged.thinkingLevel !== DEFAULT_THINKING_LEVEL
-
-      if (!hasNonDefaultMode && !hasNonDefaultThinking && merged.permissionModeVersion == null) {
-        next.delete(session.id)
-      } else {
-        next.set(session.id, merged)
-      }
-
-      return next
-    })
+  const syncOptions = useCallback((sessions: Session[]) => {
+    setSessionOptions(prev => syncSessionOptions(prev, sessions))
   }, [])
 
-  const readSummary = useMemo(() => createSummaryReader(store, syncSessionOptionsFromSession), [store, syncSessionOptionsFromSession])
+  const readSummary = useMemo(() => createSummaryReader(store, syncOptions, id => deltaBatch.current?.flush(id)), [store, syncOptions])
   const refreshSessionFromServer = useCallback(async (sessionId: string): Promise<RecoveryResult> => {
+    deltaBatch.current?.flush(sessionId)
     if (!store.get(visibleSessionIdsAtom).has(sessionId)) {
       const result = await readSummary(sessionId, 'stale')
       if (result === 'refreshed' && !store.get(sessionAtomFamily(sessionId))?.isProcessing) clearStreamingState(sessionId)
       return result
     }
     try {
-      const fresh = await store.set(recoverSessionMessagesAtom, sessionId)
+      const fresh = await store.set(recoverSessionMessagesAtom, sessionId, () => deltaBatch.current?.flush(sessionId))
       if (!fresh) return 'failed'
       if (!store.get(loadedSessionsAtom).has(sessionId)) return 'preserved_stale_messages'
       if (!fresh.isProcessing) clearStreamingState(sessionId)
-      syncSessionOptionsFromSession(fresh)
+      syncOptions([fresh])
       void reconcilePermissionModeState(sessionId)
       return 'refreshed'
     } catch (err) {
       console.error(`[App] Failed to refresh session ${sessionId}:`, err)
       return 'failed'
     }
-  }, [clearStreamingState, readSummary, syncSessionOptionsFromSession, reconcilePermissionModeState, store])
+  }, [clearStreamingState, readSummary, syncOptions, reconcilePermissionModeState, store])
 
   const loadSessionsFromServer = useCallback(async () => {
     setSessionLoadError(null)
@@ -591,6 +576,7 @@ export default function App() {
     try {
       const snapshots = new Map(Array.from(beforeIds, id => [id, store.get(sessionAtomFamily(id))] as const))
       const rows = await window.electronAPI.getSessions()
+      deltaBatch.current?.flushAll()
       // Keep events received while the metadata request was in flight, including deletes.
       const sessions = rows.filter(row => store.get(sessionAtomFamily(row.id)) === (snapshots.get(row.id) ?? null))
       const returnedIds = new Set(rows.map(s => s.id))
@@ -626,9 +612,7 @@ export default function App() {
       const nextMetaMap = store.set(refreshSessionsMetadataAtom, { sessions, loadedSessionIds, removeMissing })
 
       // Sync app-level state (React hooks / non-atom concerns) after the atom transaction
-      for (const session of sessions) {
-        syncSessionOptionsFromSession(session)
-      }
+      syncOptions(sessions)
       await Promise.allSettled(sessions.map(s => reconcilePermissionModeState(s.id)))
 
       return nextMetaMap
@@ -647,7 +631,7 @@ export default function App() {
       })
       return null
     }
-  }, [store, syncSessionOptionsFromSession, reconcilePermissionModeState, windowWorkspaceId, windowRemoteWorkspaceId])
+  }, [store, syncOptions, reconcilePermissionModeState, windowWorkspaceId, windowRemoteWorkspaceId])
 
   // Stale session watchdog — catches stuck sessions that the reconnect protocol misses
   const { trackSessionActivity } = useStaleSessionRecovery({
@@ -938,16 +922,7 @@ export default function App() {
     }
 
     const deferred = deferredProgress.current
-    const unsubscribePanels = store.sub(visibleSessionIdsAtom, () => {
-      if (!deferred.size) return
-      for (const id of store.get(visibleSessionIdsAtom)) {
-        if (deferred.delete(id)) store.set(syncSessionProgressAtom, id)
-      }
-    })
-
-    const cleanup = window.electronAPI.onSessionEvent((event: SessionEvent) => {
-      if (!('sessionId' in event)) return
-
+    const deliver = (event: SessionEvent) => {
       const sessionId = event.sessionId
       const workspaceId = windowWorkspaceId ?? ''
 
@@ -961,14 +936,12 @@ export default function App() {
 
       if (event.type === 'session_deleted') {
         deferred.delete(sessionId)
+        clearStreamingState(sessionId)
         removeSession(sessionId)
         return
       }
 
       const agentEvent = event as unknown as AgentEvent
-
-      // Track activity for stale session watchdog
-      trackSessionActivity(sessionId)
 
       // Dispatch a wakeup when compaction completes. FreeFormInput still checks
       // persisted readiness and claims dispatch atomically; this event alone is
@@ -981,6 +954,20 @@ export default function App() {
 
       // Check if session is currently streaming (atom is source of truth)
       const atomSession = store.get(sessionAtomFamily(sessionId))
+      // A continuation only changes message content. No sidebar fields or task
+      // effects depend on it. A new bubble still takes the full publication path.
+      if (event.type === 'text_delta') {
+        const { session } = processAgentEvent(event, atomSession, workspaceId)
+        if (atomSession && session.messages.length === atomSession.messages.length) {
+          store.set(sessionAtomFamily(sessionId), session)
+        } else {
+          const background = !store.get(visibleSessionIdsAtom).has(sessionId)
+          if (background) deferred.add(sessionId)
+          else deferred.delete(sessionId)
+          updateSessionDirect(sessionId, () => session, background)
+        }
+        return
+      }
       const isStreaming = atomSession?.isProcessing === true
       const isHandoff = handoffEventTypes.has(event.type)
 
@@ -997,7 +984,7 @@ export default function App() {
         )
 
         // Update atom directly (UI sees update immediately)
-        const ordinaryProgress = event.type === 'text_delta' || event.type === 'tool_start' ||
+        const ordinaryProgress = event.type === 'tool_start' ||
           event.type === 'tool_result' || event.type === 'task_progress'
         const background = ordinaryProgress && !store.get(visibleSessionIdsAtom).has(sessionId)
         if (background) deferred.add(sessionId)
@@ -1061,11 +1048,39 @@ export default function App() {
       updateSessionDirect(sessionId, () => updatedSession)
 
       deferred.delete(sessionId)
+    }
+
+    const batch = createDeltaBatch(deliver, () => store.get(visibleSessionIdsAtom), (id, turnId) => {
+      const stream = getStreamingState(id)
+      if (!stream || stream.turnId !== turnId) return null
+      const target = sessionAtomFamily(id)
+      return store.get(target) ? target : null
+    })
+    deltaBatch.current = batch
+    const unsubscribePanels = store.sub(visibleSessionIdsAtom, () => {
+      batch.flushVisible()
+      if (!deferred.size) return
+      for (const id of store.get(visibleSessionIdsAtom)) {
+        if (deferred.delete(id)) store.set(syncSessionProgressAtom, id)
+      }
     })
 
-    return () => { cleanup(); unsubscribePanels() }
+    const cleanup = window.electronAPI.onSessionEvent(event => {
+      if (!('sessionId' in event)) return
+      if (event.type !== 'session_created' && event.type !== 'session_deleted') trackSessionActivity(event.sessionId)
+      batch.push(event)
+    })
+
+    return () => {
+      cleanup()
+      unsubscribePanels()
+      batch.flushAll()
+      deltaBatch.current = null
+    }
   }, [
     processAgentEvent,
+    getStreamingState,
+    clearStreamingState,
     trackSessionActivity,
     windowWorkspaceId,
     store,
@@ -1073,7 +1088,6 @@ export default function App() {
     readSummary,
     showSessionNotification,
     removeSession,
-    syncSessionOptionsFromSession,
     applyPermissionModeState,
     reconcilePermissionModeState,
   ])
@@ -1087,6 +1101,7 @@ export default function App() {
         return
       }
 
+      deltaBatch.current?.flushAll()
       await refreshSessionListMetadataFromServer({
         removeMissing: false,
         reason: 'stale-reconnect',
@@ -1132,10 +1147,10 @@ export default function App() {
     const session = await window.electronAPI.createSession(workspaceId, options)
     // Add to per-session atom and metadata map (no sessionsAtom)
     addSession(session)
-    syncSessionOptionsFromSession(session)
+    syncOptions([session])
 
     return session
-  }, [addSession, syncSessionOptionsFromSession, llmConnections, workspaceDefaultLlmConnection, resolveDefaultConnectionSlug])
+  }, [addSession, syncOptions, llmConnections, workspaceDefaultLlmConnection, resolveDefaultConnectionSlug])
 
   // Deep link navigation is initialized later after handleInputChange is defined
 
