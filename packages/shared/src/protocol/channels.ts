@@ -135,11 +135,9 @@ export const RPC_CHANNELS = {
   update: {
     CHECK: 'update:check',
     GET_INFO: 'update:getInfo',
-    INSTALL: 'update:install',
     DISMISS: 'update:dismiss',
     GET_DISMISSED: 'update:getDismissed',
     AVAILABLE: 'update:available',
-    DOWNLOAD_PROGRESS: 'update:downloadProgress',
   },
   shell: {
     OPEN_URL: 'shell:openUrl',

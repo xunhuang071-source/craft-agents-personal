@@ -31,6 +31,7 @@ import {
   SettingsToggle,
   SettingsInput,
 } from '@/components/settings'
+import { PI_CHANGELOG } from '../../../shared/pi-sdk-update'
 import { useUpdateChecker } from '@/hooks/useUpdateChecker'
 
 export const meta: DetailsPageMeta = {
@@ -110,7 +111,7 @@ export default function AppSettingsPage() {
   const [proxyError, setProxyError] = useState<string | undefined>()
   const [isSavingProxy, setIsSavingProxy] = useState(false)
 
-  // Auto-update state (Check Now / Update Ready only shown in Electron, not WebUI)
+  // Pi SDK metadata is available in Electron only.
   const isElectron = window.electronAPI.getRuntimeEnvironment() === 'electron'
   const updateChecker = useUpdateChecker()
   const [isCheckingForUpdates, setIsCheckingForUpdates] = useState(false)
@@ -312,18 +313,23 @@ export default function AppSettingsPage() {
               <SettingsSection title={t("settings.about.title")}>
                 <SettingsCard>
                   <SettingsRow label={t("settings.about.version")}>
-                    <div className="flex items-center gap-2">
-                      <span className="text-muted-foreground">
-                        {updateChecker.updateInfo?.currentVersion ?? t("common.loading")}
-                      </span>
-                      {isElectron && updateChecker.isDownloading && updateChecker.updateInfo?.latestVersion && (
-                        <div className="flex items-center gap-2 text-muted-foreground text-sm">
-                          <Spinner className="w-3 h-3" />
-                          <span>{t("settings.about.downloading", { version: updateChecker.updateInfo.latestVersion, percent: updateChecker.downloadProgress })}</span>
-                        </div>
-                      )}
-                    </div>
+                    <span className="text-muted-foreground">
+                      {updateChecker.updateInfo?.currentVersion ?? t("common.loading")}
+                    </span>
                   </SettingsRow>
+                  {isElectron && (
+                    <SettingsRow label="Pi SDK">
+                      <span className="text-muted-foreground">{updateChecker.updateInfo?.sdkVersion ?? t("common.loading")}</span>
+                    </SettingsRow>
+                  )}
+                  {isElectron && updateChecker.updateInfo?.latestVersion && (
+                    <SettingsRow label={t("settings.about.sdkLatest")}>
+                      <span className="text-muted-foreground">
+                        {updateChecker.updateInfo.error && `${t("settings.about.sdkCached")} `}
+                        {updateChecker.updateInfo.latestVersion}
+                      </span>
+                    </SettingsRow>
+                  )}
                   {isElectron && (
                     <SettingsRow label={t("settings.about.checkForUpdates")}>
                       <Button
@@ -343,13 +349,10 @@ export default function AppSettingsPage() {
                       </Button>
                     </SettingsRow>
                   )}
-                  {isElectron && updateChecker.isReadyToInstall && updateChecker.updateInfo?.latestVersion && (
-                    <SettingsRow label={t("settings.about.updateReady")}>
-                      <Button
-                        size="sm"
-                        onClick={updateChecker.installUpdate}
-                      >
-                        {t("settings.about.restartToUpdate", { version: updateChecker.updateInfo.latestVersion })}
+                  {isElectron && (
+                    <SettingsRow label="Pi SDK · GitHub">
+                      <Button variant="ghost" size="sm" onClick={() => window.electronAPI.openUrl(PI_CHANGELOG)}>
+                        {t("settings.about.sdkChanges")}
                       </Button>
                     </SettingsRow>
                   )}

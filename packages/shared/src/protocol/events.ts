@@ -44,7 +44,6 @@ export interface BroadcastEventMap {
 
   // Update broadcasts (global)
   [RPC_CHANNELS.update.AVAILABLE]: [info: UpdateInfo]
-  [RPC_CHANNELS.update.DOWNLOAD_PROGRESS]: [progress: number]
 
   // Badge broadcasts (global)
   [RPC_CHANNELS.badge.DRAW]: [data: { count: number; iconDataUrl: string }]

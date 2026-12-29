@@ -280,12 +280,9 @@ export const mockElectronAPI = {
   },
 
   // Debug menu actions invoked by the mobile menu's Debug sub-page in dev mode.
-  // The real implementations call into the auto-updater; the playground just logs.
+  // The real implementations call into the Pi SDK checker; the playground just logs.
   checkForUpdates: () => {
     console.log('[Playground] checkForUpdates called')
-  },
-  installUpdate: () => {
-    console.log('[Playground] installUpdate called')
   },
 
   // ChatDisplay required mocks

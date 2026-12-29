@@ -85,14 +85,12 @@ export const LOCAL_ONLY_CHANNELS = new Set<string>([
   RPC_CHANNELS.theme.BROADCAST_WORKSPACE_THEME,
   RPC_CHANNELS.theme.WORKSPACE_THEME_CHANGED,
 
-  // update — local auto-update
+  // update — local Pi SDK version check
   RPC_CHANNELS.update.CHECK,
   RPC_CHANNELS.update.GET_INFO,
-  RPC_CHANNELS.update.INSTALL,
   RPC_CHANNELS.update.DISMISS,
   RPC_CHANNELS.update.GET_DISMISSED,
   RPC_CHANNELS.update.AVAILABLE,
-  RPC_CHANNELS.update.DOWNLOAD_PROGRESS,
 
   // releaseNotes — local app info
   RPC_CHANNELS.releaseNotes.GET,

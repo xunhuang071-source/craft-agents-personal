@@ -36,7 +36,6 @@ export const CORE_HANDLED_CHANNELS = [
 export const GUI_HANDLED_CHANNELS = [
   RPC_CHANNELS.update.CHECK,
   RPC_CHANNELS.update.GET_INFO,
-  RPC_CHANNELS.update.INSTALL,
   RPC_CHANNELS.update.DISMISS,
   RPC_CHANNELS.update.GET_DISMISSED,
   RPC_CHANNELS.badge.REFRESH,
@@ -268,10 +267,10 @@ export function registerSystemGuiHandlers(server: RpcServer, deps: HandlerDeps):
   const { sessionManager } = deps
   const windowManager = deps.windowManager
 
-  // Auto-update handlers
+  // Pi SDK metadata and per-version notification preferences
   server.handle(RPC_CHANNELS.update.CHECK, async () => {
     const { checkForUpdates } = await import('../auto-update')
-    return checkForUpdates({ autoDownload: true })
+    return checkForUpdates()
   })
 
   server.handle(RPC_CHANNELS.update.GET_INFO, async () => {
@@ -279,19 +278,15 @@ export function registerSystemGuiHandlers(server: RpcServer, deps: HandlerDeps):
     return getUpdateInfo()
   })
 
-  server.handle(RPC_CHANNELS.update.INSTALL, async () => {
-    const { installUpdate } = await import('../auto-update')
-    return installUpdate()
-  })
-
   server.handle(RPC_CHANNELS.update.DISMISS, async (_ctx, version: string) => {
     const { setDismissedUpdateVersion } = await import('@craft-agent/shared/config')
-    setDismissedUpdateVersion(version)
+    setDismissedUpdateVersion(`pi-sdk:${version}`)
   })
 
   server.handle(RPC_CHANNELS.update.GET_DISMISSED, async () => {
     const { getDismissedUpdateVersion } = await import('@craft-agent/shared/config')
-    return getDismissedUpdateVersion()
+    const saved = getDismissedUpdateVersion()
+    return saved?.startsWith('pi-sdk:') ? saved.slice(7) : null
   })
 
   // Menu actions from renderer (for unified Craft menu)

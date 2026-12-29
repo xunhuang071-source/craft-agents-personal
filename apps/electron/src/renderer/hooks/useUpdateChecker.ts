@@ -1,156 +1,60 @@
-/**
- * Update Checker Hook
- *
- * Manages auto-update state for the Electron app.
- * - Listens for update availability broadcasts from main process
- * - Tracks download progress
- * - Provides methods to check for updates and install
- * - Shows toast notification when update is ready
- * - Persistent dismissal across app restarts (per version)
- */
-
-import { useState, useEffect, useCallback, useRef } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import type { UpdateInfo } from '../../shared/types'
+import { PI_CHANGELOG } from '../../shared/pi-sdk-update'
 
-interface UseUpdateCheckerResult {
-  /** Current update info */
-  updateInfo: UpdateInfo | null
-  /** Whether an update is available */
-  updateAvailable: boolean
-  /** Whether update is currently downloading */
-  isDownloading: boolean
-  /** Whether update is ready to install */
-  isReadyToInstall: boolean
-  /** Download progress (0-100) */
-  downloadProgress: number
-  /** Check for updates manually */
-  checkForUpdates: () => Promise<void>
-  /** Install the downloaded update and restart */
-  installUpdate: () => Promise<void>
-}
+// App and Settings both subscribe in the same window.
+let notifiedVersion: string | undefined
 
-// Toast ID for update notification (allows dismiss/update)
-const UPDATE_TOAST_ID = 'update-available'
-
-export function useUpdateChecker(): UseUpdateCheckerResult {
+export function useUpdateChecker() {
   const { t } = useTranslation()
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
-  // Track if we've shown the toast for this version to avoid duplicates
-  const shownToastVersionRef = useRef<string | null>(null)
 
-  // Show toast notification when update is ready
-  const showUpdateToast = useCallback((version: string, onInstall: () => void) => {
-    // Don't show if already shown for this version in this session
-    if (shownToastVersionRef.current === version) {
-      return
+  useEffect(() => {
+    let active = true
+    let receivedEvent = false
+    let latest: UpdateInfo | undefined
+    async function receive(info: UpdateInfo) {
+      if (!active) return
+      latest = info
+      setUpdateInfo(info)
+      const version = info.latestVersion
+      // Manual checks show a native dialog even if the user dismissed the startup notice.
+      if (info.manual || info.error || !info.available || !version) return
+      const dismissed = await window.electronAPI.getDismissedUpdateVersion().catch(() => null)
+      if (!active || latest !== info || dismissed === version || notifiedVersion === version) return
+      notifiedVersion = version
+      toast.info(t('toast.updateReady', { version }), {
+        id: 'pi-sdk-update',
+        duration: 10000,
+        action: {
+          label: t('settings.about.sdkChanges'),
+          onClick: () => void window.electronAPI.openUrl(PI_CHANGELOG),
+        },
+        onDismiss: () => { void window.electronAPI.dismissUpdate(version) },
+      })
     }
-    shownToastVersionRef.current = version
-
-    toast.info(t('toast.updateReady', { version }), {
-      id: UPDATE_TOAST_ID,
-      description: t('toast.restartToApply'),
-      duration: 10000, // 10 seconds, then auto-dismiss
-      action: {
-        label: t('toast.restart'),
-        onClick: onInstall,
-      },
-      onDismiss: () => {
-        // Persist dismissal so we don't show again after app restart
-        window.electronAPI.dismissUpdate(version)
-      },
+    const unsubscribe = window.electronAPI.onUpdateAvailable(info => {
+      receivedEvent = true
+      void receive(info)
     })
+    window.electronAPI.getUpdateInfo().then(info => {
+      if (!receivedEvent) void receive(info)
+    }).catch(error => console.error('[pi-sdk] Cannot read version info', error))
+    return () => {
+      active = false
+      unsubscribe()
+    }
   }, [t])
 
-  // Install the update
-  const installUpdate = useCallback(async () => {
-    try {
-      // Dismiss the update toast first
-      toast.dismiss(UPDATE_TOAST_ID)
-      toast.info(t('toast.installingUpdate'), {
-        description: t('toast.appWillRestart'),
-        duration: 5000,
-      })
-      await window.electronAPI.installUpdate()
-    } catch (error) {
-      console.error('[useUpdateChecker] Install failed:', error)
-      toast.error(t('toast.failedToInstallUpdate'), {
-        description: error instanceof Error ? error.message : 'Unknown error',
-      })
-    }
-  }, [])
-
-  // Load initial state and check if update ready
-  useEffect(() => {
-    const checkAndNotify = async (info: UpdateInfo) => {
-      if (!info.available || !info.latestVersion) return
-      if (info.downloadState !== 'ready') return
-
-      // Check if this version was dismissed
-      const dismissedVersion = await window.electronAPI.getDismissedUpdateVersion()
-      if (dismissedVersion === info.latestVersion) {
-        return
-      }
-
-      // Show toast for ready update
-      showUpdateToast(info.latestVersion, installUpdate)
-    }
-
-    // Get initial update info
-    window.electronAPI.getUpdateInfo().then((info) => {
-      setUpdateInfo(info)
-      checkAndNotify(info)
-    })
-
-    // Subscribe to update availability changes
-    const cleanupAvailable = window.electronAPI.onUpdateAvailable((info) => {
-      setUpdateInfo(info)
-      checkAndNotify(info)
-    })
-
-    // Subscribe to download progress updates
-    const cleanupProgress = window.electronAPI.onUpdateDownloadProgress((progress) => {
-      setUpdateInfo((prev) => prev ? { ...prev, downloadProgress: progress } : prev)
-    })
-
-    return () => {
-      cleanupAvailable()
-      cleanupProgress()
-    }
-  }, [showUpdateToast, installUpdate])
-
-  // Check for updates manually
   const checkForUpdates = useCallback(async () => {
     try {
-      const info = await window.electronAPI.checkForUpdates()
-      setUpdateInfo(info)
-
-      if (!info.available) {
-        toast.success(t('toast.upToDate'), {
-          description: t('toast.versionIsLatest', { version: info.currentVersion }),
-          duration: 3000,
-        })
-      } else if (info.downloadState === 'ready' && info.latestVersion) {
-        // If already ready, show toast (clear any previous dismissal since user explicitly checked)
-        shownToastVersionRef.current = null // Reset so toast can show again
-        showUpdateToast(info.latestVersion, installUpdate)
-      }
-    } catch (error) {
-      console.error('[useUpdateChecker] Check failed:', error)
-      toast.error(t('toast.failedToCheckUpdates'), {
-        description: error instanceof Error ? error.message : 'Unknown error',
-      })
+      setUpdateInfo(await window.electronAPI.checkForUpdates())
+    } catch {
+      toast.error(t('toast.failedToCheckUpdates'))
     }
-  }, [showUpdateToast, installUpdate])
+  }, [t])
 
-  return {
-    updateInfo,
-    updateAvailable: updateInfo?.available ?? false,
-    isDownloading: updateInfo?.downloadState === 'downloading',
-    isReadyToInstall: updateInfo?.downloadState === 'ready',
-    downloadProgress: updateInfo?.downloadProgress ?? 0,
-    checkForUpdates,
-    installUpdate,
-  }
+  return { updateInfo, checkForUpdates }
 }

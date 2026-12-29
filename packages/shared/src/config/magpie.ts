@@ -127,7 +127,7 @@ export class MagpieCatalog {
         credentials: 'omit',
       })
       if (!response.ok) return false
-      const models = parseCatalog((await response.json()).data)
+      const models = parseCatalog((await response.json() as { data?: unknown }).data)
       if (!models.length || this.pending?.url !== url) return false
       this.next = Date.now() + 60_000
       const encoded = JSON.stringify({ url, models })

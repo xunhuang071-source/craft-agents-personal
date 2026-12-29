@@ -34,7 +34,7 @@ export async function handleSendAgentMessage(
     const senderName = ctx.getSessionInfo?.()?.name ?? ctx.sessionId;
     const wrappedMessage = [
       `[Message from session "${ctx.sessionId}" (${senderName})]`,
-      `Use send_agent_message with sessionId "${ctx.sessionId}" to reply.`,
+      `If a reply is useful, use send_agent_message with sessionId "${ctx.sessionId}".`,
       '',
       '---',
       '',
@@ -49,23 +49,21 @@ export async function handleSendAgentMessage(
     // not after its turn (craft-agents-oss#1132), so the result is never the target's answer.
     if (result.delivery === 'queued') {
       return successResponse(
-        `Message queued for session ${args.sessionId} — it is currently processing another turn. ` +
-          `It will handle your message after the current turn finishes. Do not assume it was read yet; ` +
-          `wait for a reply or query status before concluding anything.`
+        `Message saved and queued for session ${args.sessionId}. Do not assume it was read.`
       );
     }
 
-    const notAReply = 'This is not a reply: any answer arrives later as a message from that session.';
+    const notAReply = 'This is not a reply. Reading is unconfirmed.';
     if (result.delivery === 'steered') {
       return successResponse(
-        `Message delivered to session ${args.sessionId} into the turn it is running. ${notAReply}`
+        `Session ${args.sessionId} accepted the message for steering into the turn it is running. ${notAReply}`
       );
     }
     return successResponse(
-      `Message delivered to session ${args.sessionId}; it has started a turn to handle it. ${notAReply}`
+      `Message delivered to session ${args.sessionId}. It started a turn to handle it. ${notAReply}`
     );
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Unknown error';
-    return errorResponse(`Failed to send message: ${message}`);
+    return errorResponse(`Message delivery could not be confirmed. Do not automatically resend. ${message}`);
   }
 }

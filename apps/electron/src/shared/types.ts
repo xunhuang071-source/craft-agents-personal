@@ -390,14 +390,12 @@ export interface ElectronAPI {
   /** Check whether the server registered a handler for a given RPC channel. */
   isChannelAvailable(channel: string): boolean
 
-  // Auto-update
+  // Pi SDK version check
   checkForUpdates(): Promise<UpdateInfo>
   getUpdateInfo(): Promise<UpdateInfo>
-  installUpdate(): Promise<void>
   dismissUpdate(version: string): Promise<void>
   getDismissedUpdateVersion(): Promise<string | null>
   onUpdateAvailable(callback: (info: UpdateInfo) => void): () => void
-  onUpdateDownloadProgress(callback: (progress: number) => void): () => void
 
   // Release notes
   getReleaseNotes(): Promise<string>

@@ -311,9 +311,7 @@ export const HELP_LINKS: MenuItemUrl[] = [
 /**
  * Debug submenu — only rendered when `window.electronAPI.isDebugMode()` resolves true.
  *
- * `checkForUpdates` and `installUpdate` invoke renderer-only electronAPI methods
- * (`checkForUpdates()` / `installUpdate()`) that bypass the menu IPC channels, so
- * their `ipcChannel` field is intentionally empty.
+ * The SDK check uses electronAPI directly.
  */
 export const DEBUG_MENU: MenuSection = {
   id: 'debug',
@@ -329,18 +327,7 @@ export const DEBUG_MENU: MenuSection = {
       shortcutDisplayMac: '',
       shortcutDisplayOther: '',
       ipcChannel: '',
-      icon: 'Download',
-    },
-    {
-      type: 'action',
-      id: 'installUpdate',
-      actionId: 'app.installUpdate',
-      labelKey: 'menu.installUpdate',
-      shortcut: '',
-      shortcutDisplayMac: '',
-      shortcutDisplayOther: '',
-      ipcChannel: '',
-      icon: 'Download',
+      icon: 'RefreshCw',
     },
     { type: 'separator' },
     {

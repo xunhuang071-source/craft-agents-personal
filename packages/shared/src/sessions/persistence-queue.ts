@@ -1,9 +1,10 @@
-import { writeFile, rename, unlink } from 'fs/promises'
+import { snapshotPath } from './recovery.ts'
+import { writeFile, rename } from 'fs/promises'
 import { dirname } from 'path'
 import type { StoredSession, SessionHeader } from './types.js'
 import { getSessionFilePath, ensureSessionsDir, ensureSessionDir } from './storage.js'
 import { toPortablePath } from '../utils/paths.js'
-import { createSessionHeader, makeSessionPathPortable, readSessionHeader } from './jsonl.js'
+import { historyMessage, createSessionHeader, makeSessionPathPortable, readSessionHeader } from './jsonl.js'
 import { debug } from '../utils/debug.js'
 
 interface PendingWrite {
@@ -54,9 +55,10 @@ function mergeHeaderWithExternalMetadata(localHeader: SessionHeader, diskHeader:
  *
  * IMPORTANT: Writes are serialized per-session to prevent race conditions
  * when rapid successive flushes (e.g., clearSessionForRecovery + onSdkSessionIdUpdate)
- * would otherwise write to the same .tmp file concurrently.
+ * would otherwise write to the same session file concurrently.
  */
 class SessionPersistenceQueue {
+  private failures = new Map<string, Error>()
   private pending = new Map<string, PendingWrite>()
   private writeInProgress = new Map<string, Promise<void>>()
   private lastWrittenHeaderSignature = new Map<string, string>()
@@ -77,7 +79,7 @@ class SessionPersistenceQueue {
     }
 
     const timer = setTimeout(() => {
-      void this.write(session.id)
+      void this.flush(session.id)
     }, this.debounceMs)
 
     this.pending.set(session.id, { data: session, timer })
@@ -140,27 +142,27 @@ class SessionPersistenceQueue {
       const sessionDir = dirname(filePath)
       const lines = [
         makeSessionPathPortable(JSON.stringify(header), sessionDir),
-        ...persistableMessages.map(m => makeSessionPathPortable(JSON.stringify(m), sessionDir)),
+        ...persistableMessages.map(m => makeSessionPathPortable(JSON.stringify(historyMessage(m)), sessionDir)),
       ]
 
-      // Atomic write: write to .tmp then rename over the real file.
-      // If the process crashes mid-write, only the .tmp is corrupted —
+      // Atomic write: write to a unique snapshot then rename over the real file.
+      // If the process crashes mid-write, only the snapshot is incomplete —
       // the original session.jsonl remains intact.
       //
       // Update signature BEFORE the write so that fs.watch events fired
-      // during unlink/rename are correctly identified as self-writes.
+      // during rename are correctly identified as self-writes.
       // Without this, onSessionMetadataChange sees the stale signature
       // and reverts in-memory metadata on idle sessions.
       const finalSignature = getHeaderMetadataSignature(header)
       this.lastWrittenHeaderSignature.set(sessionId, finalSignature)
 
-      const tmpFile = filePath + '.tmp'
-      await writeFile(tmpFile, lines.join('\n') + '\n', 'utf-8')
-      // On Windows, rename fails if target exists. Delete first for cross-platform compatibility.
-      try { await unlink(filePath) } catch { /* ignore if doesn't exist */ }
+      const tmpFile = snapshotPath(filePath)
+      await writeFile(tmpFile, lines.join('\n') + '\n', { flag: 'wx' })
       await rename(tmpFile, filePath)
+      this.failures.delete(sessionId)
       debug(`[PersistenceQueue] Wrote session ${sessionId}`)
     } catch (error) {
+      this.failures.set(sessionId, error instanceof Error ? error : new Error(String(error)))
       console.error(`[PersistenceQueue] Failed to write session ${sessionId}:`, error)
     }
   }
@@ -168,29 +170,25 @@ class SessionPersistenceQueue {
   /**
    * Immediately flush a specific session if pending.
    * Waits for any in-progress write to complete before starting a new one
-   * to prevent race conditions on the shared .tmp file.
+   * to prevent race conditions on the same session file.
    */
   async flush(sessionId: string): Promise<void> {
-    const entry = this.pending.get(sessionId)
-    if (entry) {
+    while (true) {
+      const active = this.writeInProgress.get(sessionId)
+      if (active) { await active; continue }
+      const entry = this.pending.get(sessionId)
+      if (!entry) return
       clearTimeout(entry.timer)
-
-      // Wait for any in-progress write to complete first
-      const inProgress = this.writeInProgress.get(sessionId)
-      if (inProgress) {
-        await inProgress
-      }
-
-      // Start new write and track it
-      const writePromise = this.write(sessionId)
-      this.writeInProgress.set(sessionId, writePromise)
-
-      try {
-        await writePromise
-      } finally {
-        this.writeInProgress.delete(sessionId)
-      }
+      const writing = this.write(sessionId)
+      this.writeInProgress.set(sessionId, writing)
+      try { await writing } finally { this.writeInProgress.delete(sessionId) }
     }
+  }
+
+  async flushOrThrow(sessionId: string): Promise<void> {
+    await this.flush(sessionId)
+    const error = this.failures.get(sessionId)
+    if (error) throw error
   }
 
   /**
@@ -203,6 +201,7 @@ class SessionPersistenceQueue {
       this.pending.delete(sessionId)
       debug(`[PersistenceQueue] Cancelled pending write for session ${sessionId}`)
     }
+    this.failures.delete(sessionId)
     this.lastWrittenHeaderSignature.delete(sessionId)
   }
 
@@ -210,7 +209,7 @@ class SessionPersistenceQueue {
    * Flush all pending sessions. Call this on app quit.
    */
   async flushAll(): Promise<void> {
-    const sessionIds = [...this.pending.keys()]
+    const sessionIds = [...new Set([...this.pending.keys(), ...this.writeInProgress.keys()])]
     await Promise.all(sessionIds.map(id => this.flush(id)))
   }
 

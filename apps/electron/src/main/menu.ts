@@ -5,7 +5,7 @@ import { EDIT_MENU, VIEW_MENU, WINDOW_MENU } from '../shared/menu-schema'
 import type { MenuItem } from '../shared/menu-schema'
 import type { WindowManager } from './window-manager'
 import type { EventSink } from '@craft-agent/server-core/transport'
-import { mainLog, isDebugMode } from './logger'
+import { isDebugMode } from './logger'
 
 type ClientResolver = (webContentsId: number) => string | undefined
 
@@ -17,8 +17,6 @@ let cachedClientResolver: ClientResolver | null = null
 /**
  * Creates and sets the application menu for macOS.
  * Includes only relevant items for the Craft Agents app.
- *
- * Call rebuildMenu() when update state changes to refresh the menu.
  */
 export function createApplicationMenu(windowManager: WindowManager, sink?: EventSink, resolver?: ClientResolver): void {
   cachedWindowManager = windowManager
@@ -37,8 +35,7 @@ export function setMenuEventSink(sink: EventSink, resolver: ClientResolver): voi
 }
 
 /**
- * Rebuilds the application menu with current update state.
- * Call this when update availability changes.
+ * Rebuilds the application menu.
  *
  * On Windows/Linux: Menu is hidden - all functionality is in the Craft logo menu.
  * On macOS: Native menu is required by Apple guidelines, so we keep it synced.
@@ -56,25 +53,13 @@ export async function rebuildMenu(): Promise<void> {
     return
   }
 
-  // Get current update state
-  const { getUpdateInfo, installUpdate, checkForUpdates } = await import('./auto-update')
-  const updateInfo = getUpdateInfo()
-  const updateReady = updateInfo.available && updateInfo.downloadState === 'ready'
-
-  // Build the update menu item based on state
-  const updateMenuItem: Electron.MenuItemConstructorOptions = updateReady
-    ? {
-        label: i18n.t("menu.installUpdateVersion", { version: updateInfo.latestVersion }),
-        click: async () => {
-          await installUpdate()
-        }
-      }
-    : {
-        label: i18n.t("menu.checkForUpdatesEllipsis"),
-        click: async () => {
-          await checkForUpdates({ autoDownload: true })
-        }
-      }
+  const updateMenuItem: Electron.MenuItemConstructorOptions = {
+    label: i18n.t('menu.checkForUpdatesEllipsis'),
+    click: async () => {
+      const { checkForUpdates } = await import('./auto-update')
+      await checkForUpdates()
+    },
+  }
 
   const template: Electron.MenuItemConstructorOptions[] = [
     // App menu (macOS only)
@@ -194,25 +179,7 @@ export async function rebuildMenu(): Promise<void> {
     ...(!app.isPackaged ? [{
       label: i18n.t("menu.debug"),
       submenu: [
-        {
-          label: i18n.t("menu.checkForUpdates"),
-          click: async () => {
-            const { checkForUpdates } = await import('./auto-update')
-            const info = await checkForUpdates({ autoDownload: true })
-            mainLog.info('[debug-menu] Update check result:', info)
-          }
-        },
-        {
-          label: i18n.t("menu.installUpdate"),
-          click: async () => {
-            const { installUpdate } = await import('./auto-update')
-            try {
-              await installUpdate()
-            } catch (err) {
-              mainLog.error('[debug-menu] Install failed:', err)
-            }
-          }
-        },
+        updateMenuItem,
         { type: 'separator' as const },
         {
           label: i18n.t("menu.resetToDefaults"),

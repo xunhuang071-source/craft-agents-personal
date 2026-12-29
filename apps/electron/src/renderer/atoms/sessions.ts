@@ -331,6 +331,7 @@ export const initializeSessionsAtom = atom(
         backgroundTasksAtomFamily.remove(oldId)
       }
     }
+    sessionLoadingPromises.clear()
     // Reset loaded sessions tracking — new workspace needs fresh lazy loading
     set(loadedSessionsAtom, new Set<string>())
 
@@ -358,6 +359,35 @@ export const initializeSessionsAtom = atom(
     // This reduces initial memory usage from ~500MB to ~50MB for 300+ sessions
   }
 )
+
+// Invalidate completeness without clearing the transcript or remounting a panel.
+export const invalidateHistoryAtom = atom(null, (get, set, ids: Iterable<string>) => {
+  const loaded = get(loadedSessionsAtom)
+  const next = new Set(loaded)
+  for (const id of ids) {
+    next.delete(id)
+    sessionLoadingPromises.delete(id)
+  }
+  if (next.size !== loaded.size) set(loadedSessionsAtom, next)
+})
+
+// A creation event can race both the first streamed message and createSession().
+// A summary can supply missing metadata but never proves the transcript complete.
+export const applySessionSummaryAtom = atom(null, (get, set, row: Session, newerEvents: boolean, stale: boolean) => {
+  const current = get(sessionAtomFamily(row.id))
+  const next = current ? {
+    ...current, ...row,
+    ...(newerEvents ? current : {}),
+    workspaceName: current.workspaceName || row.workspaceName,
+    messages: current.messages,
+  } : row
+  set(sessionAtomFamily(row.id), next)
+  publishSessionMeta(get, set, row.id, next)
+  const ids = get(sessionIdsAtom)
+  if (!ids.includes(row.id)) set(sessionIdsAtom, [row.id, ...ids])
+  if (stale) set(invalidateHistoryAtom, [row.id])
+  return next
+})
 
 /**
  * Action atom: refresh session metadata after a stale reconnect.
@@ -397,9 +427,9 @@ export const refreshSessionsMetadataAtom = atom(
     const unloadedIds: string[] = []
     for (const session of sessions) {
       const currentSession = get(sessionAtomFamily(session.id))
-      const shouldPreserveMessages = !!currentSession && loadedSessionIds.has(session.id)
+      const shouldPreserveMessages = !!currentSession && (loadedSessionIds.has(session.id) || currentSession.messages.length > 0)
       const nextSession = shouldPreserveMessages && currentSession
-        ? { ...session, messages: currentSession.messages }
+        ? { ...currentSession, ...session, messages: currentSession.messages }
         : session
 
       set(sessionAtomFamily(session.id), nextSession)
@@ -424,7 +454,7 @@ export const refreshSessionsMetadataAtom = atom(
       ? new Map<string, SessionMeta>()
       : new Map(get(sessionMetaMapAtom))
     for (const session of sessions) {
-      nextMetaMap.set(session.id, extractSessionMeta(session))
+      nextMetaMap.set(session.id, extractSessionMeta(get(sessionAtomFamily(session.id)) ?? session))
     }
     set(sessionMetaMapAtom, nextMetaMap)
 
@@ -444,7 +474,11 @@ export const refreshSessionsMetadataAtom = atom(
 export const addSessionAtom = atom(
   null,
   (get, set, session: Session) => {
-    // Set session atom
+    // An event can arrive before the local create response.
+    const live = get(sessionAtomFamily(session.id))
+    if (live?.messages.length) {
+      session = { ...session, ...live, messages: mergeHistory(session.messages, [], live.messages, !!live.isProcessing) }
+    }
     set(sessionAtomFamily(session.id), session)
 
     // Add to metadata map
@@ -453,9 +487,9 @@ export const addSessionAtom = atom(
     newMetaMap.set(session.id, extractSessionMeta(session))
     set(sessionMetaMapAtom, newMetaMap)
 
-    // Add to beginning of IDs list
+    // A session_created summary may have arrived first.
     const ids = get(sessionIdsAtom)
-    set(sessionIdsAtom, [session.id, ...ids])
+    if (!ids.includes(session.id)) set(sessionIdsAtom, [session.id, ...ids])
 
     // Mark as loaded (new sessions are complete - no lazy loading needed)
     const loadedSessions = get(loadedSessionsAtom)
@@ -471,6 +505,7 @@ export const addSessionAtom = atom(
 export const removeSessionAtom = atom(
   null,
   (get, set, sessionId: string) => {
+    sessionLoadingPromises.delete(sessionId)
     // Clear session atom value first
     set(sessionAtomFamily(sessionId), null)
     // Remove atom from family cache to allow GC of the atom and its stored value
@@ -573,6 +608,32 @@ export const syncSessionsToAtomsAtom = atom(
 
 // loadedSessionsAtom moved up before sessionsAtom (needed for self-syncing)
 
+// The server has the persisted prefix. A lazy background atom may only have
+// the live tail. Tool IDs remain stable even when the renderer generated its
+// own message ID. Intermediate blocks can share a turn, so never key by turn alone.
+export function mergeHistory(history: Message[], before: Message[], current: Message[], processing: boolean, wasProcessing = false) {
+  if (!current.length) return history
+  if (!history.length) return current
+  if (!processing && !wasProcessing && current === before && !current.some(m => m.isPending || m.isQueued || m.isStreaming)) return history
+  const key = (m: Message) => m.role === 'tool' && m.toolUseId ? `tool:${m.toolUseId}` : `id:${m.id}`
+  const positions = new Map(history.map((m, i) => [key(m), i]))
+  const completed = new Set(history.filter(m => m.role === 'assistant' && !m.isIntermediate && !m.isStreaming && m.turnId).map(m => m.turnId))
+  const prior = new Set(before)
+  const merged = history.slice()
+  for (const message of current) {
+    const inFlight = message.isPending || message.isQueued || message.isStreaming
+    if (!inFlight && prior.has(message) && !processing && !wasProcessing) continue
+    const index = positions.get(key(message))
+    if (index !== undefined) {
+      if (!prior.has(message) && !message.isPending) merged[index] = message
+      continue
+    }
+    if (message.isStreaming && (!processing || (message.turnId && completed.has(message.turnId)))) continue
+    merged.push(message)
+  }
+  return merged
+}
+
 /**
  * Action atom: Load session messages if not already loaded
  * Returns the loaded session or current session if already loaded.
@@ -589,7 +650,7 @@ async function loadSessionMessages(
   get: Getter,
   set: Setter,
   sessionId: string,
-  options?: { force?: boolean },
+  options?: { force?: boolean; recover?: boolean },
 ): Promise<Session | null> {
   const force = options?.force ?? false
 
@@ -600,7 +661,7 @@ async function loadSessionMessages(
 
     // Clear any stale in-flight request so the caller gets a fresh fetch.
     sessionLoadingPromises.delete(sessionId)
-  } else {
+  } else if (!options?.recover) {
     const loadedSessions = get(loadedSessionsAtom)
 
     // Already loaded, return current session
@@ -616,11 +677,14 @@ async function loadSessionMessages(
   }
 
   // Create the loading promise with all the fetch and update logic
-  const loadPromise = (async (): Promise<Session | null> => {
+  const target = sessionAtomFamily(sessionId)
+  const before = get(target)
+  let loadPromise!: Promise<Session | null>
+  loadPromise = (async (): Promise<Session | null> => {
     // Fetch messages from main process
     const loadedSession = await window.electronAPI.getSessionMessages(sessionId)
-    if (!loadedSession) {
-      return get(sessionAtomFamily(sessionId))
+    if (loadedSession?.id !== sessionId || sessionLoadingPromises.get(sessionId) !== loadPromise || sessionAtomFamily(sessionId) !== target) {
+      return null
     }
 
     // Merge messages and disk-only fields into existing session, preserving in-memory UI state.
@@ -629,37 +693,30 @@ async function loadSessionMessages(
     // tokenUsage and sessionFolderPath are only returned by getSession() (not getSessions()),
     // so they must be explicitly merged here to be available after app restart.
     const existingSession = get(sessionAtomFamily(sessionId))
-    const preservedStaleMessages = !!existingSession
-      && existingSession.messages.length > 0
-      && (!loadedSession.messages || loadedSession.messages.length === 0)
-
+    const preservedStaleMessages = !loadedSession.messages.length && !!(existingSession?.messages.length ||
+      existingSession?.messageCount || existingSession?.lastFinalMessageId || loadedSession.messageCount)
+    const recover = options?.recover && existingSession === before && !preservedStaleMessages
     const mergedSession = existingSession
       ? {
           ...existingSession,
-          // CRITICAL: Don't clobber messages if session is actively streaming
-          // AND already has messages in the atom. Streaming events update the atom
-          // directly and may contain messages the IPC response doesn't know about
-          // (race window between IPC request and response).
-          // The `messages.length > 0` guard ensures Cmd+R reload works: after reload,
-          // the atom starts with messages=[] from getSessions(), so IPC response
-          // (which has full history from main process memory) must be used.
-          // Also guard against sleep/wake edge case: the server may return
-          // empty messages if the session subprocess hasn't finished lazy-loading.
-          messages: preservedStaleMessages
-            ? existingSession.messages
-            : existingSession.isProcessing && existingSession.messages.length > 0
-              ? existingSession.messages
-              : loadedSession.messages,
+          ...(recover ? loadedSession : {}),
+          messages: mergeHistory(loadedSession.messages, before?.messages ?? [], existingSession.messages,
+            !!(recover ? loadedSession : existingSession).isProcessing, !!before?.isProcessing && existingSession !== before),
           tokenUsage: loadedSession.tokenUsage ?? existingSession.tokenUsage,
           sessionFolderPath: loadedSession.sessionFolderPath ?? existingSession.sessionFolderPath,
         }
       : loadedSession
-    set(sessionAtomFamily(sessionId), mergedSession)
+    set(target, mergedSession)
+    if (recover) publishSessionMeta(get, set, sessionId, mergedSession)
+    if (preservedStaleMessages) {
+      set(invalidateHistoryAtom, [sessionId])
+      return mergedSession
+    }
 
     // Update only lastFinalMessageId in metadata (now computable from loaded messages).
     // Don't replace the full meta entry — other fields are maintained through
     // optimistic updates and IPC events, and may be ahead of disk state.
-    const lastFinalMessageId = findLastFinalMessageId(loadedSession.messages)
+    const lastFinalMessageId = findLastFinalMessageId(mergedSession.messages)
     if (lastFinalMessageId) {
       const metaMap = get(sessionMetaMapAtom)
       const existingMeta = metaMap.get(sessionId)
@@ -670,10 +727,7 @@ async function loadSessionMessages(
       }
     }
 
-    // Mark as loaded only when we received a fresh payload.
-    // If we had to preserve stale in-memory messages because the backend returned
-    // an empty array during lazy-load recovery, keep the session reloadable.
-    if (!preservedStaleMessages) {
+    if (!get(loadedSessionsAtom).has(sessionId)) {
       const newLoadedSessions = new Set(get(loadedSessionsAtom))
       newLoadedSessions.add(sessionId)
       set(loadedSessionsAtom, newLoadedSessions)
@@ -688,10 +742,14 @@ async function loadSessionMessages(
   try {
     return await loadPromise
   } finally {
-    // Always clean up the cache, whether success or failure
-    sessionLoadingPromises.delete(sessionId)
+    if (sessionLoadingPromises.get(sessionId) === loadPromise) sessionLoadingPromises.delete(sessionId)
   }
 }
+
+// Unlike a manual force reload, recovery shares pending panel reads and keeps
+// the current loaded flag until a response arrives, preserving the reading anchor.
+export const recoverSessionMessagesAtom = atom(null, (get, set, id: string) =>
+  loadSessionMessages(get, set, id, { recover: true }))
 
 export const ensureSessionMessagesLoadedAtom = atom(
   null,
@@ -702,7 +760,7 @@ export const ensureSessionMessagesLoadedAtom = atom(
 
 /**
  * Force-refresh session messages even if the session is currently marked as loaded.
- * Used by reconnect recovery when a session atom is stuck in an empty-but-loaded state.
+ * Used by explicit retry and the empty-but-loaded guard in ChatPage.
  */
 export const forceSessionMessagesReloadAtom = atom(
   null,

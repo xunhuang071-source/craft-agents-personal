@@ -47,6 +47,7 @@ describe('handleSendAgentMessage delivery ack', () => {
     expect(text).toContain('queued');
     // Must warn the sender not to assume the message was read yet.
     expect(text.toLowerCase()).toContain('do not assume it was read');
+    expect(text).not.toContain('wait for a reply');
   });
 
   it('wraps the message with a sender envelope', async () => {
@@ -55,6 +56,7 @@ describe('handleSendAgentMessage delivery ack', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].message).toContain('sender-1');
     expect(calls[0].message).toContain('ping');
+    expect(calls[0].message).toContain('If a reply is useful');
   });
 
   it('rejects a self-send', async () => {

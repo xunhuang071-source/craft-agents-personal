@@ -1,3 +1,5 @@
+import { inheritBranchFiles } from './branch-files'
+import { historyAttachments } from '@craft-agent/shared/sessions'
 import { references } from '@craft-agent/shared/mentions'
 import { displayText, permittedFile, referenceFiles, readPage, selectRows, visibleTarget, type ConversationRef } from './mention-access'
 import type { EventSink, RpcServer } from '@craft-agent/server-core/transport'
@@ -705,6 +707,8 @@ interface RunningBackgroundTask {
   startUnknown?: boolean
 }
 
+// Stored only on queued messages. Never infer reply privileges from the visible envelope.
+type QueueContext = { options?: SendMessageOptions; sender?: string; files?: Array<{ path: string; name: string }> }
 const replyAddresses = new WeakMap<SendMessageOptions, string>()
 interface ManagedSession {
   mentionGrants?: Map<string, { ref: ConversationRef; remaining: number }>
@@ -840,6 +844,7 @@ interface ManagedSession {
     message: string
     attachments?: FileAttachment[]
     storedAttachments?: StoredAttachment[]
+    files?: QueueContext['files']
     options?: SendMessageOptions
     messageId?: string  // Pre-generated ID for matching with UI
     optimisticMessageId?: string  // Frontend's ID for reliable event matching
@@ -857,6 +862,7 @@ interface ManagedSession {
    * the queued messages instead of starting a turn ahead of them.
    */
   pendingQueueReplays?: number
+  replaying?: ManagedSession['messageQueue']
   // Original host payloads for backends that can return undelivered text steers.
   // Runtime-only; Pi's native steering does not opt into an acknowledgement protocol.
   acceptedSteers?: Map<string, ManagedSession['messageQueue'][number]>
@@ -968,7 +974,7 @@ interface ManagedSession {
    */
   pendingActivationResend?: string
   /** Messages steered into the running turn; an auto-retry carries them after the original request. */
-  turnSteers?: string[]
+  turnSteers?: Map<string, string>
   /** Thinking level adaptive thinking chose for the current request; an auto-retry keeps it. */
   turnThinkingOverride?: ThinkingLevel | null
   /**
@@ -2201,11 +2207,11 @@ export class SessionManager implements ISessionManager {
    * `loadStoredSession` is synchronous (sync fs reads), so the entire path
    * stays sync — no microtask race window between the load and the enqueue.
    */
-  private persistSession(managed: ManagedSession): void {
+  private persistSession(managed: ManagedSession, strict = false): void {
     if (!managed.messagesLoaded) {
       this.hydrateMessagesForColdPersist(managed)
     }
-    this.enqueuePersist(managed)
+    this.enqueuePersist(managed, strict)
   }
 
   // Cold-persist hydration. Mirrors the messages/queue-recovery half of
@@ -2231,37 +2237,33 @@ export class SessionManager implements ISessionManager {
       if (managed.transferredSessionSummary === undefined) managed.transferredSessionSummary = stored.transferredSessionSummary
       if (managed.transferredSessionSummaryApplied === undefined) managed.transferredSessionSummaryApplied = stored.transferredSessionSummaryApplied
 
-      // Queue recovery: find orphaned queued messages from crash/restart and re-queue them.
-      const orphanedQueued = managed.messages.filter(m =>
-        m.role === 'user' && m.isQueued === true
-      )
-      if (orphanedQueued.length > 0) {
-        sessionLog.info(`Recovering ${orphanedQueued.length} queued message(s) for session ${managed.id}`)
-        for (const msg of orphanedQueued) {
-          managed.messageQueue.push({
-            message: msg.content,
-            messageId: msg.id,
-            attachments: undefined,
-            storedAttachments: msg.attachments,
-            options: undefined,
-          })
-        }
-        if (!managed.isProcessing && managed.messageQueue.length > 0) {
-          // Due now, so a send that triggered this load is queued behind the recovered messages
-          const releaseReplay = this.reserveQueueReplay(managed)
-          setImmediate(() => {
-            this.processNextQueuedMessage(managed.id, releaseReplay)
-          })
-        }
-      }
+      this.restoreQueue(managed)
       sessionLog.debug(`Cold-hydrated ${managed.messages.length} messages for session ${managed.id}`)
     }
     managed.messagesLoaded = true
   }
 
+  private restoreQueue(managed: ManagedSession): void {
+    const seen = new Set(managed.messageQueue.map(entry => entry.messageId))
+    for (const msg of managed.messages as Array<Message & { queueContext?: QueueContext }>) {
+      const context = msg.queueContext
+      delete msg.queueContext
+      if (msg.role !== 'user' || !msg.isQueued || seen.has(msg.id)) continue
+      seen.add(msg.id)
+      const options = context?.options ?? { hidden: msg.hidden, badges: msg.badges }
+      if (context?.sender) replyAddresses.set(options, context.sender)
+      managed.messageQueue.push({ message: msg.content, messageId: msg.id, storedAttachments: msg.attachments,
+        options, optimisticMessageId: options.optimisticMessageId,
+        files: context?.files ?? msg.attachments?.map(({ storedPath: path, name }) => ({ path, name })) })
+    }
+    if (!managed.isProcessing && managed.messageQueue.length && !managed.pendingQueueReplays) {
+      this.processNextQueuedMessage(managed.id)
+    }
+  }
+
   // Build the StoredSession snapshot and hand it to the persistence queue.
   // Caller must ensure `managed.messagesLoaded` is true.
-  private enqueuePersist(managed: ManagedSession): void {
+  private enqueuePersist(managed: ManagedSession, strict = false): void {
     try {
       // Filter out transient status messages (progress indicators like "Compacting...")
       // Error messages are now persisted with rich fields for diagnostics
@@ -2269,18 +2271,28 @@ export class SessionManager implements ISessionManager {
         m.role !== 'status'
       )
 
+      const queued = new Map(managed.messageQueue.map(entry => [entry.messageId, entry]))
       const storedSession: StoredSession = {
         ...pickSessionFields(managed),
         workspaceRootPath: managed.workspace.rootPath,
         createdAt: managed.createdAt ?? Date.now(),
         lastUsedAt: Date.now(),
-        messages: persistableMessages.map(messageToStored),
+        messages: persistableMessages.map(msg => {
+          const stored = messageToStored(msg)
+          const entry = msg.isQueued && queued.get(msg.id)
+          if (!entry) return stored
+          const { options, files, attachments } = entry
+          const queueContext: QueueContext = { options, sender: options && replyAddresses.get(options),
+            files: files ?? attachments?.map(({ path, name }, i) => ({ path: msg.attachments?.[i]?.storedPath || path, name })) }
+          return { ...stored, queueContext }
+        }),
         tokenUsage: managed.tokenUsage ?? DEFAULT_TOKEN_USAGE,
       } as StoredSession
 
       // Queue for async persistence with debouncing
       sessionPersistenceQueue.enqueue(storedSession)
     } catch (error) {
+      if (strict) throw error
       sessionLog.error(`Failed to queue session ${managed.id} for persistence:`, error)
     }
   }
@@ -2288,8 +2300,14 @@ export class SessionManager implements ISessionManager {
   // Flush a specific session immediately (call on session close/switch).
   // Cold-persist hydration is synchronous, so by the time we reach here the
   // queue already has an entry whenever persistSession was just called.
-  async flushSession(sessionId: string): Promise<void> {
+  async flushSession(sessionId: string, strict = false): Promise<void> {
+    if (strict) return sessionPersistenceQueue.flushOrThrow(sessionId)
     await sessionPersistenceQueue.flush(sessionId)
+  }
+
+  private async saveDelivery(managed: ManagedSession): Promise<void> {
+    this.persistSession(managed, true)
+    await this.flushSession(managed.id, true)
   }
 
   // Flush all pending sessions (call on app quit).
@@ -2844,31 +2862,7 @@ export class SessionManager implements ISessionManager {
       managed.transferredSessionSummaryApplied = storedSession.transferredSessionSummaryApplied
       sessionLog.debug(`Lazy-loaded ${managed.messages.length} messages for session ${managed.id}`)
 
-      // Queue recovery: find orphaned queued messages from crash/restart and re-queue them
-      const orphanedQueued = managed.messages.filter(m =>
-        m.role === 'user' && m.isQueued === true
-      )
-      if (orphanedQueued.length > 0) {
-        sessionLog.info(`Recovering ${orphanedQueued.length} queued message(s) for session ${managed.id}`)
-        for (const msg of orphanedQueued) {
-          managed.messageQueue.push({
-            message: msg.content,
-            messageId: msg.id,
-            attachments: undefined,  // Attachments already stored on disk
-            storedAttachments: msg.attachments,
-            options: undefined,
-          })
-        }
-        // Process queue when session becomes active (will be triggered by first message or interaction)
-        // Use setImmediate to avoid blocking the load and allow session state to settle. Due now, so
-        // a send that triggered this load is queued behind the recovered messages.
-        if (!managed.isProcessing && managed.messageQueue.length > 0) {
-          const releaseReplay = this.reserveQueueReplay(managed)
-          setImmediate(() => {
-            this.processNextQueuedMessage(managed.id, releaseReplay)
-          })
-        }
-      }
+      this.restoreQueue(managed)
     }
     managed.messagesLoaded = true
   }
@@ -3229,14 +3223,11 @@ export class SessionManager implements ISessionManager {
       // Fix: replace source dir paths with branch dir paths so tokenization works on save.
       const sourceDir = normalizePath(getSessionStoragePath(workspaceRootPath, validatedBranch.sourceSessionId))
       const branchDir = normalizePath(getSessionStoragePath(workspaceRootPath, storedSession.id))
-      if (sourceDir !== branchDir) {
-        branchedStored.messages = sourceMessages.map(m => {
-          const json = JSON.stringify(m)
-          if (!json.includes(sourceDir)) return m
-          return JSON.parse(json.replaceAll(sourceDir, branchDir)) as StoredMessage
-        })
-      } else {
-        branchedStored.messages = sourceMessages
+      try {
+        branchedStored.messages = await inheritBranchFiles(sourceMessages, sourceDir, branchDir)
+      } catch (error) {
+        deleteStoredSession(workspaceRootPath, storedSession.id)
+        throw error
       }
 
       branchedStored.branchFromMessageId = validatedBranch.sourceMessageId
@@ -3252,6 +3243,7 @@ export class SessionManager implements ISessionManager {
         delete branchedStored.branchFromSdkTurnId
       }
       await saveStoredSession(branchedStored)
+      await sessionPersistenceQueue.flushOrThrow(branchedStored.id)
 
       // Propagate the Pi turn-anchor sidecar into the branch so a downstream
       // branch can still resolve anchors for messages copied here from the
@@ -5332,6 +5324,18 @@ export class SessionManager implements ISessionManager {
     return target
   }
 
+  private async readDeliveryFiles(workspaceId: string, files: Array<{ path: string; name?: string }>): Promise<FileAttachment[]> {
+    const dirs = getWorkspaceAllowedDirs(workspaceId)
+    const result: FileAttachment[] = []
+    for (const file of files) {
+      const attachment = readFileAttachment(await validateFilePath(file.path, dirs))
+      if (!attachment) throw Error(`Cannot read attachment ${file.name ?? file.path}`)
+      if (file.name) attachment.name = file.name
+      result.push(attachment)
+    }
+    return result
+  }
+
   private async deliverAgentMessage(
     sender: ManagedSession,
     sessionId: string,
@@ -5354,33 +5358,16 @@ export class SessionManager implements ISessionManager {
         throw new Error('Child moved or detached. Refresh get_session_info().')
     }
     checkGroup()
-    // Build FileAttachment[] from paths (same pattern as spawn_session)
-    let fileAttachments: FileAttachment[] | undefined
-    if (attachments?.length) {
-      const builtAttachments: FileAttachment[] = []
-      for (const a of attachments) {
-        try {
-          const extraDirs = getWorkspaceAllowedDirs(sender.workspace.id)
-          const safePath = await validateFilePath(a.path, extraDirs)
-          const attachment = readFileAttachment(safePath)
-          if (attachment) {
-            if (a.name) attachment.name = a.name
-            builtAttachments.push(attachment)
-          }
-        } catch (error) {
-          const msg = error instanceof Error ? error.message : String(error)
-          sessionLog.warn(`send_agent_message: blocked attachment path ${a.path}: ${msg}`)
-        }
-      }
-      if (builtAttachments.length > 0) fileAttachments = builtAttachments
-    }
+    if (!target || target.workspace.id !== sender.workspace.id || target.id === sender.id) throw Error(`Session not found: ${sessionId}`)
+    const epoch = target.stopEpoch
+    const fileAttachments = attachments?.length ? await this.readDeliveryFiles(sender.workspace.id, attachments) : undefined
 
     // Resolves once the target has admitted the message (started a turn for it, or queued or
     // steered it into the running one), never after the target's turn: the sender's own turn
     // must not wait for it (craft-agents-oss#1132). An unknown session rejects, which
     // propagates to the tool handler's catch.
     checkGroup()
-    if (!target || target.workspace.id !== sender.workspace.id || target.id === sender.id) throw Error(`Session not found: ${sessionId}`)
+    if (this.sessions.get(sessionId) !== target || target.stopEpoch !== epoch) throw Error('Target changed before admission')
     if (referenced && !this.canContactReference(sender, sessionId)) throw Error('当前权限不能联系该对话')
     const envelope: SendMessageOptions = {}
     replyAddresses.set(envelope, sender.id)
@@ -6365,8 +6352,12 @@ export class SessionManager implements ISessionManager {
      */
     rpcContext?: { callerClientId?: string },
   ): Promise<void> {
-    await this.sendInSlot(this.reserveAdmission(sessionId), endAdmission =>
-      this.sendAdmittedMessage(endAdmission, sessionId, message, attachments, storedAttachments, options, existingMessageId, _isAuthRetry, onAck, rpcContext))
+    const target = this.sessions.get(sessionId)
+    const epoch = target?.stopEpoch
+    await this.sendInSlot(this.reserveAdmission(sessionId), endAdmission => {
+      if (this.sessions.get(sessionId) !== target || target?.stopEpoch !== epoch) throw Error('Session stopped before admission')
+      return this.sendAdmittedMessage(endAdmission, sessionId, message, attachments, storedAttachments, options, existingMessageId, _isAuthRetry, onAck, rpcContext)
+    })
   }
 
   /**
@@ -6530,6 +6521,11 @@ export class SessionManager implements ISessionManager {
     if (!managed) {
       throw new Error(`Session ${sessionId} not found`)
     }
+    storedAttachments = historyAttachments(storedAttachments)
+    const epoch = managed.stopEpoch
+    const checkAdmission = () => {
+      if (this.sessions.get(sessionId) !== managed || managed.stopEpoch !== epoch) throw Error('Session stopped before admission')
+    }
     this.setLastMessageClientId(sessionId, rpcContext?.callerClientId)
 
     // Source-activation auto-retry dedup (craft-agents-oss#804). When the server
@@ -6544,7 +6540,7 @@ export class SessionManager implements ISessionManager {
       managed.pendingActivationResend = undefined
       if (managed.autoRetryPending) managed.autoRetryPending.committed = true
     }
-    if (!activationResend && claimAutoRetryPending(managed, message) === 'drop') {
+    if (!existingMessageId && !activationResend && claimAutoRetryPending(managed, message) === 'drop') {
       sessionLog.info(`sendMessage: dropped duplicate source-activation retry for ${sessionId}`)
       return
     }
@@ -6563,6 +6559,8 @@ export class SessionManager implements ISessionManager {
     // Ensure messages are loaded before we try to add new ones
     await this.ensureMessagesLoaded(managed)
 
+    checkAdmission()
+
     // If currently processing, behavior depends on the connection's
     // `midStreamBehavior` (resolved via {@link resolveMidStreamBehavior},
     // defaults to provider-appropriate value):
@@ -6580,7 +6578,7 @@ export class SessionManager implements ISessionManager {
     // (reserveQueueReplay): a message sent before the replay starts its turn is queued behind them,
     // with no turn to steer into. Not the replay itself, nor an auth retry of the running request.
     const behindQueuedMessages = !managed.isProcessing && !existingMessageId && !_isAuthRetry
-      && (managed.pendingQueueReplays ?? 0) > 0
+      && managed.messageQueue.length > 0 && (managed.pendingQueueReplays ?? 0) > 0
     if (managed.isProcessing || behindQueuedMessages) {
       if (existingMessageId) {
         // A replay checks for an idle session in its admission slot (processNextQueuedMessage), and
@@ -6590,8 +6588,7 @@ export class SessionManager implements ISessionManager {
       const connection = resolveSessionConnection(managed.llmConnection, undefined)
       // Fallback to 'steer' when no connection is resolvable — preserves
       // today's exact behavior (call redirect, take whatever it returns).
-      const configured = connection ? resolveMidStreamBehavior(connection) : 'steer'
-      const behavior = configured
+      const behavior = connection ? resolveMidStreamBehavior(connection) : 'steer'
 
       // Create user message for UI
       const userMessage: Message = {
@@ -6615,33 +6612,28 @@ export class SessionManager implements ISessionManager {
       // replay after `complete` instead of steering (OSS #1058). Not an interruption.
       const compactionInFlight = agent?.isCompactionInFlight?.() === true
       const acpQueueOnly = connection?.providerType === 'antigravity_acp' && (!message.trim() || /^\s*\/|\[skill:/.test(message))
-      const attemptedSteer = !behindQueuedMessages && !acpQueueOnly && shouldAttemptMidStreamSteer(behavior, textOnly, agent)
-      const steered = attemptedSteer && agent
-        ? agent.redirect(message, { messageId: userMessage.id })
-        : false
-      const payload: ManagedSession['messageQueue'][number] = { message, attachments, storedAttachments, options, messageId: userMessage.id, optimisticMessageId: options?.optimisticMessageId }
-      if (steered && agent?.takePendingSteers) {
-        (managed.acceptedSteers ??= new Map()).set(userMessage.id, payload)
+      const attemptedSteer = !behindQueuedMessages && !managed.stopRequested && !acpQueueOnly && shouldAttemptMidStreamSteer(behavior, textOnly, agent)
+      let steered = false
+      if (attemptedSteer && agent) {
+        try {
+          steered = agent.redirect(message, { messageId: userMessage.id })
+        } catch (error) {
+          // A transport exception may occur after the backend consumed the request.
+          await this.saveDelivery(managed)
+          throw Error(`Steer delivery unknown. Do not automatically resend. ${String(error)}`)
+        }
       }
+      const payload: ManagedSession['messageQueue'][number] = { message, attachments, storedAttachments, options, messageId: userMessage.id, optimisticMessageId: options?.optimisticMessageId }
       if (steered) {
+        (managed.acceptedSteers ??= new Map()).set(userMessage.id, payload)
         const replyTo = options && replyAddresses.get(options)
         if (replyTo) (managed.replyTargets ??= new Set()).add(replyTo)
-        ;(managed.turnSteers ??= []).push(message)
+        else (managed.turnSteers ??= new Map()).set(userMessage.id, message)
       }
       sessionLog.info('mid-stream send', { sessionId, behavior, steered, textOnly, compactionInFlight, behindQueuedMessages, queueLengthBefore: managed.messageQueue.length })
 
       const delivery = resolveMidStreamDeliveryOutcome(attemptedSteer ? 'steer' : 'queue', steered)
       userMessage.isQueued = delivery.shouldQueue
-
-      // Emit to UI — 'accepted' iff a steer succeeded; 'queued' otherwise
-      // (covers both queue-direct and queue-after-abort paths).
-      this.sendEvent({
-        type: 'user_message',
-        sessionId,
-        message: userMessage,
-        status: delivery.shouldQueue ? 'queued' : 'accepted',
-        optimisticMessageId: options?.optimisticMessageId
-      }, managed.workspace.id)
 
       if (delivery.shouldQueue) {
         // Push for FIFO replay on next onProcessingStopped tick. Same shape
@@ -6657,11 +6649,26 @@ export class SessionManager implements ISessionManager {
         if (delivery.wasInterrupted) managed.wasInterrupted = true
       }
 
-      this.persistSession(managed)
-      // Force a synchronous flush so the user message is genuinely on disk
-      // before we tell the renderer "accepted" — `persistSession` only
-      // enqueues with a 500ms debounce. (#616 reliability fix.)
-      await this.flushSession(managed.id)
+      try {
+        await this.saveDelivery(managed)
+        checkAdmission()
+      } catch (error) {
+        if (steered) throw Error(`Steer delivery unknown. Do not automatically resend. ${String(error)}`)
+        managed.messageQueue = managed.messageQueue.filter(entry => entry !== payload)
+        managed.messages = managed.messages.filter(entry => entry !== userMessage)
+        if (this.sessions.get(sessionId) === managed) this.persistSession(managed)
+        throw error
+      }
+      // Emit to UI — 'accepted' iff a steer succeeded; 'queued' otherwise
+      // (covers both queue-direct and queue-after-abort paths).
+      this.sendEvent({
+        type: 'user_message',
+        sessionId,
+        message: userMessage,
+        status: delivery.shouldQueue ? 'queued' : 'accepted',
+        optimisticMessageId: options?.optimisticMessageId
+      }, managed.workspace.id)
+
       endAdmission()
       onAck?.(userMessage.id, delivery.shouldQueue ? 'queued' : 'steered')
       return
@@ -6700,8 +6707,14 @@ export class SessionManager implements ISessionManager {
       // Persist + flush before announcing — the user message must be
       // genuinely on disk before we tell the renderer "accepted", and
       // `persistSession` is debounced (500ms). #616. The ack itself waits for the claim below.
-      this.persistSession(managed)
-      await this.flushSession(managed.id)
+      try {
+        await this.saveDelivery(managed)
+        checkAdmission()
+      } catch (error) {
+        managed.messages = managed.messages.filter(entry => entry !== userMessage)
+        if (this.sessions.get(sessionId) === managed) this.persistSession(managed)
+        throw error
+      }
 
       // Emit user_message event so UI can confirm the optimistic message
       this.sendEvent({
@@ -6759,6 +6772,7 @@ export class SessionManager implements ISessionManager {
       }
     }
 
+    checkAdmission()
     managed.lastMessageAt = Date.now()
     this.setProcessing(managed, true)
     managed.streamingText = ''
@@ -6766,7 +6780,7 @@ export class SessionManager implements ISessionManager {
     managed.processingGeneration++
     managed.turnStartFinalMessageId = this.getLastFinalAssistantMessageId(managed.messages)
     // A new turn: an auto-retry of this one already carries the earlier turn's steers.
-    managed.turnSteers = []
+    managed.turnSteers = new Map()
 
     // Reset auth retry flag for this new message (allows one retry per message)
     // IMPORTANT: Skip reset if this is an auth retry call - the flag is already true
@@ -7183,9 +7197,13 @@ export class SessionManager implements ISessionManager {
 
   async cancelProcessing(sessionId: string, silent = false): Promise<void> {
     const managed = this.sessions.get(sessionId)
-    if (!managed?.isProcessing) {
-      return // Not processing, nothing to cancel
-    }
+    if (!managed) return
+    const running = managed.isProcessing
+    if (!running && !managed.messageQueue.length && !managed.pendingQueueReplays && !this.admissionTails.has(sessionId) && !managed.autoRetryTimer) return
+    if (managed.autoRetryTimer) clearTimeout(managed.autoRetryTimer)
+    managed.autoRetryTimer = undefined
+    managed.pendingActivationResend = undefined
+    managed.autoRetryPending = undefined
 
     sessionLog.info('Cancelling processing for session:', sessionId, silent ? '(silent)' : '')
 
@@ -7194,12 +7212,14 @@ export class SessionManager implements ISessionManager {
     this.recoverPendingSteers(managed)
 
     // Collect queued message text for input restoration before clearing
-    const queuedTexts = managed.messageQueue.map(q => q.message)
+    const cancelled = [...(managed.replaying ?? []), ...managed.messageQueue]
+    managed.replaying = undefined
+    const queuedTexts = cancelled.filter(q => !q.options?.hidden).map(q => q.message)
 
     // Collect queued message IDs so we can remove them from the messages array
     // (they were added when sendMessage was called during processing)
     const queuedMessageIds = new Set(
-      managed.messageQueue.map(q => q.messageId).filter((id): id is string => !!id)
+      cancelled.map(q => q.messageId).filter((id): id is string => !!id)
     )
 
     // Clear queue - user explicitly stopped, don't process queued messages
@@ -7212,18 +7232,19 @@ export class SessionManager implements ISessionManager {
 
     // Signal intent to stop - let the event loop drain remaining events before clearing isProcessing
     // This prevents losing in-flight messages after soft interrupt
-    managed.stopRequested = true
+    managed.stopRequested = running
     // Prompts of the stopped turn can no longer be answered, and a turn still being prepared must
     // not start (see the risk-badge path and sendMessage).
     managed.stopEpoch = (managed.stopEpoch ?? 0) + 1
 
     // Track interruption so the next user message gets a context note
     // telling the LLM the previous response was cut short
-    managed.wasInterrupted = true
+    if (running) managed.wasInterrupted = true
 
     // Force-abort via Query.close() - sends soft interrupt to the backend
-    if (managed.agent) {
-      managed.agent.forceAbort(AbortReason.UserStop)
+    if (running && managed.agent) {
+      try { managed.agent.forceAbort(AbortReason.UserStop) }
+      catch (error) { sessionLog.warn('Stop failed to abort backend', error) }
     }
 
     // Only show "Response interrupted" message when user explicitly clicked Stop
@@ -7253,6 +7274,8 @@ export class SessionManager implements ISessionManager {
       }, managed.workspace.id)
     }
 
+    if (!running) return this.saveDelivery(managed)
+
     // Antigravity owns a 10s cancellation deadline. Allow time to drain its
     // final text and tool events after closing a CLI that did not acknowledge.
     const drainTimeoutMs = managed.llmConnection === 'antigravity-local' ? 12_000 : 5000
@@ -7263,6 +7286,7 @@ export class SessionManager implements ISessionManager {
         this.onProcessingStopped(sessionId, 'timeout')
       }
     }, drainTimeoutMs)
+    await this.saveDelivery(managed)
 
     // NOTE: We don't clear isProcessing or send complete event here anymore.
     // The event loop will drain remaining events and call onProcessingStopped when done.
@@ -7279,7 +7303,8 @@ export class SessionManager implements ISessionManager {
     workspaceId: string,
     failureErrorCode?: string,
   ): boolean {
-    if (managed.authRetryAttempted || !managed.lastSentMessage) return false
+    if (managed.stopRequested || managed.authRetryAttempted || !managed.lastSentMessage) return false
+    const epoch = managed.stopEpoch
 
     sessionLog.info(`Auth error detected, attempting token refresh and retry for session ${sessionId}`)
     managed.authRetryAttempted = true
@@ -7295,6 +7320,10 @@ export class SessionManager implements ISessionManager {
 
     setImmediate(async () => {
       try {
+        if (this.sessions.get(sessionId) !== managed || managed.stopEpoch !== epoch) {
+          managed.authRetryInProgress = false
+          return
+        }
         // 1. Reset summarization client so it picks up fresh credentials
         sessionLog.info(`[auth-retry] Resetting summarization client for session ${sessionId}`)
         resetSummarizationClient()
@@ -7433,10 +7462,12 @@ export class SessionManager implements ISessionManager {
 
   /** Reconcile an accepted steer with its original bubble and full host payload. */
   private recoverUndeliveredSteer(managed: ManagedSession, steer: { message: string; messageId?: string }): void {
-    const payload = steer.messageId ? managed.acceptedSteers?.get(steer.messageId) : { message: steer.message }
+    if (!steer.messageId || managed.stopRequested) return
+    const payload = managed.acceptedSteers?.get(steer.messageId)
     // Identity-bearing events are idempotent, including trailing events after Stop.
     if (!payload) return
-    if (steer.messageId) managed.acceptedSteers?.delete(steer.messageId)
+    managed.acceptedSteers?.delete(steer.messageId)
+    managed.turnSteers?.delete(steer.messageId)
     const existing = payload.messageId ? managed.messages.find(m => m.id === payload.messageId) : undefined
     if (existing) {
       existing.isQueued = true
@@ -7457,10 +7488,13 @@ export class SessionManager implements ISessionManager {
 
   /** Synchronous ownership transfer before a backend is paused or disposed. */
   private recoverPendingSteers(managed: ManagedSession): void {
-    for (const steer of managed.agent?.takePendingSteers?.() ?? []) {
-      this.recoverUndeliveredSteer(managed, steer)
+    try {
+      for (const steer of managed.agent?.takePendingSteers?.() ?? []) this.recoverUndeliveredSteer(managed, steer)
+    } catch (error) {
+      sessionLog.warn('Pending steer delivery unknown, skipping automatic resend', error)
+    } finally {
+      managed.acceptedSteers?.clear()
     }
-    managed.acceptedSteers?.clear()
   }
 
   /**
@@ -7481,20 +7515,17 @@ export class SessionManager implements ISessionManager {
 
     managed.mentionGrants = undefined
     managed.replyTargets = undefined
-    // Backend recovery events precede complete; discard payloads already delivered.
-    managed.acceptedSteers?.clear()
+    // Some backends exit without emitting their final undelivered events.
+    this.recoverPendingSteers(managed)
 
     // 1. Cleanup state
     // Queued messages replay before anything sent from here on: their replay is due before the
     // session reads as idle, so a message sent while the steps below run is queued behind them.
-    // The replay starts in step 5.
-    let releaseReplay = managed.messageQueue.length > 0 ? this.reserveQueueReplay(managed) : undefined
+    const generation = managed.processingGeneration
+    const releaseReplay = managed.messageQueue.length > 0 ? this.reserveQueueReplay(managed) : undefined
     try {
       this.setProcessing(managed, false)
       managed.stopRequested = false  // Reset for next turn
-      // The request is over unless a source activation is about to re-send it.
-      if (!managed.autoRetryTimer && managed.pendingActivationResend === undefined) {
-      }
 
       // 1b. Orphan backstop: with the default per-turn subprocess model, any
       // background sub-agent still marked `running` dies when this turn's
@@ -7514,7 +7545,14 @@ export class SessionManager implements ISessionManager {
         // Same guard as the queue-empty teardown below: a remote BPM throw on a
         // headless server must not abort processing-stop handling.
         try {
-          await turnBpm.clearVisualsForSession(sessionId)
+          // A disconnected remote browser must not hold the next turn indefinitely.
+          const clearing = turnBpm.clearVisualsForSession(sessionId)
+          if (!releaseReplay) await clearing
+          else {
+            let timer: ReturnType<typeof setTimeout> | undefined
+            try { await Promise.race([clearing, new Promise<void>(resolve => { timer = setTimeout(resolve, 500) })]) }
+            finally { clearTimeout(timer) }
+          }
         } catch (err) {
           sessionLog.warn(`Browser-pane visual clear failed for ${sessionId} (continuing):`, err)
         }
@@ -7560,11 +7598,9 @@ export class SessionManager implements ISessionManager {
       }
 
       // 5. Check queue and process or complete
-      if (managed.messageQueue.length > 0) {
-        // Has queued messages - process next
-        this.processNextQueuedMessage(sessionId, releaseReplay)
-        releaseReplay = undefined
-      } else if (managed.isProcessing) {
+      if (this.sessions.get(sessionId) !== managed || managed.processingGeneration !== generation) return
+      if (managed.messageQueue.length > 0) return // finally hands off to the queue
+      if (managed.isProcessing) {
         // A turn started while the steps above ran (a message sent when none was queued, or this
         // turn's end reported twice): the session isn't done, and that turn's own end completes it.
         sessionLog.info(`Session ${sessionId} is running another turn; not reporting completion`)
@@ -7586,6 +7622,7 @@ export class SessionManager implements ISessionManager {
           }
         }
 
+        if (this.sessions.get(sessionId) !== managed || managed.processingGeneration !== generation) return
         // No queue - emit complete to UI (include tokenUsage and hasUnread for state updates)
         this.sendEvent({
           type: 'complete',
@@ -7615,14 +7652,13 @@ export class SessionManager implements ISessionManager {
           fromUser: managed.turnFromUser !== false,
           tokenUsage: managed.tokenUsage,
         })
-
       }
-
-      // 6. Always persist
-      this.persistSession(managed)
     } finally {
-      // Not handed to a replay: the queue emptied meanwhile, or a step above threw.
-      releaseReplay?.()
+      if (this.sessions.get(sessionId) === managed) this.persistSession(managed)
+      // A failed metadata or browser operation must not strand an already admitted queue.
+      if (releaseReplay && this.sessions.get(sessionId) === managed && !managed.isProcessing && managed.messageQueue.length) {
+        this.processNextQueuedMessage(sessionId, releaseReplay)
+      } else releaseReplay?.()
     }
   }
 
@@ -7641,20 +7677,33 @@ export class SessionManager implements ISessionManager {
     }
     const releaseReplay = reservedReplay ?? this.reserveQueueReplay(managed)
     let next: ManagedSession['messageQueue'][number] | undefined
-    let claimed = false
+    const epoch = managed.stopEpoch
+    let generation: number | undefined
 
     // Process message (use setImmediate to allow current stack to clear)
     setImmediate(() => {
       this.sendInSlot(this.reserveAdmission(sessionId), async endAdmission => {
-        if (this.sessions.get(sessionId) !== managed || managed.isProcessing || managed.messageQueue.length === 0) {
+        if (this.sessions.get(sessionId) !== managed || managed.stopEpoch !== epoch || managed.isProcessing || managed.messageQueue.length === 0) {
           sessionLog.info('replay not started', { sessionId, busy: managed.isProcessing, queueLength: managed.messageQueue.length })
           releaseReplay()
           return
         }
         next = this.takeQueuedTurn(managed)
+        // Commit the dequeue before any backend call. A crash after this point is ambiguous.
+        await this.saveDelivery(managed)
+        if (managed.stopEpoch !== epoch || this.sessions.get(sessionId) !== managed) return
+        if (next.files?.length) next.attachments = await this.readDeliveryFiles(managed.workspace.id, next.files)
+        if (managed.stopEpoch !== epoch || this.sessions.get(sessionId) !== managed) return
+        for (const entry of managed.replaying ?? []) {
+          const message = managed.messages.find(m => m.id === entry.messageId)
+          if (message) this.sendEvent({ type: 'user_message', sessionId, message, status: 'processing',
+            optimisticMessageId: entry.optimisticMessageId }, managed.workspace.id)
+        }
+        if (managed.stopEpoch !== epoch) return
         await this.sendAdmittedMessage(
           () => {
-            claimed = true
+            generation = managed.processingGeneration
+            managed.replaying = undefined
             releaseReplay()
             endAdmission()
           },
@@ -7666,6 +7715,8 @@ export class SessionManager implements ISessionManager {
           next.messageId,
         )
       }).catch(err => {
+        if (managed.stopEpoch !== epoch || this.sessions.get(sessionId) !== managed) return
+        if (generation === undefined) managed.replaying = undefined
         sessionLog.error('replay failed', {
           sessionId,
           messageId: next?.messageId,
@@ -7689,7 +7740,7 @@ export class SessionManager implements ISessionManager {
         }, managed.workspace.id)
         // Ends the replay's own turn, or finishes what the turn before it left (the next queued
         // message, or the session's completion); never another turn that holds the session.
-        if (claimed || !managed.isProcessing) this.onProcessingStopped(sessionId, 'error')
+        if (generation === undefined ? !managed.isProcessing : managed.isProcessing && managed.processingGeneration === generation) this.onProcessingStopped(sessionId, 'error')
       }).finally(releaseReplay)
     })
   }
@@ -7723,7 +7774,8 @@ export class SessionManager implements ISessionManager {
       queueLengthAfterShift: managed.messageQueue.length,
     })
 
-    // Update UI: queued → processing (merged continuations are delivered in the same turn)
+    managed.replaying = [first, ...merged]
+    // Mark all merged entries together. The caller commits them before announcing processing.
     for (const entry of [first, ...merged]) {
       if (!entry.messageId) continue
       const existingMessage = managed.messages.find(m => m.id === entry.messageId)
@@ -7735,15 +7787,6 @@ export class SessionManager implements ISessionManager {
         // timestamp) while queued; groupMessagesByTurn sorts by timestamp, so
         // without this the prior turn's completed response would render BELOW it.
         existingMessage.timestamp = this.monotonic()
-        this.persistSession(managed)
-
-        this.sendEvent({
-          type: 'user_message',
-          sessionId,
-          message: existingMessage,
-          status: 'processing',
-          optimisticMessageId: entry.optimisticMessageId
-        }, managed.workspace.id)
       }
     }
 
@@ -9338,18 +9381,18 @@ export class SessionManager implements ISessionManager {
         // persisted user message so an activation that force-aborted the turn still
         // continues; skip only when there is genuinely nothing to resend (preserves
         // the "no bogus empty resend" intent). See bugfix/session-continuation.
-        if (managed.sourceOAuthTurn?.request.sourceSlug === event.sourceSlug) break
+        if (managed.stopRequested || managed.sourceOAuthTurn?.request.sourceSlug === event.sourceSlug) break
 
         const capturedMessage = event.originalMessage ?? ''
         const resendMessage = capturedMessage.trim()
           ? capturedMessage
-          : lastUserMessageContent(managed.messages)
+          : managed.lastSentMessage || lastUserMessageContent(managed.messages.filter(m => !m.isQueued))
         if (!resendMessage.trim()) {
           sessionLog.warn(`Source "${event.sourceSlug}" activated for session ${sessionId}, but no message to resend (empty capture, no prior user message); skipping auto-retry`)
           break
         }
 
-        const { plain: messageWithSuffix, retry: retryMessage } = buildActivationRetryMessage(resendMessage, managed.turnSteers ?? [], event.sourceSlug)
+        const messageWithSuffix = buildActivationRetryMessage(resendMessage, [], event.sourceSlug).plain
         const messageCountAtSchedule = managed.messages.length
 
         // Stash the retry payload so a duplicate sendMessage from a legacy renderer
@@ -9380,6 +9423,7 @@ export class SessionManager implements ISessionManager {
           // next matching sendMessage that drops as a duplicate, or by session deletion.
           // Hidden: the user already sees their message and the activation; the retry only
           // restarts the turn with the new tools.
+          const { retry: retryMessage } = buildActivationRetryMessage(resendMessage, [...(current.turnSteers?.values() ?? [])], event.sourceSlug)
           current.pendingActivationResend = retryMessage
           this.sendMessage(sessionId, retryMessage, undefined, undefined, { hidden: true }).catch(err => {
             if (current.pendingActivationResend === retryMessage) current.pendingActivationResend = undefined

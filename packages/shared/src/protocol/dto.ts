@@ -767,8 +767,9 @@ export interface UpdateInfo {
   available: boolean
   currentVersion: string
   latestVersion: string | null
-  downloadState: 'idle' | 'downloading' | 'ready' | 'installing' | 'error'
-  downloadProgress: number
+  sdkVersion?: string
+  checkedAt?: number
+  manual?: boolean
   error?: string
 }
 

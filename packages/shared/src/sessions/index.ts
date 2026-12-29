@@ -128,3 +128,5 @@ export {
 } from './bundle.ts';
 
 
+
+export { historyAttachments } from './attachment-history.ts';

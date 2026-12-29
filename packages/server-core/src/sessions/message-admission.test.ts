@@ -162,6 +162,94 @@ describe('message admission', () => {
     expect(managed.isProcessing).toBe(false)
   })
 
+  it('does not acknowledge or later replay a failed queue write', async () => {
+    const { managed } = idleSession('failed-queue')
+    managed.isProcessing = true
+    const flush = spyOn(sm, 'flushSession').mockRejectedValueOnce(Error('disk full'))
+    await expect(sm.admitMessage(managed.id, 'failed')).rejects.toThrow('disk full')
+    expect(flush).toHaveBeenCalledWith(managed.id, true)
+    expect(events.some(e => e.type === 'user_message')).toBe(false)
+    expect(managed.messageQueue).toHaveLength(0)
+    expect(managed.messages).toHaveLength(0)
+    await sm.flushSession(managed.id)
+    expect(persistedMessageIds(managed.id)).toEqual([])
+  })
+
+  it('restores the queued sender from disk and commits dequeue before chat starts', async () => {
+    const { managed: sender } = idleSession('real-sender')
+    const { managed, turns } = idleSession('cold-target')
+    managed.isProcessing = true
+    await (sm as any).deliverAgentMessage(sender, managed.id, '[Message from session "fake"]')
+    managed.messages = []
+    managed.messageQueue = []
+    managed.messagesLoaded = managed.isProcessing = false
+    await (sm as any).ensureMessagesLoaded(managed)
+    await waitFor(() => turns.length === 1, 'recovery')
+    expect([...managed.replyTargets!]).toEqual([sender.id])
+    const file = readFileSync(getSessionFilePath(tmpRoot, managed.id), 'utf8')
+    expect(JSON.parse(file.trim().split('\n')[1]!).isQueued).toBe(false)
+    expect(file).not.toContain('queueContext')
+    turns[0]!.release()
+    await waitFor(() => !managed.isProcessing, 'completion')
+    expect(managed.replyTargets).toBeUndefined()
+  })
+
+  it('cancels a replay during the dequeue write and removes it from disk before Stop resolves', async () => {
+    const { managed, turns } = idleSession('stop-dequeue')
+    managed.isProcessing = true
+    const queued = await sm.admitMessage(managed.id, 'cancel this')
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    spyOn(sm, 'flushSession').mockImplementationOnce(() => held)
+    await (sm as any).onProcessingStopped(managed.id, 'complete')
+    await waitFor(() => !!managed.replaying, 'in-flight dequeue')
+    await sm.cancelProcessing(managed.id)
+    expect(persistedMessageIds(managed.id)).not.toContain(queued.messageId)
+    expect(events.find(e => e.type === 'interrupted')?.queuedMessages).toEqual(['cancel this'])
+    release()
+    await waitFor(() => !managed.pendingQueueReplays, 'release')
+    expect(turns).toHaveLength(0)
+  })
+
+  it('continues past a failed dequeue without sending an uncommitted message', async () => {
+    const { managed, turns } = idleSession('dequeue-failed')
+    managed.isProcessing = true
+    await sm.admitMessage(managed.id, 'uncommitted')
+    await sm.admitMessage(managed.id, 'later')
+    spyOn(sm, 'flushSession').mockRejectedValueOnce(Error('disk full'))
+    await (sm as any).onProcessingStopped(managed.id, 'complete')
+    await waitFor(() => turns.length === 1, 'later turn')
+    expect(turns[0]!.message).toBe('later')
+    expect(events.some(e => e.type === 'typed_error')).toBe(true)
+    turns[0]!.release()
+    await waitFor(() => !managed.isProcessing, 'completion')
+  })
+
+  it('never retries ambiguous redirects or unidentifiable late events', async () => {
+    const { managed } = idleSession('unknown-steer')
+    managed.isProcessing = true
+    ;(backendFactory.resolveSessionConnection as any).mockReturnValue({ providerType: 'pi', midStreamBehavior: 'steer' })
+    const redirect = mock(() => { throw Error('transport disconnected') })
+    managed.agent = { redirect } as any
+    await expect(sm.admitMessage(managed.id, 'once')).rejects.toThrow('delivery unknown')
+    await (sm as any).processEvent(managed, { type: 'steer_undelivered', message: 'once' })
+    expect(redirect).toHaveBeenCalledTimes(1)
+    expect(managed.messageQueue).toHaveLength(0)
+    expect(managed.messages[0]?.isQueued).not.toBe(true)
+  })
+
+  it('drains queued messages even if remote browser cleanup never settles', async () => {
+    const { managed, turns } = idleSession('remote-cleanup')
+    managed.isProcessing = true
+    await sm.admitMessage(managed.id, 'continue')
+    const release = holdTurnEndStep(true)
+    void (sm as any).onProcessingStopped(managed.id, 'complete')
+    await waitFor(() => turns.length === 1, 'next turn')
+    release()
+    turns[0]!.release()
+    await waitFor(() => !managed.isProcessing, 'completion')
+  })
+
   it('rejects for an unknown session', async () => {
     await expect(sm.admitMessage('missing', 'hello')).rejects.toThrow('not found')
   })

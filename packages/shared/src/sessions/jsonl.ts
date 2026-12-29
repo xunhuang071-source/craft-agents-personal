@@ -1,3 +1,5 @@
+import { snapshotPath } from './recovery.ts';
+import { historyAttachments } from './attachment-history.ts';
 /**
  * JSONL Session Storage
  *
@@ -5,7 +7,7 @@
  * Format: Line 1 = SessionHeader, Lines 2+ = StoredMessage (one per line)
  */
 
-import { openSync, readSync, closeSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'fs';
+import { openSync, readSync, closeSync, readFileSync, writeFileSync, renameSync } from 'fs';
 import { open, readFile } from 'fs/promises';
 import { dirname } from 'path';
 import type { SessionHeader, StoredSession, StoredMessage, SessionTokenUsage } from './types.ts';
@@ -153,13 +155,11 @@ export function writeSessionJsonl(sessionFile: string, session: StoredSession): 
 
   const lines = [
     makeSessionPathPortable(JSON.stringify(header), sessionDir),
-    ...session.messages.map(m => makeSessionPathPortable(JSON.stringify(m), sessionDir)),
+    ...session.messages.map(m => makeSessionPathPortable(JSON.stringify(historyMessage(m)), sessionDir)),
   ];
 
-  const tmpFile = sessionFile + '.tmp';
-  writeFileSync(tmpFile, lines.join('\n') + '\n');
-  // On Windows, rename fails if target exists. Delete first for cross-platform compatibility.
-  try { unlinkSync(sessionFile); } catch { /* ignore if doesn't exist */ }
+  const tmpFile = snapshotPath(sessionFile);
+  writeFileSync(tmpFile, lines.join('\n') + '\n', { flag: 'wx' });
   renameSync(tmpFile, sessionFile);
 }
 
@@ -288,7 +288,9 @@ function parseMessagesResilient(lines: string[]): StoredMessage[] {
   const messages: StoredMessage[] = [];
   for (const line of lines) {
     try {
-      messages.push(JSON.parse(line) as StoredMessage);
+      const msg = JSON.parse(line) as StoredMessage;
+      if (msg.attachments) msg.attachments = historyAttachments(msg.attachments);
+      messages.push(msg);
     } catch {
       // Corrupted/truncated line (likely from a crash during write).
       // Skip it and continue — losing one message is better than losing all.
@@ -296,4 +298,9 @@ function parseMessagesResilient(lines: string[]): StoredMessage[] {
     }
   }
   return messages;
+}
+
+export function historyMessage(msg: StoredMessage) {
+  const attachments = historyAttachments(msg.attachments);
+  return attachments === msg.attachments ? msg : { ...msg, attachments };
 }

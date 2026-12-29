@@ -51,6 +51,7 @@ export function useStaleSessionRecovery({
       const now = Date.now()
       const allMeta = store.get(sessionMetaMapAtom)
 
+      const stale: string[] = []
       for (const [sessionId, meta] of allMeta) {
         if (!meta.isProcessing) {
           // Not processing — clean up tracking
@@ -77,6 +78,10 @@ export function useStaleSessionRecovery({
         console.warn(`[StaleRecovery] Session ${sessionId} stuck in processing for ${Math.round((now - lastEvent) / 1000)}s — refreshing`)
 
         refreshingSessionIds.current.add(sessionId)
+        stale.push(sessionId)
+      }
+      // Dispatch together so background sessions share one metadata request.
+      await Promise.all(stale.map(async sessionId => {
         try {
           const refreshed = await refreshSessionFromServer(sessionId)
           if (refreshed === 'refreshed') {
@@ -88,7 +93,7 @@ export function useStaleSessionRecovery({
         } finally {
           refreshingSessionIds.current.delete(sessionId)
         }
-      }
+      }))
     }, CHECK_INTERVAL_MS)
 
     return () => clearInterval(timer)

@@ -202,15 +202,7 @@ export const messagingGatewayLog: MessagingLogger = new StructuredMessagingGatew
   component: 'root',
 })
 
-/**
- * Dedicated auto-update log.
- *
- * In packaged builds the Electron file/console transports are disabled (see
- * above), so every `[auto-update]` / `[update-flow]` diagnostic is dropped —
- * leaving update-install failures undiagnosable in the field (see #891). This
- * dedicated, always-on rotating log records the update lifecycle at a stable
- * path regardless of debug mode, mirroring the messaging-gateway log above.
- */
+/** Keep SDK check diagnostics available in packaged builds at the existing log path. */
 export const autoUpdateLogPath = join(CONFIG_DIR, 'logs', 'auto-update.log')
 const autoUpdateBackupPath = `${autoUpdateLogPath}.1`
 const AUTO_UPDATE_LOG_MAX_BYTES = 2 * 1024 * 1024 // 2MB
@@ -258,7 +250,7 @@ function writeAutoUpdateLog(level: 'info' | 'warn' | 'error', message: string, m
   }
 }
 
-/** Always-on structured logger for the auto-update lifecycle (see #891). */
+/** Always-on structured logger for Pi SDK version checks. */
 export const autoUpdateLog = {
   info: (message: string, meta?: unknown) => writeAutoUpdateLog('info', message, meta),
   warn: (message: string, meta?: unknown) => writeAutoUpdateLog('warn', message, meta),
