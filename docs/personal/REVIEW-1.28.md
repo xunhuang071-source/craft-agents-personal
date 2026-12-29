@@ -1,6 +1,6 @@
 # v1.28.0 构建与验证
 
-2026 年 12 月 28 日。基于 [v1.26.0](baselines/wallee-v1.26.0.json) 的 [RC2 源码](https://github.com/xunhuang071-source/craft-agents-personal/commit/fa3eed3da5a5db6216251bdbcdfed4b4cba57501) 构建。正式 ZIP 沿用已安装的 RC2 原始字节。应用清单保留 RC2 标识。[候选组件锁](candidates/wallee-v1.28.0-rc.2.json) · [构建记录](candidates/wallee-v1.28.0-history.json)
+2026 年 12 月 29 日。基于 [v1.26.0](baselines/wallee-v1.26.0.json) 的 [RC2 源码](https://github.com/xunhuang071-source/craft-agents-personal/commit/fa3eed3da5a5db6216251bdbcdfed4b4cba57501) 构建。正式 ZIP 沿用已安装的 RC2 原始字节。应用清单保留 RC2 标识。[候选组件锁](candidates/wallee-v1.28.0-rc.2.json) · [构建记录](candidates/wallee-v1.28.0-history.json)
 
 ## 主要变化
 
