@@ -6,20 +6,22 @@
 
 ## 本版更新
 
-- **一键润色**　在「设置 → AI → 辅助模型 → 提示词优化」单独选择模型、思考强度和元提示词。点击输入框上方的星光 T，优化结果直接填回输入框，保留批注、附件和引用，等待确认后再发送。
-- **撤销与切换**　生成时再次点击即可取消。生成后点击可恢复原稿，再点可取回模型首次生成的版本。若在等待中继续输入，旧结果不会覆盖新内容。
-- **咒语菜单**　魔法棒集中显示全部咒语。菜单按名称和内容匹配图标，也可手动选择。保留已有咒语、置顶顺序、快捷键和编辑功能。
+- **本地会话**　iCloud 云盘和 macOS CloudStorage 工作区的新会话、子会话和新分支在本机保存。原有会话继续使用原目录，历史记录无需迁移。新旧会话可一起搜索。
+- **项目成果**　前台执行会话将本轮交付目录中通过最终回复链接交付的支持文件复制到项目「成果」目录。同名文件自动追加版本号。用户指定的输出路径优先。
+- **资源管理**　已识别的重型命令在本机排队执行。标准 Pi 引擎闲置满 60 分钟，经核实可以恢复后释放，保留最近使用的两个引擎。
 
-[构建与验证](docs/personal/REVIEW-1.30.md)
+**备份与回退**　新会话仅存本机。退出应用后，请将配置目录下的 `runtime` 纳入备份。回退到 v1.30.0 后，新建的本地会话暂时不可见。保留该目录，恢复到 v1.31.0 后可重新读取。
+
+[构建与验证](docs/personal/REVIEW-1.31.md)
 
 ## 下载与安装
 
-已安装 v1.30.0 RC1 的用户无需重复安装。
+已安装 v1.31.0 RC1 的用户无需重复安装。
 
-**当前正式版 [wallee-v1.30.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.30.0)**
+**当前正式版 [wallee-v1.31.0](https://github.com/xunhuang071-source/craft-agents-personal/releases/tag/wallee-v1.31.0)**
 
-- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.30.0/Craft-Agents-wallee-v1.30.0-mac-arm64.zip)
-- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.30.0/SHA256SUMS)
+- [下载 macOS Apple Silicon 安装 ZIP](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.31.0/Craft-Agents-wallee-v1.31.0-mac-arm64.zip)
+- [SHA256 校验文件](https://github.com/xunhuang071-source/craft-agents-personal/releases/download/wallee-v1.31.0/SHA256SUMS)
 - [版本日志](docs/personal/CHANGELOG.md)
 
 当前提供 macOS Apple Silicon 构建。退出旧版应用后，解压 ZIP，将 `Craft Agents.app` 拖入“应用程序”替换。程序采用本地 ad-hoc 签名，未进行 Apple 公证；请先核对下载校验值，并按 macOS 的安全提示处理首次打开。
