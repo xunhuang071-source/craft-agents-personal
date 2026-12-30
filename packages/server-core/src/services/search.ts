@@ -186,7 +186,7 @@ function extractSnippetFast(rawLine: string, matchText: string, maxLength = 150)
  */
 export async function searchSessions(
   query: string,
-  sessionsDir: string,
+  sessionsDir: string | string[],
   options: SearchOptions = {}
 ): Promise<SessionSearchResult[]> {
   const {
@@ -212,10 +212,8 @@ export async function searchSessions(
   }
 
   handlerLog.debug('[search] Sessions directory:', sessionsDir);
-  if (!existsSync(sessionsDir)) {
-    handlerLog.warn('[search] Sessions directory not found:', sessionsDir);
-    return [];
-  }
+  const roots = (typeof sessionsDir === 'string' ? [sessionsDir] : sessionsDir).filter(dir => existsSync(dir));
+  if (!roots.length) return [];
 
   return new Promise((resolve) => {
     const results = new Map<string, SessionSearchResult>();
@@ -224,6 +222,7 @@ export async function searchSessions(
     // Build ripgrep arguments
     const args = [
       '--json',           // JSON output format (NDJSON)
+      '--max-depth', '2',  // Never descend into downloads, outputs or work trees.
       '--max-count', '10', // Limit matches per file to prevent huge results
       '-g', '**/session.jsonl', // Only search session.jsonl files
     ];
@@ -240,8 +239,9 @@ export async function searchSessions(
     // Note: "type" field position varies — messageToStored() uses rest-spread before
     // adding type, so "type" can appear anywhere in the JSON line, not just after "id".
     const escapedQuery = escapeRegex(query);
-    args.push('-e', `"type":"(user|assistant)".*${escapedQuery}|${escapedQuery}.*"type":"(user|assistant)"`);
-    args.push(sessionsDir);
+    const role = String.raw`"type"\s*:\s*"(user|assistant)"`;
+    args.push('-e', `${role}.*${escapedQuery}|${escapedQuery}.*${role}`);
+    args.push(...roots);
 
     // Cancel previous search if still running (user typed new query)
     if (currentSearchProcess) {
@@ -308,7 +308,7 @@ export async function searchSessions(
 
           // Skip intermediate messages using fast string search (no JSON.parse needed)
           // This is much faster than parsing the entire message JSON
-          if (rawLine.includes('"isIntermediate":true')) continue;
+          if (/"isIntermediate"\s*:\s*true/.test(rawLine)) continue;
 
           // Skip messages with base64-encoded content (images, attachments)
           // The query can match inside base64 noise, producing false positives.

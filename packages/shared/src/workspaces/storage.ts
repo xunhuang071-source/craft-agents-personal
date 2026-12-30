@@ -17,6 +17,7 @@ import {
   cpSync,
 } from 'fs';
 import { join } from 'path';
+import { localSessionsRoot, sessionDirectories } from '../sessions/locations.ts';
 import { homedir } from 'os';
 import { randomUUID } from 'crypto';
 import { expandPath, toPortablePath } from '../utils/paths.ts';
@@ -228,7 +229,7 @@ export function loadWorkspace(rootPath: string): LoadedWorkspace | null {
   return {
     config,
     sourceSlugs: listSubdirNames(getWorkspaceSourcesPath(rootPath)),
-    sessionCount: countSubdirs(getWorkspaceSessionsPath(rootPath)),
+    sessionCount: localSessionsRoot(rootPath) ? sessionDirectories(rootPath).size : countSubdirs(getWorkspaceSessionsPath(rootPath)),
   };
 }
 
@@ -244,7 +245,7 @@ export function getWorkspaceSummary(rootPath: string): WorkspaceSummary | null {
     slug: config.slug,
     name: config.name,
     sourceCount: countSubdirs(getWorkspaceSourcesPath(rootPath)),
-    sessionCount: countSubdirs(getWorkspaceSessionsPath(rootPath)),
+    sessionCount: localSessionsRoot(rootPath) ? sessionDirectories(rootPath).size : countSubdirs(getWorkspaceSessionsPath(rootPath)),
     createdAt: config.createdAt,
     updatedAt: config.updatedAt,
   };

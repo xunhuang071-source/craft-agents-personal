@@ -130,3 +130,5 @@ export {
 
 
 export { historyAttachments } from './attachment-history.ts';
+
+export { sessionRoots, executionDirectory, reserveLocalSession, isLocalSession, isSyncPath } from './locations.ts';

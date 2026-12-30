@@ -20,6 +20,7 @@ import { watch, existsSync, readdirSync, statSync, readFileSync, mkdirSync } fro
 import { join, dirname, basename, relative } from 'path';
 import { platform } from 'os';
 import type { FSWatcher } from 'fs';
+import { localSessionsRoot, resolveSessionDirectory } from '../sessions/locations.ts';
 import { CONFIG_DIR } from './paths.ts';
 import { debug } from '../utils/debug.ts';
 import { expandPath } from '../utils/paths.ts';
@@ -286,6 +287,15 @@ export class ConfigWatcher {
 
     // Watch workspace directory recursively
     this.watchWorkspaceDir();
+    const local = localSessionsRoot(this.workspaceDir);
+    if (local && this.callbacks.onSessionMetadataChange) {
+      try {
+        mkdirSync(local, { recursive: true, mode: 0o700 });
+        this.watchers.push(watch(local, { recursive: true }, (event, name) => {
+          if (name && /^[\w-]+\/session\.jsonl$/.test(name)) this.handleWorkspaceFileChange(`sessions/${name}`, event);
+        }));
+      } catch (error) { debug('[ConfigWatcher] Local session watch unavailable', error); }
+    }
     span.mark('watchWorkspaceDir');
 
     // Watch app-level themes directory
@@ -997,7 +1007,8 @@ export class ConfigWatcher {
    * made by other instances, scripts, or manual edits.
    */
   private handleSessionMetadataChange(sessionId: string): void {
-    const sessionFile = join(this.workspaceDir, 'sessions', sessionId, 'session.jsonl');
+    if (!/^[\w-]+$/.test(sessionId)) return;
+    const sessionFile = join(resolveSessionDirectory(this.workspaceDir, sessionId), 'session.jsonl');
 
     if (!existsSync(sessionFile)) {
       return;

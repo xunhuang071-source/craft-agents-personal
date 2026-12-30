@@ -428,9 +428,9 @@ export function registerSessionsHandlers(server: RpcServer, deps: HandlerDeps): 
     }
 
     const { searchSessions } = await import('@craft-agent/server-core/services')
-    const { getWorkspaceSessionsPath } = await import('@craft-agent/shared/workspaces')
+    const { sessionRoots } = await import('@craft-agent/shared/sessions')
 
-    const sessionsDir = getWorkspaceSessionsPath(workspace.rootPath)
+    const sessionsDir = sessionRoots(workspace.rootPath)
     log.debug(`SEARCH_SESSIONS: Searching "${query}" in ${sessionsDir}`)
 
     const results = await searchSessions(query, sessionsDir, {
@@ -487,7 +487,7 @@ export function registerSessionsHandlers(server: RpcServer, deps: HandlerDeps): 
 
       state.watcher = watch(sessionPath, { recursive: true }, (_eventType, filename) => {
         // Ignore internal files and hidden files
-        if (filename && (filename.includes('session.jsonl') || filename.startsWith('.'))) {
+        if (filename && (filename.includes('session.jsonl') || filename.startsWith('.') || filename.startsWith('work/.scratch'))) {
           return
         }
 

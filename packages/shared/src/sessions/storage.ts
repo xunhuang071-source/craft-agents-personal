@@ -28,6 +28,7 @@ import { getWorkspaceSessionsPath } from '../workspaces/storage.ts';
 import { generateUniqueSessionId } from './slug-generator.ts';
 import { toPortablePath, expandPath } from '../utils/paths.ts';
 import { sanitizeSessionId } from './validation.ts';
+import { forgetSessionDirectory, isLocalSession, reserveLocalSession, resolveSessionDirectory, sessionDirectories } from './locations.ts';
 import { perf } from '../utils/perf.ts';
 import type {
   SessionConfig,
@@ -71,7 +72,7 @@ export function ensureSessionsDir(workspaceRootPath: string): string {
 export function getSessionPath(workspaceRootPath: string, sessionId: string): string {
   // Defense-in-depth: strip any path components from sessionId
   const safeSessionId = sanitizeSessionId(sessionId);
-  return join(getWorkspaceSessionsPath(workspaceRootPath), safeSessionId);
+  return resolveSessionDirectory(workspaceRootPath, safeSessionId);
 }
 
 /**
@@ -86,6 +87,9 @@ export function getSessionFilePath(workspaceRootPath: string, sessionId: string)
  */
 export function ensureSessionDir(workspaceRootPath: string, sessionId: string): string {
   const sessionDir = getSessionPath(workspaceRootPath, sessionId);
+  if (isLocalSession(workspaceRootPath, sessionDir) && !existsSync(join(sessionDir, 'work', '.scratch'))) {
+    mkdirSync(join(sessionDir, 'work', '.scratch'), { recursive: true, mode: 0o700 });
+  }
   if (!existsSync(sessionDir)) {
     mkdirSync(sessionDir, { recursive: true });
   }
@@ -151,12 +155,7 @@ export function getSessionDownloadsPath(workspaceRootPath: string, sessionId: st
  * Get existing session IDs for collision detection
  */
 function getExistingSessionIds(workspaceRootPath: string): Set<string> {
-  const sessionsDir = getWorkspaceSessionsPath(workspaceRootPath);
-  if (!existsSync(sessionsDir)) {
-    return new Set();
-  }
-  const entries = readdirSync(sessionsDir, { withFileTypes: true });
-  return new Set(entries.filter(e => e.isDirectory()).map(e => e.name));
+  return new Set(sessionDirectories(workspaceRootPath).keys());
 }
 
 /**
@@ -201,7 +200,7 @@ export async function createSession(
   const now = Date.now();
   const sessionId = generateSessionId(workspaceRootPath);
 
-  // Create session directory with all subdirectories (plans, attachments)
+  reserveLocalSession(workspaceRootPath, sessionId);
   ensureSessionDir(workspaceRootPath, sessionId);
 
   // Set sdkCwd to initial working directory or session path - this never changes
@@ -246,6 +245,7 @@ export async function createSession(
     },
   };
   await saveSession(storedSession);
+  await sessionPersistenceQueue.flushOrThrow(storedSession.id);
 
   return session;
 }
@@ -275,7 +275,7 @@ export async function getOrCreateSessionById(
   // Create new session with the specified ID
   ensureSessionsDir(workspaceRootPath);
 
-  // Create session directory with all subdirectories (plans, attachments)
+  reserveLocalSession(workspaceRootPath, sessionId);
   ensureSessionDir(workspaceRootPath, sessionId);
 
   const now = Date.now();
@@ -302,6 +302,7 @@ export async function getOrCreateSessionById(
     },
   };
   await saveSession(storedSession);
+  await sessionPersistenceQueue.flushOrThrow(storedSession.id);
 
   return session;
 }
@@ -356,31 +357,17 @@ export function loadSession(workspaceRootPath: string, sessionId: string): Store
  */
 export function listSessions(workspaceRootPath: string): SessionMetadata[] {
   const span = perf.span('session.listSessions');
-  const sessionsDir = getWorkspaceSessionsPath(workspaceRootPath);
-  if (!existsSync(sessionsDir)) {
-    span.end();
-    return [];
-  }
-
-  const entries = readdirSync(sessionsDir, { withFileTypes: true });
+  const directories = sessionDirectories(workspaceRootPath);
   span.mark('readdir');
   const sessions: SessionMetadata[] = [];
-
-  for (const entry of entries) {
-    if (entry.isDirectory()) {
-      const sessionId = entry.name;
-      const sessionDir = join(sessionsDir, sessionId);
-      const jsonlFile = join(sessionDir, 'session.jsonl');
-
-      recoverSnapshot(jsonlFile);
-      if (existsSync(jsonlFile)) {
-        const header = readSessionHeader(jsonlFile);
-        if (header) {
-          const metadata = headerToMetadata(header, workspaceRootPath);
-          if (metadata) sessions.push(metadata);
-        }
-      }
-    }
+  for (const [id, sessionDir] of directories) {
+    const jsonlFile = join(sessionDir, 'session.jsonl');
+    recoverSnapshot(jsonlFile);
+    if (!existsSync(jsonlFile)) continue;
+    const header = readSessionHeader(jsonlFile);
+    if (!header || header.id !== id) continue;
+    const metadata = headerToMetadata(header, workspaceRootPath);
+    if (metadata) sessions.push(metadata);
   }
   span.mark('parsed');
   span.setMetadata('count', sessions.length);
@@ -440,6 +427,7 @@ export function deleteSession(workspaceRootPath: string, sessionId: string): boo
     const sessionDir = getSessionPath(workspaceRootPath, sessionId);
     if (existsSync(sessionDir)) {
       rmSync(sessionDir, { recursive: true });
+      forgetSessionDirectory(sessionDir);
     }
 
     return true;

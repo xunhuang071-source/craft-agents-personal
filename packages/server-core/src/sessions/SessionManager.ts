@@ -1,5 +1,8 @@
 import { drawImage, type ImageChoice } from '../services/magpie-images'
+import { outputTurn, deliverOutputs } from './project-outputs'
 import { inheritBranchFiles } from './branch-files'
+import { IdlePiRuntimes, canResumePi, hasPendingPiWork } from './idle-pi'
+import { executionDirectory } from '@craft-agent/shared/sessions'
 import { historyAttachments } from '@craft-agent/shared/sessions'
 import { references } from '@craft-agent/shared/mentions'
 import { displayText, permittedFile, referenceFiles, readPage, selectRows, visibleTarget, type ConversationRef } from './mention-access'
@@ -63,6 +66,7 @@ import {
   getSessionAttachmentsPath,
   getSessionPath as getSessionStoragePath,
   ensureSessionDir,
+  reserveLocalSession,
   getSessionFilePath,
   generateSessionId,
   sessionPersistenceQueue,
@@ -1346,6 +1350,10 @@ export class SessionManager implements ISessionManager {
    * subprocess can race the resulting `chat` against the still-pending update.
    */
   private agentRefreshLocks: Map<string, Promise<void>> = new Map()
+  private piRuntimes?: IdlePiRuntimes
+  private get idlePi() {
+    return this.piRuntimes ??= new IdlePiRuntimes((id, stillIdle) => this.releaseIdlePi(id, stillIdle))
+  }
   /**
    * Tail of each session's admission chain: sends to one session are admitted one at a time, each
    * until it is queued, steered or has started its turn (see `sendMessage`).
@@ -1456,6 +1464,7 @@ export class SessionManager implements ISessionManager {
    */
   private setProcessing(managed: ManagedSession, processing: boolean): void {
     const was = managed.isProcessing
+    this.idlePi.touch(managed.id)
     managed.isProcessing = processing
     if (!was && processing) {
       sessionRuntimeHooks.onSessionStarted()
@@ -3423,8 +3432,62 @@ export class SessionManager implements ISessionManager {
     return this.sessions.get(sessionId)?.workingDirectory
   }
 
+  private canRestorePiConnection(managed: ManagedSession): boolean {
+    // Resolution can silently fall back to a default if the locked connection was removed.
+    const context = resolveBackendContext({ sessionConnectionSlug: managed.llmConnection, managedModel: managed.model })
+    return context.connection?.slug === managed.llmConnection && context.connection?.providerType !== 'antigravity_acp' &&
+      buildRestartRequiredSignature(context) === managed.backendRestartSignature
+  }
+
+  private async releaseIdlePi(id: string, stillIdle: () => boolean): Promise<void> {
+    const managed = this.sessions.get(id)
+    const agent = managed?.agent
+    if (!managed || !agent) { this.idlePi.forget(id); return }
+    const sdkId = managed.sdkSessionId
+    const final = managed.messages.at(-1)
+    if (!sdkId || !agent.disposeForRestart || !managed.connectionLocked || !managed.llmConnection ||
+        !managed.messagesLoaded || !final || final.role !== 'assistant' || final.isIntermediate ||
+        managed.branchFromSessionPath || managed.branchFromSdkSessionId) return
+    const cwd = executionDirectory(managed.workspace.rootPath, id, managed.workingDirectory)
+    const dir = getSessionStoragePath(managed.workspace.rootPath, id)
+    const generation = managed.processingGeneration
+    const eligible = () => stillIdle() && this.sessions.get(id) === managed && managed.agent === agent &&
+      managed.processingGeneration === generation && managed.sdkSessionId === sdkId && agent.getSessionId() === sdkId &&
+      managed.messages.at(-1) === final && executionDirectory(managed.workspace.rootPath, id, managed.workingDirectory) === cwd &&
+      getSessionStoragePath(managed.workspace.rootPath, id) === dir && !this.isSessionBeingViewed(id, managed.workspace.id) &&
+      !managed.isProcessing && !managed.stopRequested && !agent.isProcessing() && !agent.isCompactionInFlight?.() &&
+      !hasPendingPiWork(agent) && !final.isPending && !final.isStreaming && !final.isQueued &&
+      !managed.streamingText && !managed.streamingTurnId && !managed.isAsyncOperationOngoing &&
+      !managed.messageQueue.length && !managed.pendingQueueReplays && !managed.replaying && !managed.acceptedSteers?.size &&
+      !managed.pendingAuthRequestId && !managed.pendingAuthRequest && !managed.sourceOAuthTurn && !managed.pendingPlanExecution &&
+      !managed.authRetryInProgress && !managed.autoRetryTimer && !managed.pendingActivationResend &&
+      !(managed.autoRetryPending && managed.autoRetryPending.deadlineMs > Date.now()) &&
+      !managed.backgroundShellCommands.size && ![...managed.backgroundTaskRegistry.values()].some(t => t.status === 'running') &&
+      ![...this.pendingPermissionRequests.values()].some(request => request.sessionId === id) &&
+      !this.pendingCredentialResolvers.size && !this.pendingDeltas.has(id) && !this.deltaFlushTimers.has(id) &&
+      !this.messageLoadingPromises.has(id) && !this.deletingGroupMembers.has(id) && !managed.pendingExternalMetadata &&
+      !this.admissionTails.has(id) && !this.agentRefreshLocks.has(id) && !sessionPersistenceQueue.hasPending(id)
+    if (!eligible()) return
+    // A failed flush must leave the runtime untouched. Nothing is reserved during disk I/O,
+    // so a newly admitted message always wins until the final synchronous check.
+    await this.flushSession(id, true)
+    if (!eligible() || !await canResumePi(dir, cwd, id, sdkId, final.id, final.content)) return
+    await this.flushSession(id, true)
+    if (!eligible() || !this.canRestorePiConnection(managed)) return
+
+    // From this point sends queue behind teardown, and SAVE refreshes share the same lock.
+    const slot = this.reserveAdmission(id)
+    const release = this.disposeManagedAgentRuntime(managed, 'idle Pi session')
+    this.agentRefreshLocks.set(id, release)
+    try { await release } finally {
+      if (this.agentRefreshLocks.get(id) === release) this.agentRefreshLocks.delete(id)
+      slot.release()
+    }
+  }
+
   private async disposeManagedAgentRuntime(managed: ManagedSession, reason: string): Promise<void> {
     const sessionId = managed.id
+    this.idlePi.forget(sessionId)
     this.recoverPendingSteers(managed)
 
     if (managed.agent) {
@@ -4931,6 +4994,7 @@ export class SessionManager implements ISessionManager {
       }
       managed.backendRuntimeSignature = runtimeSignature
       managed.backendRestartSignature = restartSignature
+      if (provider === 'pi' && connection && connection.providerType !== 'antigravity_acp') this.idlePi.track(managed.id)
       end()
     }
     return managed.agent
@@ -5697,7 +5761,9 @@ export class SessionManager implements ISessionManager {
    * new messages as unread - if user is viewing, don't mark unread.
    */
   setActiveViewingSession(sessionId: string | null, workspaceId: string): void {
+    this.idlePi.touch(this.activeViewingSession.get(workspaceId))
     if (sessionId) {
+      this.idlePi.touch(sessionId)
       this.activeViewingSession.set(workspaceId, sessionId)
       // When user starts viewing a session that's not processing, clear unread
       const managed = this.sessions.get(sessionId)
@@ -5714,6 +5780,7 @@ export class SessionManager implements ISessionManager {
    * Called when all windows leave a workspace to ensure read/unread state is correct.
    */
   clearActiveViewingSession(workspaceId: string): void {
+    this.idlePi.touch(this.activeViewingSession.get(workspaceId))
     this.activeViewingSession.delete(workspaceId)
   }
 
@@ -6243,6 +6310,7 @@ export class SessionManager implements ISessionManager {
       return
     }
 
+    this.idlePi.forget(sessionId)
     // Get workspace slug before deleting
     const workspaceRootPath = managed.workspace.rootPath
 
@@ -6928,6 +6996,10 @@ export class SessionManager implements ISessionManager {
       // as `turnContext`: the model sees it after the message, in <system-reminder> tags, but it
       // is not part of the stored message nor of the resend after a source activation.
       const turnContext: string[] = []
+      const projectFolder = managed.workingDirectory
+      const outputs = isCompactCommand ? undefined : outputTurn(workspaceRootPath, chatSessionDir, projectFolder,
+        !managed.hidden && !managed.unattended && getPermissionMode(sessionId) === 'allow-all')
+      if (outputs) turnContext.push(`<system-reminder>${outputs.context}</system-reminder>`)
       const childCount = this.sessionGroupChildren(managed).length
       if (childCount) {
         turnContext.push(`<system-reminder>Children: ${childCount}. Reuse via send_agent_message sessionId="child:<id or model>". For details use get_session_info(), never list_sessions for children.</system-reminder>`)
@@ -7013,8 +7085,16 @@ export class SessionManager implements ISessionManager {
           }
         }
 
-        // Process the event first
-        await this.processEvent(managed, event)
+        // Only this turn's explicit deliverables can leave local storage.
+        if (outputs?.stage && event.type === 'text_complete' && !event.isIntermediate && !event.parentToolUseId) {
+          const allowed = () => live() && managed.isProcessing && !managed.stopRequested &&
+            managed.workingDirectory === projectFolder && getPermissionMode(sessionId) === 'allow-all'
+          const text = await deliverOutputs(outputs, event.text, allowed)
+          if (!live()) return
+          await this.processEvent(managed, { ...event, text })
+        } else {
+          await this.processEvent(managed, event)
+        }
 
         const oauthTurn = managed.sourceOAuthTurn
         if (oauthTurn?.generation === myGeneration) {
@@ -7355,6 +7435,7 @@ export class SessionManager implements ISessionManager {
         // 2. Destroy the agent — the new agent's postInit() will refresh auth
         sessionLog.info(`[auth-retry] Destroying agent for session ${sessionId}`)
         this.recoverPendingSteers(managed)
+        this.idlePi.forget(sessionId)
         managed.agent = null
 
         // 3. Retry the message
@@ -8684,6 +8765,7 @@ export class SessionManager implements ISessionManager {
   private async processEvent(managed: ManagedSession, event: AgentEvent): Promise<void> {
     const sessionId = managed.id
     const workspaceId = managed.workspace.id
+    if (!managed.isProcessing) this.idlePi.touch(sessionId)
     this.notifySessionActivity(sessionId)
 
     switch (event.type) {
@@ -10019,6 +10101,7 @@ export class SessionManager implements ISessionManager {
     }
 
     // Create session directory with all subdirectories
+    reserveLocalSession(workspaceRootPath, sessionId)
     const sessionDir = ensureSessionDir(workspaceRootPath, sessionId)
 
     // Build the stored session from bundle data
@@ -10190,6 +10273,7 @@ export class SessionManager implements ISessionManager {
    */
   cleanup(): void {
     sessionLog.info('Cleaning up resources...')
+    this.idlePi.close()
 
     // Stop all ConfigWatchers (file system watchers)
     for (const [path, watcher] of this.configWatchers) {

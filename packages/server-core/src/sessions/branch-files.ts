@@ -20,7 +20,11 @@ export async function inheritBranchFiles(messages: StoredMessage[], source: stri
     if (!stat?.isDirectory()) return
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const name = join(relative, entry.name)
-      if (entry.isDirectory()) { await collect(name); continue }
+      if (entry.isDirectory()) {
+        const prefix = join(source, name) + '/'
+        if (serialized.some(text => text.includes(JSON.stringify(prefix).slice(1,-1)) || text.includes(encodeURI(prefix)))) await collect(name)
+        continue
+      }
       if (!entry.isFile()) continue
       const path = join(source, name)
       const escaped = JSON.stringify(path).slice(1,-1)
@@ -31,7 +35,7 @@ export async function inheritBranchFiles(messages: StoredMessage[], source: stri
       required.delete(path)
     }
   }
-  for (const folder of ['attachments', 'data', 'plans', 'long_responses']) {
+  for (const folder of ['attachments', 'data', 'plans', 'long_responses', 'downloads', 'work', 'outputs']) {
     if (serialized.some(text => text.includes(`${source}/${folder}/`) || text.includes(`${encodeURI(source)}/${folder}/`))) await collect(folder)
   }
   if (required.size) throw Error(`Missing branch attachment: ${[...required][0]}`)
